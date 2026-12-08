@@ -71,7 +71,7 @@ three back-ends — pick one in the **AI provider** dropdown:
 | Provider | Where it runs | Key | Default model |
 |----------|---------------|-----|---------------|
 | **DeepSeek** | cloud ([platform.deepseek.com](https://platform.deepseek.com)) | required | `deepseek-chat` |
-| **Ollama** | **local**, on your machine | none | `qwen3:4b` |
+| **Ollama** | **local**, on your machine | none | `qwen2.5:7b-instruct` |
 | **Sandbase** | cloud ([sandbase.ai](https://www.sandbase.ai/console/keys)), 2000+ models | required | `deepseek/deepseek-v4-flash` |
 
 For the cloud providers, supply the key any of three ways (checked in order):
@@ -91,15 +91,28 @@ Copy-Item .env.example .env   # then edit .env and paste your key(s)
 
 ```powershell
 # install Ollama from https://ollama.com, then:
-ollama pull qwen3:4b
+ollama pull qwen2.5:7b-instruct
 ollama serve          # usually already running as a service
 ```
 
-Pick **Ollama — local (qwen3:4b)** in the dropdown and run a scan. Any Ollama
-model works — just type its name in the **Model** field (e.g. `llama3.1`,
-`qwen3:8b`). A remote Ollama host? Put its URL in **AI endpoint & TLS → Endpoint
-base URL** (e.g. `http://192.168.1.50:11434/v1`). `<think>…</think>` reasoning
-from qwen3 is stripped automatically.
+Pick **Ollama — local** in the dropdown and run a scan. Any Ollama model works —
+just type its name in the **Model** field. A remote Ollama host? Put its URL in
+**Endpoint & TLS → Endpoint base URL** (e.g. `http://192.168.1.50:11434/v1`).
+
+ReconMaster calls Ollama's **native** API with reasoning disabled (`think:false`)
+and keeps the model loaded for 30 min, so later scans skip the load.
+
+**Model choice on CPU-only machines matters a lot:**
+
+| Model | Quality here | Speed (CPU-only) |
+|-------|--------------|------------------|
+| `qwen2.5:7b-instruct` *(default)* | clean, follows the format, directly useful | slow — ~4–7 min |
+| `qwen3:4b` | faster tokens, but "reasons out loud" and truncates | ~2–4 min, rambly |
+| `qwen3:1.7b` / `llama3.2:3b` | lighter | fastest local option |
+
+Local inference with **no GPU** is inherently slow (a few tokens/sec). If you
+want fast, high-quality analysis, a cloud provider (**Sandbase**, or top up
+**DeepSeek**) returns in seconds. Ollama is the private, free, offline option.
 
 ## TLS interception (Kaspersky / corporate proxy)
 
