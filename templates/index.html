@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReconMaster // recon platform</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ----------------------------------------------------------- sidebar -->
+  <aside class="sidebar">
+    <div class="brand">RECON<span>MASTER</span><small>v{{version}}</small></div>
+
+    <div class="side-sec">
+      <div class="shead">Projects <button class="mini" id="newproj">+ new</button></div>
+      <ul class="plist" id="projlist"><li class="muted small">loading…</li></ul>
+    </div>
+
+    <div class="side-sec grow">
+      <div class="shead">Scan history <span id="scanhint" class="muted small"></span></div>
+      <ul class="slist" id="scanlist"><li class="muted small">Select a project.</li></ul>
+    </div>
+
+    <div class="side-foot">⚠ Authorized targets only.</div>
+  </aside>
+
+  <!-- -------------------------------------------------------------- main -->
+  <main class="main">
+    <div class="topbar">
+      <div class="crumbs">
+        <span id="curproj" class="muted">No project selected</span>
+        <span id="curtarget" class="target"></span>
+      </div>
+      <div class="topctl">
+        <button class="btn ghost small" id="themebtn" title="Toggle theme">◐ Theme</button>
+        <span id="statuspill" class="pill">idle</span>
+        <button class="btn ghost small" id="dlhtml" disabled>⬇ HTML</button>
+        <button class="btn ghost small" id="dljson" disabled>⬇ JSON</button>
+        <button class="btn stop small" id="stopbtn" disabled>■ Stop</button>
+      </div>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="scan" class="active">⚙ New Scan</button>
+      <button data-tab="overview">▦ Overview</button>
+      <button data-tab="dorks">🔎 Dorks</button>
+      <button data-tab="traffic">🌐 Traffic <span class="badge" id="b-traffic">0</span></button>
+      <button data-tab="logs">📜 Logs</button>
+      <button data-tab="ai">🧠 AI</button>
+    </nav>
+
+    <section class="panels">
+      <!-- NEW SCAN -->
+      <div class="tabpanel" id="tab-scan">
+        <div class="scan-grid">
+          <div class="card">
+            <h3>Target & workflow</h3>
+            <label>Authorized domain or IP</label>
+            <input id="f-target" placeholder="example.com  ·  192.0.2.10" autocomplete="off">
+            <label>Workflow</label>
+            <select id="f-workflow"></select>
+            <div id="wf-desc" class="muted small" style="margin:6px 0 2px"></div>
+            <label style="margin-top:14px">Modules <span class="muted small">— full control</span></label>
+            <div id="modgrid" class="modgrid"></div>
+            <div class="row" style="margin-top:12px">
+              <div><label>Ports (active)</label><input id="f-ports" placeholder="default common set" autocomplete="off"></div>
+              <div class="chkwrap"><label>&nbsp;</label>
+                <label class="chk"><input type="checkbox" id="f-verify"> Verify TLS certs</label></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>AI analyst</h3>
+            <label>Provider</label>
+            <select id="f-provider"></select>
+            <div id="keyrow"><label id="keylabel">API key</label>
+              <input type="password" id="f-key" placeholder="sk-..." autocomplete="off"></div>
+            <label>Model</label>
+            <input id="f-model" autocomplete="off">
+            <details class="adv"><summary>Endpoint & TLS</summary>
+              <label>Endpoint base URL (override)</label>
+              <input id="f-baseurl" placeholder="provider default" autocomplete="off">
+              <label class="chk" style="margin-top:10px"><input type="checkbox" id="f-insecure"> Allow insecure TLS for AI calls</label>
+            </details>
+            <div id="aihint" class="muted small" style="margin-top:9px"></div>
+
+            <div class="runbar">
+              <button class="btn run" id="runbtn">▶ Run recon</button>
+            </div>
+            <div id="scanmsg" class="warn small"></div>
+          </div>
+        </div>
+        <p class="disc">Passive-first &amp; non-destructive. Active modules send requests to the target — only run against assets you are authorized to test.</p>
+      </div>
+
+      <!-- OVERVIEW -->
+      <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
+      <!-- DORKS -->
+      <div class="tabpanel hidden" id="tab-dorks"><div class="empty">No dorks yet.</div></div>
+      <!-- TRAFFIC -->
+      <div class="tabpanel hidden" id="tab-traffic"><div class="empty">No traffic captured yet.</div></div>
+      <!-- LOGS -->
+      <div class="tabpanel hidden" id="tab-logs"><div class="empty">No log output yet.</div></div>
+      <!-- AI -->
+      <div class="tabpanel hidden" id="tab-ai"><div class="empty">AI analysis will appear here.</div></div>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body></html>

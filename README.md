@@ -1,13 +1,35 @@
 # ReconMaster
 
-**AI-assisted reconnaissance with a web console.** Enter a domain or IP, and
-ReconMaster maps the attack surface with passive OSINT and light active probing,
-builds a categorised Google-dork catalogue, and hands everything to a **DeepSeek**
-analyst that summarises what it found and tells you **what to do next**.
+**An AI-assisted recon platform with a web console.** Organise work into
+**projects**, drive each scan with a **workflow** (full control over which
+modules run), and watch it live: a Burp-style **HTTP traffic** history, an
+**event log**, ranked findings, a Google-dork catalogue, and a multi-provider
+**AI analyst** (DeepSeek / Ollama / Sandbase) that summarises the attack surface
+and tells you **what to do next**. Scans are saved to a local database so history
+is browsable and re-exportable.
 
 > ⚠ **For authorized security testing only.** Run this only against systems you
 > own or are explicitly permitted to test (e.g. an in-scope bug-bounty program).
 > Active probing sends requests to the target. You are responsible for your use.
+
+---
+
+## The console
+
+A tabbed single-page app, with a **projects** sidebar and **scan history**:
+
+- **New Scan** — target, workflow preset, per-module checkboxes (full control),
+  ports, TLS handling, and the AI provider.
+- **Overview** — resolved IPs, DNS/WHOIS, subdomains, hosting/ASN, open ports,
+  HTTP fingerprint, TLS, robots — with a stat bar.
+- **Dorks** — the categorised, one-click Google-dork catalogue.
+- **Traffic** — every HTTP request the scanner made (method, URL, status, timing,
+  size, type) — a live proxy-style history.
+- **Logs** — per-phase status plus a timestamped event log.
+- **AI** — the analyst's write-up (summary, ranked observations, next steps).
+
+Light (white/blue) and dark (Dracula) themes — toggle in the top bar. Download a
+self-contained **HTML report** or **JSON** for any scan, past ones included.
 
 ---
 
@@ -25,7 +47,7 @@ analyst that summarises what it found and tells you **what to do next**.
 | **Active**  | TLS | issuer, validity, expiry, SAN, cipher (reads even broken certs) |
 | **Active**  | robots.txt | disallowed paths + sitemap discovery |
 | **OSINT**   | Google dorks | 9 categories of ready-to-click scoped searches |
-| **AI**      | DeepSeek | attack-surface summary, ranked observations, prioritised next steps, best dorks to run |
+| **AI**      | DeepSeek / Ollama / Sandbase | attack-surface summary, ranked observations, prioritised next steps, best dorks to run |
 
 Passive-only mode touches nothing on the target — it uses DNS resolvers and
 public OSINT APIs. Active probing is **non-destructive**: a connect scan, one
@@ -38,25 +60,55 @@ exploit payloads; the AI recommends next steps for a human to perform.
 python -m pip install -r requirements.txt
 ```
 
-Python 3.9+. Dependencies: `Flask`, `requests`, `dnspython`, `python-whois`,
-`tldextract`, `cryptography`.
+Python 3.10+. Dependencies: `Flask`, `requests`, `dnspython`, `python-whois`,
+`tldextract`, `cryptography`, `truststore`.
 
-## DeepSeek API key
+## AI providers
 
-The AI step needs a DeepSeek key ([platform.deepseek.com](https://platform.deepseek.com)).
-Supply it any of three ways (checked in this order):
+The AI analyst speaks the OpenAI chat-completions format, so you can point it at
+three back-ends — pick one in the **AI provider** dropdown:
+
+| Provider | Where it runs | Key | Default model |
+|----------|---------------|-----|---------------|
+| **DeepSeek** | cloud ([platform.deepseek.com](https://platform.deepseek.com)) | required | `deepseek-chat` |
+| **Ollama** | **local**, on your machine | none | `qwen3:4b` |
+| **Sandbase** | cloud ([sandbase.ai](https://www.sandbase.ai/console/keys)), 2000+ models | required | `deepseek/deepseek-v4-flash` |
+
+For the cloud providers, supply the key any of three ways (checked in order):
 
 1. Paste it into the **web form** (held in memory for that scan only).
-2. Set `DEEPSEEK_API_KEY` in your environment.
-3. Copy `.env.example` to `.env` and put the key there.
+2. Set the env var — `DEEPSEEK_API_KEY` or `SANDBASE_API_KEY`.
+3. Copy `.env.example` to `.env` and put the key(s) there.
 
-The key is never logged or written to disk by ReconMaster. Everything else runs
-fine without a key — you just won't get the AI analysis.
+Keys are never logged or written to disk. Everything except the AI step runs
+fine without any key.
 
 ```powershell
-Copy-Item .env.example .env
-# then edit .env and paste your key
+Copy-Item .env.example .env   # then edit .env and paste your key(s)
 ```
+
+### Ollama (local, private — no key, no data leaves your box)
+
+```powershell
+# install Ollama from https://ollama.com, then:
+ollama pull qwen3:4b
+ollama serve          # usually already running as a service
+```
+
+Pick **Ollama — local (qwen3:4b)** in the dropdown and run a scan. Any Ollama
+model works — just type its name in the **Model** field (e.g. `llama3.1`,
+`qwen3:8b`). A remote Ollama host? Put its URL in **AI endpoint & TLS → Endpoint
+base URL** (e.g. `http://192.168.1.50:11434/v1`). `<think>…</think>` reasoning
+from qwen3 is stripped automatically.
+
+## TLS interception (Kaspersky / corporate proxy)
+
+If HTTPS on your machine is intercepted by AV or a corporate proxy, Python's
+default CA bundle doesn't trust the interception root and cloud API calls fail
+with `CERTIFICATE_VERIFY_FAILED`. ReconMaster uses **`truststore`** to trust the
+**OS certificate store** (where that root is installed), which fixes it with no
+loss of security. If it still fails, tick **AI endpoint & TLS → Allow insecure
+TLS for AI calls** as a fallback.
 
 ## Run
 
@@ -74,31 +126,55 @@ On Windows you can also just double-click **`run.bat`**.
 
 ## Using it
 
-1. Enter an **authorized** domain (`example.com`) or IP (`192.0.2.10`).
-2. Leave **Active probing** on for the full picture, or turn it off for
-   passive-only OSINT.
-3. (Optional) narrow the **ports**, e.g. `80,443,8080,8443`.
-4. (Optional) paste your **DeepSeek key** and pick a model
-   (`deepseek-chat` is fast; `deepseek-reasoner` thinks harder).
-5. Hit **Run recon** and watch the progress steps. Results stream in live.
-6. Download the **HTML report** (shareable, self-contained) or **JSON**
-   (machine-readable, feeds other tools).
+1. **Create a project** (sidebar → **+ new**) and select it — scans are grouped
+   and saved under it.
+2. On **New Scan**, enter an **authorized** domain (`example.com`) or IP.
+3. Pick a **workflow** — *Passive OSINT*, *Quick triage*, *Full recon*, or
+   *Custom* — then tick/untick individual **modules** for full control.
+4. (Optional) narrow the **ports**, choose an **AI provider**, and supply a key
+   if a cloud provider needs one.
+5. Hit **Run recon**. The **Overview**, **Traffic**, **Logs** and **AI** tabs
+   fill in live; the scan is saved to **history** when it finishes.
+6. Re-open any past scan from history, or download its **HTML report** /
+   **JSON** from the top bar.
+
+## Workflows & modules
+
+A workflow is just a preset set of enabled modules — the UI also lets you flip
+each one:
+
+| Workflow | Runs |
+|----------|------|
+| **Passive OSINT** | DNS, WHOIS, subdomains, ASN/GeoIP, dorks, AI — no packets to the target |
+| **Quick triage** | DNS, GeoIP, ports, HTTP, TLS, dorks, AI |
+| **Full recon** | everything |
+| **Custom** | exactly what you tick |
+
+Modules: `dns`, `whois`, `subdomains`, `geo`, `ports`, `http`, `tls`, `robots`,
+`dorks`, `ai`.
 
 ## Project layout
 
 ```
-app.py                 Flask web console + orchestration + single-page UI
+app.py                 Flask REST API + serves the SPA
 recon/
   utils.py             target parsing (domain vs IP), helpers
   passive.py           DNS, WHOIS, crt.sh/HackerTarget subs, ASN/GeoIP
   active.py            port scan, HTTP fingerprint, security headers, TLS, robots
   dorks.py             categorised Google-dork generator
-  ai.py                DeepSeek client (analysis + next steps)
+  ai.py                multi-provider AI client — DeepSeek / Ollama / Sandbase
   report.py            HTML report + safe Markdown→HTML
-  engine.py            phase orchestrator with live progress
+  engine.py            phase orchestrator — module gates, event log, traffic
+  store.py             SQLite persistence (projects + scans)
+  traffic.py           HTTP traffic recorder (requests session hooks)
+  workflows.py         workflow presets + per-module control
+templates/index.html   the single-page console (markup)
+static/style.css       Dracula dark + white/blue light themes
+static/app.js          SPA logic (projects, tabs, live polling, renderers)
 requirements.txt
-.env.example           DEEPSEEK_API_KEY template
+.env.example           DEEPSEEK_API_KEY / SANDBASE_API_KEY template
 run.bat                Windows one-click launcher
+reconmaster.db         SQLite store (created on first run; git-ignored)
 ```
 
 ## Notes & limits
