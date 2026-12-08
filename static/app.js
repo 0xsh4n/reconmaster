@@ -379,9 +379,9 @@ function urlList(urls, max = 200) {
 }
 function renderURLs(r) {
   const el = $("#tab-urls");
-  const ui = r.url_intel, sr = r.search;
-  if ((!ui || !ui.total) && (!sr || !sr.total_results)) {
-    el.innerHTML = '<div class="empty">No URL intel yet. Enable the “URL intel” and “Search” modules.</div>'; return;
+  const ui = r.url_intel, sr = r.search, ja = r.jsanalyze;
+  if ((!ui || !ui.total) && (!sr || !sr.total_results) && (!ja || !ja.files_scanned)) {
+    el.innerHTML = '<div class="empty">No URL intel yet. Enable the “URL intel”, “JS analyzer” and “Search” modules.</div>'; return;
   }
   let html = "";
 
@@ -422,6 +422,35 @@ function renderURLs(r) {
     }
   }
 
+  if (ja && ja.files_scanned) {
+    const secrets = ja.secrets || [], eps = ja.endpoints || [];
+    html += `<div class="card"><h3>JS analyzer <span class="muted small">— ${ja.files_scanned} file(s) scanned</span></h3>`;
+    if (secrets.length) {
+      html += `<h4 class="bad">⚠ Potential secrets (${secrets.length}) — verify before relying on these</h4>`;
+      html += '<table class="lst"><thead><tr><th>Type</th><th>Confidence</th><th>Match</th><th>Source</th></tr></thead><tbody>' +
+        secrets.map((s) => `<tr><td>${esc(s.type)}</td><td class="${s.confidence === "high" ? "bad" : "warn"}">${esc(s.confidence || "")}</td><td><code>${esc((s.match || "").slice(0, 70))}</code></td><td class="muted"><a href="${esc(s.url)}" target="_blank" rel="noopener">src ↗</a></td></tr>`).join("") +
+        "</tbody></table>";
+    } else html += '<p class="muted small">No secrets matched the high-signal patterns.</p>';
+    if (eps.length) html += `<details class="bucket" style="margin-top:12px"><summary>Extracted endpoints / paths <span class="badge">${eps.length}</span></summary>${urlList(eps)}</details>`;
+    if ((ja.per_file || []).length)
+      html += '<h4>Per file</h4><table class="lst"><thead><tr><th>JS file</th><th>Secrets</th><th>Endpoints</th></tr></thead><tbody>' +
+        ja.per_file.slice(0, 60).map((f) => `<tr><td>${esc(f.url)}</td><td>${f.secret_count}</td><td>${f.endpoint_count}</td></tr>`).join("") + "</tbody></table>";
+    html += "</div>";
+  }
+
+  if (r.oob && (r.oob.probes_sent != null)) {
+    const o = r.oob, hits = o.interactions || [];
+    html += `<div class="card"><h3>Out-of-band (OOB) testing</h3>` +
+      kv([["Payload domain", o.payload_domain], ["Probes sent", o.probes_sent], ["Injection points", o.targets]]);
+    if (hits.length) {
+      html += `<h4 class="bad">🎯 ${hits.length} OOB interaction(s) — the target called back!</h4>` +
+        '<table class="lst"><thead><tr><th>Vector</th><th>Where</th><th>Protocol</th><th>Remote</th><th>Origin URL</th></tr></thead><tbody>' +
+        hits.map((h) => `<tr><td class="bad">${esc(h.vector)}</td><td>${esc(h.where || "")}</td><td>${esc(h.protocol || "")}</td><td class="muted">${esc(h.remote_address || "")}</td><td class="muted">${esc(h.origin_url || "")}</td></tr>`).join("") +
+        "</tbody></table>";
+    } else html += '<p class="muted small">No callbacks received in the wait window (blind SSRF/SQLi not confirmed — not necessarily absent).</p>';
+    html += "</div>";
+  }
+
   if (sr && (sr.queries || []).length) {
     let inner = "";
     for (const q of sr.queries) {
@@ -448,6 +477,11 @@ function renderScanTools(r) {
   if ((t.nuclei || []).length) {
     html += '<div class="card"><h3>nuclei — findings (' + t.nuclei.length + ')</h3><table class="lst"><thead><tr><th>Severity</th><th>Template</th><th>Matched</th></tr></thead><tbody>' +
       t.nuclei.slice(0, 300).map((n) => { const info = n.info || {}; const sev = info.severity || "info"; return `<tr><td class="sev-${esc(sev)}">${esc(sev)}</td><td>${esc(info.name || n["template-id"] || n.templateID || "")}</td><td class="muted">${esc(n["matched-at"] || n.host || "")}</td></tr>`; }).join("") +
+      "</tbody></table></div>";
+  }
+  if ((t.dalfox || []).length) {
+    html += '<div class="card"><h3>dalfox — XSS findings (' + t.dalfox.length + ')</h3><table class="lst"><thead><tr><th>Type</th><th>Severity</th><th>Param</th><th>URL / PoC</th></tr></thead><tbody>' +
+      t.dalfox.slice(0, 200).map((d) => `<tr><td>${esc(d.type || "")}</td><td class="sev-${esc((d.severity || "medium").toLowerCase())}">${esc(d.severity || "")}</td><td>${esc(d.param || "")}</td><td class="muted" style="word-break:break-all">${esc(d.data || d.poc || d.evidence || "")}</td></tr>`).join("") +
       "</tbody></table></div>";
   }
   if (t.katana && (t.katana.urls || []).length)

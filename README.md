@@ -30,8 +30,9 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
 - **URLs** — historical URLs (Wayback + OTX, folded in with katana when Docker is
   up), probed for which are **alive**, and sorted into **vuln-test buckets**
   (SQLi / XSS / open-redirect / SSRF / LFI / SSTI / prototype-pollution / IDOR),
-  plus **admin/login** pages, **JS files**, and interesting extensions — and the
-  live **search-engine OSINT** results.
+  plus **admin/login** pages, **JS files**, and interesting extensions. The **JS
+  analyzer** mines JS files for secrets and endpoints; the **OOB** panel shows any
+  interactsh callbacks (blind SSRF/SQLi). Also the live **search-engine OSINT**.
 - **Dorks** — the categorised, one-click Google-dork catalogue.
 - **Traffic** — every HTTP request the scanner made (method, URL, status, timing,
   size, type) — a live proxy-style history.
@@ -62,11 +63,14 @@ self-contained **HTML report** or **JSON** for any scan, past ones included.
 | **OSINT**   | Search-engine | runs scoped DuckDuckGo recon queries and brings the result URLs back |
 | **OSINT**   | Google dorks | 9 categories of ready-to-click scoped searches |
 | **URLs**    | URL intel | Wayback + OTX historical URLs → alive probe → SQLi/XSS/redirect/SSRF/LFI/SSTI/proto/IDOR buckets + admin/JS/ext |
+| **URLs**    | JS analyzer | fetches JS files and mines them for **secrets** (API keys, tokens, JWTs, private keys) and **endpoints** |
 | **Docker**  | subfinder | ProjectDiscovery passive subdomain enumeration |
 | **Docker**  | httpx | fast alive + title/tech/status probing of all hosts |
 | **Docker**  | katana | JS-aware crawl; URLs folded into the vuln buckets |
 | **Docker**  | nuclei | template-based vulnerability scan |
 | **Docker**  | subcracker | [0xsh4n/subcracker](https://github.com/0xsh4n/subcracker) brute/mutation enum |
+| **Docker**  | dalfox | active **XSS** scan of the XSS-parameter URLs |
+| **Docker**  | OOB / interactsh | **blind SSRF / SQLi** via out-of-band callbacks — injects a unique marker per point and correlates any interaction back to it |
 | **AI**      | DeepSeek / Ollama / Sandbase | attack-surface summary, ranked observations, prioritised next steps, best dorks to run |
 
 Passive-only mode touches nothing on the target — it uses DNS resolvers and
@@ -176,6 +180,29 @@ the **shodan** / **censys** CLIs.
 Run the **Bug bounty (Docker)** workflow to use everything, or tick individual
 Docker modules in **Custom**.
 
+## Active vulnerability testing
+
+Three modules take the categorised URLs and actually probe them — only against
+authorized assets:
+
+- **JS analyzer** (built-in, no Docker) — fetches the discovered `.js` files and
+  mines them for **secrets** (AWS/Google/GitHub/Stripe keys, JWTs, private keys,
+  generic `api_key=`/`token=` assignments) and **endpoints/paths** (LinkFinder
+  style). Secret matches are shown to you but **redacted** before they're handed
+  to the AI, so they don't get echoed into a shared report.
+- **dalfox XSS** (Docker) — runs [dalfox](https://github.com/hahwul/dalfox)
+  against the **XSS** bucket URLs and reports confirmed parameters + PoCs.
+- **OOB testing** (Docker, interactsh) — for **blind** bugs that leave no visible
+  trace (blind SSRF, blind SQLi): it registers a throwaway interactsh payload
+  domain, injects a **unique marker** per SSRF/redirect/LFI parameter (and a few
+  request headers), fires the probes, then **correlates** any DNS/HTTP callback
+  back to the exact URL + parameter that caused it. No callback ≠ proof of
+  absence — it's a signal, surfaced on the **URLs** tab.
+
+> These send crafted requests to the target. They are gated behind the Docker
+> modules (except the JS analyzer) and the **Bug bounty** workflow — run them only
+> where you're authorized.
+
 ## Self-training methodology
 
 When a scan finishes — and when the program stops — ReconMaster folds the result
@@ -239,8 +266,8 @@ each one:
 | **Custom** | exactly what you tick |
 
 Modules: `dns`, `whois`, `subdomains`, `geo`, `ports`, `http`, `tls`, `robots`,
-`search`, `dorks`, `url_intel`, `ai` (built-in) + `pd_subfinder`, `pd_httpx`,
-`pd_katana`, `nuclei`, `subcracker` (Docker).
+`search`, `dorks`, `url_intel`, `jsanalyze`, `ai` (built-in) + `pd_subfinder`,
+`pd_httpx`, `pd_katana`, `nuclei`, `subcracker`, `dalfox`, `oob` (Docker).
 
 ## Project layout
 
@@ -252,8 +279,10 @@ recon/
   active.py            port scan, HTTP fingerprint, security headers, TLS, robots
   search.py            live DuckDuckGo recon-query OSINT (brings result URLs back)
   urls.py              URL intel — Wayback/OTX gather, alive probe, vuln buckets
+  jsanalyzer.py        JS secret + endpoint mining (regex, no external tools)
+  oob.py               out-of-band payload building + interactsh correlation
   dorks.py             categorised Google-dork generator
-  tools.py             Docker toolbox orchestration (subfinder/httpx/katana/nuclei/…)
+  tools.py             Docker toolbox orchestration (subfinder/httpx/katana/nuclei/dalfox/interactsh/…)
   methodology.py       self-training store — yield-ranked playbook (methodology.json)
   ai.py                multi-provider AI client — DeepSeek / Ollama / Sandbase
   report.py            HTML report + safe Markdown→HTML
