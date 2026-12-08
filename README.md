@@ -3,10 +3,15 @@
 **An AI-assisted recon platform with a web console.** Organise work into
 **projects**, drive each scan with a **workflow** (full control over which
 modules run), and watch it live: a Burp-style **HTTP traffic** history, an
-**event log**, ranked findings, a Google-dork catalogue, and a multi-provider
-**AI analyst** (DeepSeek / Ollama / Sandbase) that summarises the attack surface
-and tells you **what to do next**. Scans are saved to a local database so history
-is browsable and re-exportable.
+**event log**, ranked findings, a Google-dork catalogue, live **search-engine
+OSINT**, **URL intelligence** (historical URLs sorted into SQLi / XSS /
+open-redirect / SSRF / LFI / SSTI / prototype-pollution / IDOR test buckets), an
+optional **Docker toolbox** of ProjectDiscovery tools (subfinder, httpx, katana,
+nuclei) + subcracker, and a multi-provider **AI analyst** (DeepSeek / Ollama /
+Sandbase) that summarises the attack surface and tells you **what to do next**.
+It also **trains itself**: after every scan it records which modules paid off and
+builds a ranked **methodology** to replay on the next target. Scans are saved to
+a local database so history is browsable and re-exportable.
 
 > ⚠ **For authorized security testing only.** Run this only against systems you
 > own or are explicitly permitted to test (e.g. an in-scope bug-bounty program).
@@ -22,13 +27,21 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
   ports, TLS handling, and the AI provider.
 - **Overview** — resolved IPs, DNS/WHOIS, subdomains, hosting/ASN, open ports,
   HTTP fingerprint, TLS, robots — with a stat bar.
+- **URLs** — historical URLs (Wayback + OTX, folded in with katana when Docker is
+  up), probed for which are **alive**, and sorted into **vuln-test buckets**
+  (SQLi / XSS / open-redirect / SSRF / LFI / SSTI / prototype-pollution / IDOR),
+  plus **admin/login** pages, **JS files**, and interesting extensions — and the
+  live **search-engine OSINT** results.
 - **Dorks** — the categorised, one-click Google-dork catalogue.
 - **Traffic** — every HTTP request the scanner made (method, URL, status, timing,
   size, type) — a live proxy-style history.
 - **Logs** — per-phase status plus a timestamped event log.
 - **AI** — the analyst's write-up (summary, ranked observations, next steps).
+- **Tools** — the **Docker toolbox** status (start/build it here) and per-scan
+  output from the containerised tools, plus the **learned methodology** playbook.
 
-Light (white/blue) and dark (Dracula) themes — toggle in the top bar. Download a
+Light (**white primary / navy-blue secondary**) and dark (**Dracula**) themes —
+toggle in the top bar. The UI is set in the **Ubuntu** font family. Download a
 self-contained **HTML report** or **JSON** for any scan, past ones included.
 
 ---
@@ -46,13 +59,26 @@ self-contained **HTML report** or **JSON** for any scan, past ones included.
 | **Active**  | Security headers | flags missing HSTS/CSP/X-Frame-Options/… and insecure cookies |
 | **Active**  | TLS | issuer, validity, expiry, SAN, cipher (reads even broken certs) |
 | **Active**  | robots.txt | disallowed paths + sitemap discovery |
+| **OSINT**   | Search-engine | runs scoped DuckDuckGo recon queries and brings the result URLs back |
 | **OSINT**   | Google dorks | 9 categories of ready-to-click scoped searches |
+| **URLs**    | URL intel | Wayback + OTX historical URLs → alive probe → SQLi/XSS/redirect/SSRF/LFI/SSTI/proto/IDOR buckets + admin/JS/ext |
+| **Docker**  | subfinder | ProjectDiscovery passive subdomain enumeration |
+| **Docker**  | httpx | fast alive + title/tech/status probing of all hosts |
+| **Docker**  | katana | JS-aware crawl; URLs folded into the vuln buckets |
+| **Docker**  | nuclei | template-based vulnerability scan |
+| **Docker**  | subcracker | [0xsh4n/subcracker](https://github.com/0xsh4n/subcracker) brute/mutation enum |
 | **AI**      | DeepSeek / Ollama / Sandbase | attack-surface summary, ranked observations, prioritised next steps, best dorks to run |
 
 Passive-only mode touches nothing on the target — it uses DNS resolvers and
 public OSINT APIs. Active probing is **non-destructive**: a connect scan, one
-HTTP GET per scheme, a TLS handshake, and a robots.txt fetch. Nothing here sends
-exploit payloads; the AI recommends next steps for a human to perform.
+HTTP GET per scheme, a TLS handshake, a robots.txt fetch, and alive-probing of
+historical URLs. Nothing here sends exploit payloads; the bucketing just groups
+URLs by *likely* bug class for a human (or nuclei) to test. The AI recommends
+next steps for a human to perform.
+
+The **Docker** modules are optional and only run when the toolbox container is
+up. If Docker isn't installed, those modules skip cleanly and the rest of the
+scan runs normally — the app never breaks because Docker is absent.
 
 ## Install
 
@@ -102,17 +128,63 @@ just type its name in the **Model** field. A remote Ollama host? Put its URL in
 ReconMaster calls Ollama's **native** API with reasoning disabled (`think:false`)
 and keeps the model loaded for 30 min, so later scans skip the load.
 
-**Model choice on CPU-only machines matters a lot:**
+**Model choice depends on your hardware:**
 
-| Model | Quality here | Speed (CPU-only) |
-|-------|--------------|------------------|
-| `qwen2.5:7b-instruct` *(default)* | clean, follows the format, directly useful | slow — ~4–7 min |
-| `qwen3:4b` | faster tokens, but "reasons out loud" and truncates | ~2–4 min, rambly |
-| `qwen3:1.7b` / `llama3.2:3b` | lighter | fastest local option |
+| Model | Quality here | Fits a 4 GB GPU? | Speed |
+|-------|--------------|------------------|-------|
+| `qwen3:4b` | good; reasons out loud (we disable that) | **yes** (~2.5 GB, full GPU offload) | fastest on a GTX 1650 |
+| `qwen2.5:7b-instruct` *(default)* | clean, follows the format, directly useful | partly (~4.7 GB — spills to RAM) | slower on 4 GB; ideal with 6 GB+ |
+| `qwen3:1.7b` / `llama3.2:3b` | lighter | yes | fastest, least capable |
 
-Local inference with **no GPU** is inherently slow (a few tokens/sec). If you
-want fast, high-quality analysis, a cloud provider (**Sandbase**, or top up
+**On a GTX 1650 (4 GB VRAM) / 8 GB RAM:** `qwen3:4b` fits entirely on the GPU and
+is the fast local pick; the default `qwen2.5:7b-instruct` still runs but Ollama
+offloads part of it to system RAM, so it's slower. Type whichever you prefer in
+the **Model** field. Local inference with **no GPU** is slow (a few tokens/sec).
+For fast, high-quality analysis, a cloud provider (**Sandbase**, or top up
 **DeepSeek**) returns in seconds. Ollama is the private, free, offline option.
+
+## Docker toolbox (ProjectDiscovery tools, subcracker, shodan/censys)
+
+The external CLIs run inside a single **`reconmaster-tools`** container so your
+host only needs Docker — nothing to install on Windows. The container bundles
+**subfinder, dnsx, httpx, katana, nuclei, waybackurls, gau, dalfox,
+interactsh-client**, **[subcracker](https://github.com/0xsh4n/subcracker)**, and
+the **shodan** / **censys** CLIs.
+
+- **Auto-start:** when you run `python app.py`, it tries to bring the toolbox up
+  in the background. The very first time you must **build** the image (it
+  compiles the Go tools and pulls nuclei templates — several minutes):
+
+  ```powershell
+  docker compose -f docker/docker-compose.yml build
+  ```
+
+  After that it starts in seconds. You can also build/start it from the **Tools**
+  tab (**⚙ Build + start**), or bring it up manually:
+
+  ```powershell
+  docker compose -f docker/docker-compose.yml up -d
+  ```
+
+- **Keys for shodan / censys** (optional) — set them in the host env or in
+  `docker/.env`: `SHODAN_API_KEY`, `CENSYS_API_ID`, `CENSYS_API_SECRET`.
+- **No Docker? No problem.** Every Docker-backed module degrades gracefully: it
+  logs *"toolbox not ready"* and skips, and the native modules (DNS, WHOIS,
+  crt.sh subs, ports, HTTP/TLS, search, URL intel, AI) run as usual. The **Tools**
+  tab shows the toolbox status and the exact build command when it isn't ready.
+
+Run the **Bug bounty (Docker)** workflow to use everything, or tick individual
+Docker modules in **Custom**.
+
+## Self-training methodology
+
+When a scan finishes — and when the program stops — ReconMaster folds the result
+into **`methodology.json`**: it tracks, per module, how often it actually
+produced something (its *yield rate*), aggregates recurring signals (common open
+ports, technologies, which vuln-param classes show up), and rebuilds a
+**playbook** — an ordered, yield-ranked methodology it can replay on the next
+target. Think of it as the tool learning from your engagements. See it on the
+**Tools** tab under *Learned methodology*, or at `GET /api/methodology`.
 
 ## TLS interception (Kaspersky / corporate proxy)
 
@@ -146,9 +218,11 @@ On Windows you can also just double-click **`run.bat`**.
    *Custom* — then tick/untick individual **modules** for full control.
 4. (Optional) narrow the **ports**, choose an **AI provider**, and supply a key
    if a cloud provider needs one.
-5. Hit **Run recon**. The **Overview**, **Traffic**, **Logs** and **AI** tabs
-   fill in live; the scan is saved to **history** when it finishes.
-6. Re-open any past scan from history, or download its **HTML report** /
+5. Hit **Run recon**. The **Overview**, **URLs**, **Traffic**, **Logs** and
+   **AI** tabs fill in live; the scan is saved to **history** when it finishes.
+6. Check the **Tools** tab for the Docker toolbox status and the learned
+   methodology playbook.
+7. Re-open any past scan from history, or download its **HTML report** /
    **JSON** from the top bar.
 
 ## Workflows & modules
@@ -158,13 +232,15 @@ each one:
 
 | Workflow | Runs |
 |----------|------|
-| **Passive OSINT** | DNS, WHOIS, subdomains, ASN/GeoIP, dorks, AI — no packets to the target |
+| **Passive OSINT** | DNS, WHOIS, subdomains, ASN/GeoIP, search, dorks, AI — no packets to the target |
 | **Quick triage** | DNS, GeoIP, ports, HTTP, TLS, dorks, AI |
-| **Full recon** | everything |
+| **Full recon** | all built-in modules (no Docker): passive + active + search + URL intel + AI |
+| **Bug bounty (Docker)** | everything, including the Docker tools (subfinder, httpx, katana, nuclei, subcracker) |
 | **Custom** | exactly what you tick |
 
 Modules: `dns`, `whois`, `subdomains`, `geo`, `ports`, `http`, `tls`, `robots`,
-`dorks`, `ai`.
+`search`, `dorks`, `url_intel`, `ai` (built-in) + `pd_subfinder`, `pd_httpx`,
+`pd_katana`, `nuclei`, `subcracker` (Docker).
 
 ## Project layout
 
@@ -174,20 +250,28 @@ recon/
   utils.py             target parsing (domain vs IP), helpers
   passive.py           DNS, WHOIS, crt.sh/HackerTarget subs, ASN/GeoIP
   active.py            port scan, HTTP fingerprint, security headers, TLS, robots
+  search.py            live DuckDuckGo recon-query OSINT (brings result URLs back)
+  urls.py              URL intel — Wayback/OTX gather, alive probe, vuln buckets
   dorks.py             categorised Google-dork generator
+  tools.py             Docker toolbox orchestration (subfinder/httpx/katana/nuclei/…)
+  methodology.py       self-training store — yield-ranked playbook (methodology.json)
   ai.py                multi-provider AI client — DeepSeek / Ollama / Sandbase
   report.py            HTML report + safe Markdown→HTML
   engine.py            phase orchestrator — module gates, event log, traffic
   store.py             SQLite persistence (projects + scans)
   traffic.py           HTTP traffic recorder (requests session hooks)
   workflows.py         workflow presets + per-module control
+docker/
+  Dockerfile           toolbox image (ProjectDiscovery tools, subcracker, shodan/censys)
+  docker-compose.yml   reconmaster-tools service (auto-started by app.py)
 templates/index.html   the single-page console (markup)
-static/style.css       Dracula dark + white/blue light themes
+static/style.css       Dracula dark + white/navy light themes · Ubuntu font
 static/app.js          SPA logic (projects, tabs, live polling, renderers)
 requirements.txt
 .env.example           DEEPSEEK_API_KEY / SANDBASE_API_KEY template
 run.bat                Windows one-click launcher
 reconmaster.db         SQLite store (created on first run; git-ignored)
+methodology.json       learned methodology (created as scans run; git-ignored)
 ```
 
 ## Notes & limits

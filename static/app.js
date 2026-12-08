@@ -214,6 +214,7 @@ function showTab(name) {
   $("#tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tabpanel").forEach((p) => p.classList.add("hidden"));
   $("#tab-" + name).classList.remove("hidden");
+  if (name === "tools") loadToolsTab();
 }
 
 // ---------------------------------------------------------------- render
@@ -228,12 +229,16 @@ function render() {
   const canDl = SCAN_ID && CUR.status && CUR.status !== "running" && CUR.status !== "queued";
   $("#dlhtml").disabled = !canDl; $("#dljson").disabled = !canDl;
   $("#b-traffic").textContent = (CUR.traffic || []).length;
+  const ui = r.url_intel || {};
+  $("#b-urls").textContent = ui.total || 0;
 
   renderOverview(r);
+  renderURLs(r);
   renderDorks(r);
   renderTraffic(CUR.traffic || []);
   renderLogs(CUR.log || [], CUR.steps || []);
   renderAI(r);
+  renderScanTools(r);
 }
 
 function card(title, inner) { return `<div class="card"><h3>${esc(title)}</h3>${inner}</div>`; }
@@ -355,6 +360,160 @@ function renderAI(r) {
   el.innerHTML = ai.markdown
     ? `<div class="card"><h3>${hdr}</h3><div class="md">${md(ai.markdown)}</div></div>`
     : `<div class="card"><h3>${hdr}</h3><p class="warn">${esc(ai.error || "not run")}</p></div>`;
+}
+
+// ---------------------------------------------------------------- URL intel
+const BUCKET_LABELS = {
+  sqli: "SQL injection", xss: "XSS / reflected", redirect: "Open redirect",
+  ssrf: "SSRF", lfi: "LFI / path traversal", ssti: "SSTI / template",
+  proto: "Prototype pollution", idor: "IDOR / access control",
+};
+function urlList(urls, max = 200) {
+  const items = (urls || []).slice(0, max).map((u) => {
+    const url = typeof u === "string" ? u : u.url;
+    const extra = u && u.params ? ` <span class="tag">${u.params.map(esc).join(", ")}</span>` : "";
+    return `<li><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>${extra}</li>`;
+  }).join("");
+  const more = urls && urls.length > max ? `<li class="muted">…and ${urls.length - max} more</li>` : "";
+  return `<ul class="urllist">${items}${more}</ul>`;
+}
+function renderURLs(r) {
+  const el = $("#tab-urls");
+  const ui = r.url_intel, sr = r.search;
+  if ((!ui || !ui.total) && (!sr || !sr.total_results)) {
+    el.innerHTML = '<div class="empty">No URL intel yet. Enable the “URL intel” and “Search” modules.</div>'; return;
+  }
+  let html = "";
+
+  if (ui && ui.total) {
+    const src = ui.sources || {};
+    html += `<div class="statbar">
+      <div class="stat"><b>${ui.total}</b><small>URLs gathered</small></div>
+      <div class="stat"><b>${ui.alive_count || 0}</b><small>alive</small></div>
+      <div class="stat"><b>${ui.param_urls_total || 0}</b><small>param URLs</small></div>
+      <div class="stat"><b>${(ui.admin_login || []).length}</b><small>admin/login</small></div>
+      <div class="stat"><b>${(ui.js_files || []).length}</b><small>JS files</small></div>
+      <div class="stat"><b>${src.wayback || 0}/${src.otx || 0}</b><small>wayback/otx</small></div></div>`;
+
+    const cats = ui.categories || {};
+    const keys = Object.keys(cats);
+    if (keys.length) {
+      html += '<div class="card"><h3>Vulnerability test buckets</h3><p class="muted small">URLs grouped by likely bug class from their parameters (gf-style). Test only what you are authorized to.</p>';
+      html += '<div class="buckets">';
+      for (const k of keys) {
+        html += `<details class="bucket"><summary>${esc(BUCKET_LABELS[k] || k)} <span class="badge">${cats[k].length}</span></summary>${urlList(cats[k])}</details>`;
+      }
+      html += "</div></div>";
+    }
+    if ((ui.admin_login || []).length)
+      html += card("Admin / login pages (" + ui.admin_login.length + ")", urlList(ui.admin_login));
+    if ((ui.js_files || []).length)
+      html += card("JavaScript files (" + ui.js_files.length + ") — analyze for endpoints & secrets", urlList(ui.js_files));
+    const byExt = ui.by_extension || {};
+    if (Object.keys(byExt).length) {
+      let inner = "";
+      for (const [ext, list] of Object.entries(byExt)) inner += `<details class="bucket"><summary>${esc(ext)} <span class="badge">${list.length}</span></summary>${urlList(list)}</details>`;
+      html += '<div class="card"><h3>Interesting extensions</h3><div class="buckets">' + inner + "</div></div>";
+    }
+    if ((ui.alive || []).length) {
+      html += '<div class="card"><h3>Alive URLs (' + ui.alive.length + ')</h3><table class="lst"><thead><tr><th>Status</th><th>URL</th><th>Type</th></tr></thead><tbody>' +
+        ui.alive.slice(0, 300).map((a) => `<tr><td class="scode-${String(a.status)[0]}">${a.status}</td><td><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url)}</a></td><td class="muted">${esc(a.content_type || "")}</td></tr>`).join("") +
+        "</tbody></table></div>";
+    }
+  }
+
+  if (sr && (sr.queries || []).length) {
+    let inner = "";
+    for (const q of sr.queries) {
+      inner += `<details class="bucket"${q.count ? " open" : ""}><summary>${esc(q.label)} <span class="badge">${q.count}</span> <code>${esc(q.query)}</code></summary>` +
+        (q.results && q.results.length
+          ? '<ul class="urllist">' + q.results.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.url)}</a><div class="muted small">${esc(x.url)}</div></li>`).join("") + "</ul>"
+          : '<p class="muted small">No results.</p>') + "</details>";
+    }
+    html += `<div class="card"><h3>Search-engine OSINT (${esc(sr.engine || "search")}) — ${sr.total_results || 0} result(s)</h3><div class="buckets">${inner}</div></div>`;
+  }
+  el.innerHTML = html || '<div class="empty">No URL intel.</div>';
+}
+
+// --------------------------------------------------- per-scan Docker tool output
+let SCAN_TOOLS_HTML = "";
+function renderScanTools(r) {
+  const t = r.tools || {};
+  let html = "";
+  if ((t.httpx || []).length) {
+    html += '<div class="card"><h3>httpx — live hosts (' + t.httpx.length + ')</h3><table class="lst"><thead><tr><th>Status</th><th>URL</th><th>Title</th><th>Tech</th></tr></thead><tbody>' +
+      t.httpx.slice(0, 300).map((h) => `<tr><td class="scode-${String(h.status_code || h.status || "x")[0]}">${esc(h.status_code || h.status || "")}</td><td>${esc(h.url || h.input || "")}</td><td class="muted">${esc(h.title || "")}</td><td class="muted">${esc((h.tech || h.technologies || []).join(", "))}</td></tr>`).join("") +
+      "</tbody></table></div>";
+  }
+  if ((t.nuclei || []).length) {
+    html += '<div class="card"><h3>nuclei — findings (' + t.nuclei.length + ')</h3><table class="lst"><thead><tr><th>Severity</th><th>Template</th><th>Matched</th></tr></thead><tbody>' +
+      t.nuclei.slice(0, 300).map((n) => { const info = n.info || {}; const sev = info.severity || "info"; return `<tr><td class="sev-${esc(sev)}">${esc(sev)}</td><td>${esc(info.name || n["template-id"] || n.templateID || "")}</td><td class="muted">${esc(n["matched-at"] || n.host || "")}</td></tr>`; }).join("") +
+      "</tbody></table></div>";
+  }
+  if (t.katana && (t.katana.urls || []).length)
+    html += card("katana — crawled URLs (" + t.katana.urls.length + ")", urlList(t.katana.urls));
+  if (t.subcracker)
+    html += card("subcracker — exit " + (t.subcracker.rc == null ? "?" : t.subcracker.rc),
+      '<pre class="out">' + esc((t.subcracker.lines || []).join("\n") || "(no output)") + "</pre>");
+  SCAN_TOOLS_HTML = html;
+}
+
+// ------------------------------------------- Tools tab (Docker + methodology)
+async function loadToolsTab() {
+  const el = $("#tab-tools");
+  el.innerHTML = '<div class="empty">Loading toolbox status…</div>';
+  let st = {}, me = {};
+  try { st = await (await fetch("/api/tools/status")).json(); } catch { }
+  try { me = await (await fetch("/api/methodology")).json(); } catch { }
+
+  const yn = (b) => b ? '<span class="good">yes</span>' : '<span class="bad">no</span>';
+  const strow = (k, v) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
+  let html = '<div class="card"><h3>🐳 Docker toolbox</h3><table class="kv">' +
+    strow("Docker available", yn(st.docker)) + strow("Image built", yn(st.image)) +
+    strow("Container running", yn(st.container)) +
+    strow("Compose file", `<code>${esc(st.compose_file || "")}</code>`) +
+    strow("Last action", esc((st.last && st.last.reason) || "—")) + "</table>";
+  if (!st.docker) html += '<p class="warn small">Docker isn’t available on this host. The native modules still run; the Docker tools (subfinder, httpx, katana, nuclei, subcracker) skip until Docker is installed and running.</p>';
+  else if (!st.image) html += '<p class="warn small">Image not built yet. Build it once (takes a few minutes): <code>docker compose -f docker/docker-compose.yml build</code></p>';
+  else if (!st.container) html += '<p class="muted small">Image is built. Start the toolbox below (or it auto-starts with the app).</p>';
+  html += '<div class="runbar"><button class="btn ghost small" id="tools-up">▲ Start toolbox</button> <button class="btn ghost small" id="tools-build">⚙ Build + start (slow)</button> <span id="tools-msg" class="muted small"></span></div></div>';
+
+  // learned methodology
+  const pb = me.playbook || [];
+  html += '<div class="card"><h3>🎓 Learned methodology <span class="muted small">— trained over ' + (me.runs || 0) + ' scan(s)</span></h3>';
+  if (!pb.length) html += '<p class="muted">No methodology yet — run a few scans and the tool ranks which modules pay off, then replays them first.</p>';
+  else {
+    html += '<table class="lst"><thead><tr><th>#</th><th>Module</th><th>Yield</th><th>Hits/Runs</th><th>Note</th></tr></thead><tbody>' +
+      pb.map((p) => `<tr><td>${p.step}</td><td><b>${esc(p.module)}</b></td><td>${Math.round((p.yield_rate || 0) * 100)}%</td><td class="muted">${p.hits}/${p.runs}</td><td class="muted">${esc(p.note || "")}</td></tr>`).join("") +
+      "</tbody></table>";
+  }
+  const sig = me.signals || {};
+  const sigCard = (title, obj) => {
+    const keys = Object.keys(obj || {});
+    if (!keys.length) return "";
+    return `<h4>${esc(title)}</h4><div>` + keys.map((k) => `<span class="tag">${esc(k)} <b>${obj[k]}</b></span>`).join("") + "</div>";
+  };
+  const sc = sigCard("Common open ports", sig.common_ports) + sigCard("Common technologies", sig.common_tech) + sigCard("Vuln-param classes seen", sig.vuln_param_classes);
+  if (sc) html += "<hr>" + sc;
+  html += "</div>";
+
+  // per-scan Docker tool output (from the scan currently shown)
+  if (SCAN_TOOLS_HTML) html += '<div class="card-sep">Docker tool output — current scan</div>' + SCAN_TOOLS_HTML;
+
+  el.innerHTML = html;
+  const up = $("#tools-up"), build = $("#tools-build"), tmsg = $("#tools-msg");
+  const doUp = async (withBuild) => {
+    tmsg.textContent = withBuild ? "building… this can take several minutes" : "starting…";
+    up.disabled = build.disabled = true;
+    try {
+      const res = await (await fetch("/api/tools/up", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ build: withBuild }) })).json();
+      tmsg.textContent = res.reason || (res.ready ? "ready" : "not ready");
+    } catch (e) { tmsg.textContent = "request failed"; }
+    up.disabled = build.disabled = false;
+    setTimeout(loadToolsTab, 800);
+  };
+  if (up) up.onclick = () => doUp(false);
+  if (build) build.onclick = () => doUp(true);
 }
 
 init();

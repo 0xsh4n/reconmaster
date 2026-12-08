@@ -6,3 +6,5 @@ output/
 reconmaster.db
 reconmaster.db-wal
 reconmaster.db-shm
+methodology.json
+docker/.env

@@ -8,22 +8,24 @@
   --orange:#ffb86c; --red:#ff5555; --yellow:#f1fa8c;
   --accent:var(--purple); --accent2:var(--cyan);
   --shadow:0 18px 50px #0006;
+  --font:'Ubuntu',ui-sans-serif,system-ui,'Segoe UI',sans-serif;
+  --mono:'Ubuntu Mono',ui-monospace,'Cascadia Code',monospace;
 }
 :root[data-theme="light"]{
-  /* White & blue */
-  --bg:#f3f6fc; --bg2:#eaf0fb; --panel:#ffffff; --panel2:#f6f9ff;
-  --line:#d6e0f0; --line2:#e6edf8;
-  --text:#0f2544; --muted:#5a6b86; --faint:#8aa0c0;
-  --cyan:#0e7490; --green:#128a52; --purple:#2563eb; --pink:#c026d3;
-  --orange:#c2690b; --red:#dc2626; --yellow:#9a7a06;
-  --accent:#2563eb; --accent2:#0e7490;
-  --shadow:0 10px 30px #1e3a6b1f;
+  /* Primary white, secondary navy blue */
+  --bg:#ffffff; --bg2:#f5f8fd; --panel:#ffffff; --panel2:#f7faff;
+  --line:#dbe4f1; --line2:#eef3fa;
+  --text:#0a1f44; --muted:#51607c; --faint:#93a6c4;
+  --cyan:#1d4ed8; --green:#0f8a4d; --purple:#1e3a8a; --pink:#be185d;
+  --orange:#b45309; --red:#dc2626; --yellow:#92730a;
+  --accent:#1e3a8a; --accent2:#2563eb;
+  --shadow:0 12px 34px #13295b1a;
 }
 
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);
-  font:14.5px/1.55 ui-sans-serif,system-ui,Segoe UI,sans-serif}
+  font:14.5px/1.55 var(--font)}
 #app{display:grid;grid-template-columns:270px 1fr;height:100vh;overflow:hidden}
 a{color:var(--accent2)}
 .muted{color:var(--muted)}.small{font-size:12px}
@@ -33,7 +35,7 @@ a{color:var(--accent2)}
 /* ---------------------------------------------------------------- sidebar */
 .sidebar{background:var(--bg2);border-right:1px solid var(--line);
   display:flex;flex-direction:column;overflow:hidden}
-.brand{font:800 18px ui-monospace,monospace;letter-spacing:.14em;padding:18px 16px;
+.brand{font:800 18px var(--mono);letter-spacing:.14em;padding:18px 16px;
   border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:8px}
 .brand span{color:var(--accent)}.brand small{color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.06em}
 .side-sec{padding:14px 12px;border-bottom:1px solid var(--line);min-height:0;display:flex;flex-direction:column}
@@ -50,7 +52,7 @@ a{color:var(--accent2)}
 .plist li:hover,.slist li:hover{background:var(--panel)}
 .plist li.sel{background:var(--panel);border-color:var(--accent)}
 .plist li .pname{font-weight:600}.plist li .pmeta{color:var(--muted);font-size:11px}
-.slist li{font:12px ui-monospace,monospace;display:flex;flex-direction:column;gap:2px}
+.slist li{font:12px var(--mono);display:flex;flex-direction:column;gap:2px}
 .slist li.sel{background:var(--panel);border-color:var(--accent2)}
 .slist .st{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
 .slist .st.done{color:var(--green)}.slist .st.running{color:var(--orange)}
@@ -62,10 +64,10 @@ a{color:var(--accent2)}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel2)}
 .crumbs{display:flex;align-items:baseline;gap:12px;min-width:0}
-#curproj{font-weight:700}.target{font:12px ui-monospace,monospace;color:var(--accent2)}
+#curproj{font-weight:700}.target{font:12px var(--mono);color:var(--accent2)}
 .topctl{display:flex;align-items:center;gap:8px}
 .pill{border:1px solid var(--line);border-radius:999px;padding:5px 12px;
-  font:12px ui-monospace,monospace;color:var(--muted);background:var(--bg)}
+  font:12px var(--mono);color:var(--muted);background:var(--bg)}
 .pill.running{color:var(--orange);border-color:var(--orange)}
 .pill.done{color:var(--green);border-color:var(--green)}
 .pill.error{color:var(--red);border-color:var(--red)}
@@ -121,12 +123,12 @@ input:focus,select:focus{outline:none;border-color:var(--accent)}
 .kv{width:100%;border-collapse:collapse;font-size:13.5px}
 .kv th{text-align:left;color:var(--muted);font-weight:600;width:190px;vertical-align:top;padding:4px 10px 4px 0}
 .kv td{padding:4px 0;vertical-align:top;word-break:break-word}
-.lst{width:100%;border-collapse:collapse;font:12.5px ui-monospace,monospace}
+.lst{width:100%;border-collapse:collapse;font:12.5px var(--mono)}
 .lst th{text-align:left;color:var(--muted);border-bottom:1px solid var(--line);padding:7px 8px;position:sticky;top:0;background:var(--panel)}
 .lst td{padding:6px 8px;border-bottom:1px solid var(--line2);vertical-align:top;word-break:break-word}
 code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12px;color:var(--orange)}
 .tag{display:inline-block;background:var(--bg);border:1px solid var(--line);color:var(--accent2);
-  border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font:12px ui-monospace,monospace}
+  border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font:12px var(--mono)}
 
 /* traffic */
 .traffic td.m{color:var(--accent2)}
@@ -134,7 +136,7 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding
 
 /* logs */
 .logbox{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px;
-  font:12.5px/1.6 ui-monospace,monospace;max-height:70vh;overflow:auto}
+  font:12.5px/1.6 var(--mono);max-height:70vh;overflow:auto}
 .logline{display:flex;gap:10px}.logline .lt{color:var(--faint);flex:none}
 .logline.err .lm{color:var(--red)}.logline.warn .lm{color:var(--orange)}
 
@@ -144,3 +146,28 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding
 .md ul,.md ol{margin:6px 0 10px;padding-left:22px}.md li{margin:4px 0}
 .md p{margin:8px 0}.md code{color:var(--accent2)}.md strong{color:var(--text)}
 .md pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}
+
+/* URL intel + vuln buckets */
+.urllist{list-style:none;margin:8px 0 0;padding:0;max-height:360px;overflow:auto;
+  font:12.5px var(--mono)}
+.urllist li{padding:4px 0;border-bottom:1px solid var(--line2);word-break:break-all}
+.urllist li .muted{font-size:11px}
+.buckets{display:flex;flex-direction:column;gap:8px}
+.bucket{border:1px solid var(--line);border-radius:9px;background:var(--bg2)}
+.bucket>summary{cursor:pointer;padding:10px 12px;color:var(--text);font-weight:600;
+  list-style:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bucket>summary::-webkit-details-marker{display:none}
+.bucket>summary:hover{color:var(--accent)}
+.bucket[open]>summary{border-bottom:1px solid var(--line)}
+.bucket>summary code{font-size:11px}
+.bucket .urllist{padding:4px 12px 10px}
+.card-sep{color:var(--accent2);font:11px var(--mono);text-transform:uppercase;
+  letter-spacing:.1em;margin:22px 0 10px;border-top:1px solid var(--line);padding-top:14px}
+pre.out{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;
+  overflow:auto;max-height:340px;font:12px var(--mono);white-space:pre-wrap;word-break:break-word}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+
+/* nuclei severities */
+.sev-info{color:var(--muted)}.sev-low{color:var(--cyan)}.sev-medium{color:var(--orange)}
+.sev-high{color:var(--red)}.sev-critical{color:#fff;background:var(--red);padding:1px 7px;border-radius:5px}
+:root[data-theme="light"] .sev-critical{color:#fff}

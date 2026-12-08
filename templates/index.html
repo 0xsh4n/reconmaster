@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ReconMaster // recon platform</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -41,10 +44,12 @@
     <nav class="tabs" id="tabs">
       <button data-tab="scan" class="active">⚙ New Scan</button>
       <button data-tab="overview">▦ Overview</button>
+      <button data-tab="urls">🔗 URLs <span class="badge" id="b-urls">0</span></button>
       <button data-tab="dorks">🔎 Dorks</button>
       <button data-tab="traffic">🌐 Traffic <span class="badge" id="b-traffic">0</span></button>
       <button data-tab="logs">📜 Logs</button>
       <button data-tab="ai">🧠 AI</button>
+      <button data-tab="tools">🐳 Tools</button>
     </nav>
 
     <section class="panels">
@@ -93,6 +98,8 @@
 
       <!-- OVERVIEW -->
       <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
+      <!-- URLS -->
+      <div class="tabpanel hidden" id="tab-urls"><div class="empty">No URL intel yet (enable URL intel + Search).</div></div>
       <!-- DORKS -->
       <div class="tabpanel hidden" id="tab-dorks"><div class="empty">No dorks yet.</div></div>
       <!-- TRAFFIC -->
@@ -101,6 +108,8 @@
       <div class="tabpanel hidden" id="tab-logs"><div class="empty">No log output yet.</div></div>
       <!-- AI -->
       <div class="tabpanel hidden" id="tab-ai"><div class="empty">AI analysis will appear here.</div></div>
+      <!-- TOOLS -->
+      <div class="tabpanel hidden" id="tab-tools"><div class="empty">Loading toolbox…</div></div>
     </section>
   </main>
 </div>

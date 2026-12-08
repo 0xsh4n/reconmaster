@@ -1,0 +1,23 @@
+# ReconMaster toolbox container.
+#   build:  docker compose -f docker/docker-compose.yml build
+#   up:     docker compose -f docker/docker-compose.yml up -d
+# The Python app auto-runs `up -d` on start if Docker is available.
+services:
+  tools:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: reconmaster-tools:latest
+    container_name: reconmaster-tools
+    command: ["sleep", "infinity"]
+    restart: unless-stopped
+    # Optional API keys for shodan / censys (set them in docker/.env or the host env)
+    environment:
+      - SHODAN_API_KEY=${SHODAN_API_KEY:-}
+      - CENSYS_API_ID=${CENSYS_API_ID:-}
+      - CENSYS_API_SECRET=${CENSYS_API_SECRET:-}
+    volumes:
+      - toolbox-data:/work
+
+volumes:
+  toolbox-data:

@@ -24,6 +24,7 @@ except Exception:  # pragma: no cover
     pass
 
 import argparse
+import atexit
 import io
 import json
 import os
@@ -33,7 +34,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 
-from recon import __version__, store
+from recon import __version__, methodology, store, tools
 from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
 from recon.report import build_html_report
@@ -62,6 +63,12 @@ def create_app():
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     store.init_db()
+
+    # Bring the Docker toolbox up in the background (best-effort; the app works
+    # fine without it — Docker-backed modules just skip).
+    threading.Thread(target=tools.ensure_up, daemon=True).start()
+    # On shutdown, flush the learned methodology to disk.
+    atexit.register(methodology.flush)
 
     state = {"engine": None, "cancel": None}
     lock = threading.RLock()
@@ -182,6 +189,24 @@ def create_app():
             return jsonify(status="idle", progress="Ready", steps=[], log=[],
                            results={}, traffic_count=0)
         return jsonify(eng.snapshot())
+
+    # ------------------------------------------------------------- docker tools
+    @app.get("/api/tools/status")
+    def tools_status():
+        return jsonify(tools.status())
+
+    @app.post("/api/tools/up")
+    def tools_up():
+        data = request.get_json(force=True, silent=True) or {}
+        # build=True can take many minutes the first time (go install + templates)
+        return jsonify(tools.ensure_up(build=bool(data.get("build"))))
+
+    # -------------------------------------------------------------- methodology
+    @app.get("/api/methodology")
+    def methodology_view():
+        rec = methodology.recommend()
+        rec["module_stats"] = methodology.load().get("module_stats", {})
+        return jsonify(rec)
 
     @app.get("/api/scans/<int:sid>")
     def get_scan(sid):
