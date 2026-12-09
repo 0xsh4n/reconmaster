@@ -207,7 +207,8 @@ the **shodan** / **censys** CLIs.
 
 - **Auto-start:** when you run `python app.py`, it tries to bring the toolbox up
   in the background. The very first time you must **build** the image (it
-  compiles the Go tools and pulls nuclei templates — several minutes):
+  downloads prebuilt release binaries and pulls nuclei templates — a minute or
+  two, no Go compiler needed):
 
   ```powershell
   docker compose -f docker/docker-compose.yml build
@@ -232,10 +233,10 @@ Docker modules in **Custom**.
 
 ### Build fails with `x509: certificate signed by unknown authority`
 
-Your machine runs a TLS-intercepting proxy or antivirus (e.g. **Kaspersky**)
-that re-signs HTTPS with its own root CA — the same thing `truststore` handles
-for the Python side. The build container doesn't trust that CA, so Go/pip/git
-downloads fail. Two fixes:
+Your machine runs a TLS-intercepting proxy or antivirus that re-signs HTTPS with
+its own root CA — the same thing `truststore` handles for the Python side. The
+build container doesn't trust that CA, so the binary/pip/git downloads fail. Two
+fixes:
 
 - **Keep the build verified (preferred):** export your proxy/AV root CA and drop
   it into [`docker/certs/`](docker/certs/) as a `.crt` — see
@@ -283,7 +284,7 @@ ports, technologies, which vuln-param classes show up), and rebuilds a
 target. Think of it as the tool learning from your engagements. See it on the
 **Tools** tab under *Learned methodology*, or at `GET /api/methodology`.
 
-## TLS interception (Kaspersky / corporate proxy)
+## TLS interception (antivirus / corporate proxy)
 
 If HTTPS on your machine is intercepted by AV or a corporate proxy, Python's
 default CA bundle doesn't trust the interception root and cloud API calls fail

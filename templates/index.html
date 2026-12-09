@@ -44,6 +44,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="scan" class="active">New Scan</button>
       <button data-tab="overview">Overview</button>
+      <button data-tab="checklist">Checklist <span class="badge" id="b-checklist">0</span></button>
       <button data-tab="urls">URLs <span class="badge" id="b-urls">0</span></button>
       <button data-tab="dorks">Dorks</button>
       <button data-tab="traffic">Traffic <span class="badge" id="b-traffic">0</span></button>
@@ -100,6 +101,8 @@
 
       <!-- OVERVIEW -->
       <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
+      <!-- CHECKLIST -->
+      <div class="tabpanel hidden" id="tab-checklist"><div class="empty">Run a scan to see 94-item recon-checklist coverage + deliverable inventories.</div></div>
       <!-- URLS -->
       <div class="tabpanel hidden" id="tab-urls"><div class="empty">No URL intel yet (enable URL intel + Search).</div></div>
       <!-- DORKS -->
@@ -115,5 +118,20 @@
     </section>
   </main>
 </div>
+
+<!-- new-project modal (native dialog: focus-trapped, Esc to close) -->
+<dialog id="newproj-dialog" class="modal">
+  <form id="newproj-form">
+    <h3>New project</h3>
+    <label for="newproj-name">Project name</label>
+    <input id="newproj-name" name="name" placeholder="acme-bugbounty" autocomplete="off" required>
+    <p class="muted small" style="margin:6px 0 0">Groups scans under one target engagement.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="newproj-cancel">Cancel</button>
+      <button type="submit" class="btn primary" id="newproj-create">Create project</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="/static/app.js"></script>
 </body></html>

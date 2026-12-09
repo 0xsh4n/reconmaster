@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts and container files MUST stay LF — they run on Linux, and CRLF
+# breaks the shebang / `/bin/sh` when copied into the Docker image.
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+run.sh          text eol=lf
+scripts/hooks/* text eol=lf

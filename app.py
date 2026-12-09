@@ -14,8 +14,8 @@ For AUTHORIZED security testing only.
 
 from __future__ import annotations
 
-# Trust the OS certificate store first (fixes HTTPS interception by AV/proxy
-# such as Kaspersky). Must run before requests opens any TLS connection.
+# Trust the OS certificate store first (fixes HTTPS interception by AV or a
+# corporate proxy). Must run before requests opens any TLS connection.
 try:
     import truststore
 
@@ -245,6 +245,37 @@ def create_app():
         name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.json"
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
                          as_attachment=True, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/inventory/<name>.csv")
+    def inventory_csv(sid, name):
+        from recon import inventory
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        csv_text = inventory.build_csv(name, sc["results"])
+        if not csv_text:
+            abort(404)
+        tgt = _safe(sc["results"].get("target", "target"))
+        return send_file(io.BytesIO(csv_text.encode("utf-8")), mimetype="text/csv",
+                         as_attachment=True, download_name=f"{name}-inventory_{tgt}_{sid}.csv")
+
+    @app.get("/api/scans/<int:sid>/checklist.csv")
+    def checklist_csv(sid):
+        import csv as _csv
+
+        from recon import checklist as cl_mod
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        cov = sc["results"].get("checklist") or cl_mod.coverage(sc["results"])
+        buf = io.StringIO()
+        w = _csv.writer(buf, lineterminator="\n")
+        w.writerow(["#", "Phase", "Task", "Type", "Status", "Evidence"])
+        for it in cov["items"]:
+            w.writerow([it["id"], it["phase"], it["task"], it["type"], it["status"], it["evidence"]])
+        tgt = _safe(sc["results"].get("target", "target"))
+        return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv",
+                         as_attachment=True, download_name=f"checklist_{tgt}_{sid}.csv")
 
     return app
 

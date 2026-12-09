@@ -16,7 +16,7 @@ function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   localStorage.setItem("rm-theme", t);
 }
-applyTheme(localStorage.getItem("rm-theme") || "dark");
+applyTheme(localStorage.getItem("rm-theme") || "light");
 $("#themebtn").onclick = () =>
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 
@@ -50,6 +50,9 @@ async function init() {
   $("#runbtn").onclick = startScan;
   $("#stopbtn").onclick = stopScan;
   $("#newproj").onclick = newProject;
+  $("#newproj-form").addEventListener("submit", submitNewProject);
+  $("#newproj-cancel").onclick = () => $("#newproj-dialog").close();
+  $("#newproj-dialog").addEventListener("click", (e) => { if (e.target.id === "newproj-dialog") e.target.close(); });
   $("#dlhtml").onclick = () => SCAN_ID && (location.href = `/api/scans/${SCAN_ID}/report.html`);
   $("#dljson").onclick = () => SCAN_ID && (location.href = `/api/scans/${SCAN_ID}/report.json`);
   await loadProjects();
@@ -130,12 +133,26 @@ async function loadProjects() {
   ul.querySelectorAll("[data-del]").forEach((b) =>
     b.addEventListener("click", async (e) => { e.stopPropagation(); if (confirm("Delete this project and all its scans?")) { await fetch(`/api/projects/${b.dataset.del}`, { method: "DELETE" }); if (PROJECT == b.dataset.del) { PROJECT = null; $("#curproj").textContent = "No project selected"; $("#scanlist").innerHTML = '<li class="muted small">Select a project.</li>'; } loadProjects(); } }));
 }
-async function newProject() {
-  const name = prompt("Project name (e.g. acme-bugbounty):");
+function newProject() {
+  const dlg = $("#newproj-dialog");
+  $("#newproj-name").value = "";
+  dlg.showModal();
+  $("#newproj-name").focus();
+}
+async function submitNewProject(e) {
+  e.preventDefault();
+  const name = $("#newproj-name").value.trim();
   if (!name) return;
-  const p = await (await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) })).json();
-  await loadProjects();
-  if (p.id) selectProject(p.id, p.name);
+  const btn = $("#newproj-create");
+  btn.disabled = true;
+  try {
+    const p = await (await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) })).json();
+    $("#newproj-dialog").close();
+    await loadProjects();
+    if (p.id) selectProject(p.id, p.name);
+  } finally {
+    btn.disabled = false;
+  }
 }
 async function selectProject(id, name) {
   PROJECT = id;
@@ -236,8 +253,10 @@ function render() {
   $("#b-traffic").textContent = (CUR.traffic || []).length;
   const ui = r.url_intel || {};
   $("#b-urls").textContent = ui.total || 0;
+  $("#b-checklist").textContent = ((r.checklist || {}).counts || {}).covered || 0;
 
   renderOverview(r);
+  renderChecklist(r);
   renderURLs(r);
   renderDorks(r);
   renderTraffic(CUR.traffic || []);
@@ -258,6 +277,97 @@ function kv(pairs) {
   return rows ? `<table class="kv">${rows}</table>` : '<p class="muted">No data.</p>';
 }
 
+// --------------------------------------------------------- severity helpers
+const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
+const SEV_COLOR = {
+  critical: "var(--sev-critical)", high: "var(--sev-high)", medium: "var(--sev-medium)",
+  low: "var(--sev-low)", info: "var(--sev-info)",
+};
+function sevChip(sev) {
+  const s = SEV_ORDER.includes(sev) ? sev : "info";
+  return `<span class="sevchip ${s}">${s}</span>`;
+}
+function donutSVG(counts) {
+  const total = SEV_ORDER.reduce((a, k) => a + (counts[k] || 0), 0);
+  const r = 58, C = 2 * Math.PI * r;
+  let off = 0, segs = "";
+  if (total) {
+    for (const k of SEV_ORDER) {
+      const v = counts[k] || 0; if (!v) continue;
+      const len = C * v / total;
+      segs += `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${SEV_COLOR[k]}" stroke-width="18" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 70 70)"></circle>`;
+      off += len;
+    }
+  } else {
+    segs = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line2)" stroke-width="18"></circle>`;
+  }
+  return `<svg class="donut" viewBox="0 0 140 140">${segs}
+    <text x="70" y="68" text-anchor="middle" class="hole">${total}</text>
+    <text x="70" y="86" text-anchor="middle" class="holelbl">findings</text></svg>`;
+}
+function sevSummaryHTML(summary) {
+  if (!summary || !summary.counts) return "";
+  const c = summary.counts, total = summary.total || 0;
+  const tiles = SEV_ORDER.map((k) => `<div class="sevtile ${k}${c[k] ? "" : " zero"}"><b>${c[k] || 0}</b><small>${k}</small></div>`).join("");
+  const bar = total ? '<div class="sevbar">' + SEV_ORDER.map((k) => (c[k] ? `<i class="${k}" style="flex:${c[k]}"></i>` : "")).join("") + "</div>" : "";
+  const lhf = summary.lhf_count ? `<span class="lhf">${summary.lhf_count} low-hanging fruit</span>` : "";
+  const fs = summary.findings || [];
+  let table = "";
+  if (fs.length) {
+    table = '<div class="card"><h3>All findings (' + total + ')</h3><table class="findtable"><thead><tr><th>Severity</th><th>Finding</th><th>Source</th><th>Location</th><th></th></tr></thead><tbody>' +
+      fs.slice(0, 150).map((f) => `<tr><td>${sevChip(f.severity)}</td><td>${esc(f.name)}${f.note ? `<div class="muted small">${esc(f.note)}</div>` : ""}</td><td class="muted">${esc(f.source)}</td><td class="muted" style="word-break:break-all">${esc(f.location)}</td><td>${f.lhf ? '<span class="lhf">LHF</span>' : ""}</td></tr>`).join("") +
+      "</tbody></table></div>";
+  }
+  return `<div class="card"><h3>Findings by severity ${lhf}</h3>
+    <div class="sevsummary"><div class="donutwrap">${donutSVG(c)}</div>
+      <div><div class="sevtiles">${tiles}</div>${bar}</div></div></div>` + table;
+}
+
+// ------------------------------------------------- correlation / checklist
+function prioritiesHTML(r) {
+  const pr = (r.inventory && r.inventory.priorities) || [];
+  if (!pr.length) return "";
+  return `<div class="card"><h3>Priority follow-ups <span class="muted small">— ranked from everything found</span></h3>
+    <ul class="prio">` +
+    pr.map((p) => `<li><span class="p ${esc(p.priority)}">${esc(p.priority)}</span><span><span class="s">${esc(p.surface)}</span> <span class="w">— ${esc(p.why)}</span></span></li>`).join("") +
+    `</ul></div>`;
+}
+function covChip(s) {
+  const k = ["covered", "partial", "toolbox", "manual"].includes(s) ? s : "manual";
+  return `<span class="covchip ${k}">${k === "toolbox" ? "toolbox" : k}</span>`;
+}
+function renderChecklist(r) {
+  const el = $("#tab-checklist");
+  const cl = r.checklist;
+  if (!cl || !cl.items) {
+    el.innerHTML = '<div class="empty">Run a scan to see 94-item recon-checklist coverage + deliverable inventories.</div>';
+    return;
+  }
+  const c = cl.counts, inv = (r.inventory && r.inventory.inventory_counts) || {};
+  const dl = SCAN_ID ? `<div class="dlbar"><span class="muted small">Deliverables:</span>
+    <a class="btn small" href="/api/scans/${SCAN_ID}/checklist.csv">checklist.csv</a>` +
+    ["asset", "subdomain", "endpoint", "technology", "exposure"].map((n) =>
+      `<a class="btn small" href="/api/scans/${SCAN_ID}/inventory/${n}.csv">${n}-inventory.csv <span class="muted">(${inv[n] || 0})</span></a>`).join("") +
+    `</div>` : "";
+  let html = `<div class="card"><h3>Recon checklist coverage <span class="muted small">— ${cl.covered_pct}% auto-covered of ${cl.total} items</span></h3>
+    <div class="covtiles">
+      <div class="covtile covered"><b>${c.covered}</b><small>covered</small></div>
+      <div class="covtile partial"><b>${c.partial}</b><small>partial</small></div>
+      <div class="covtile toolbox"><b>${c.toolbox}</b><small>needs toolbox</small></div>
+      <div class="covtile manual"><b>${c.manual}</b><small>manual</small></div>
+    </div>
+    <p class="muted small" style="margin-top:12px">Covered = this scan has evidence · partial = module available but nothing found · toolbox = needs the Docker tools · manual = OSINT / human analysis no tool can auto-run.</p>
+    ${dl}</div>`;
+  const phases = {};
+  cl.items.forEach((it) => { (phases[it.phase] = phases[it.phase] || []).push(it); });
+  for (const [phase, items] of Object.entries(phases)) {
+    html += `<div class="card"><h3>${esc(phase)}</h3><table class="findtable"><thead><tr><th>#</th><th>Status</th><th>Task</th><th>Type</th><th>Evidence</th></tr></thead><tbody>` +
+      items.map((it) => `<tr><td class="muted">${it.id}</td><td>${covChip(it.status)}</td><td>${esc(it.task)}</td><td class="muted">${esc(it.type)}</td><td class="muted small">${esc(it.evidence)}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  }
+  el.innerHTML = html;
+}
+
 function renderOverview(r) {
   const el = $("#tab-overview");
   if (!r || !r.target) { el.innerHTML = '<div class="empty">No scan loaded.</div>'; return; }
@@ -265,7 +375,7 @@ function renderOverview(r) {
   const subs = (r.subdomains && r.subdomains.subdomains) || [];
   const ports = r.ports ? Object.values(r.ports).reduce((a, b) => a + b.length, 0) : 0;
   const miss = (r.http || []).reduce((a, h) => a + ((h.security_headers && h.security_headers.missing) || []).length, 0);
-  let html = `<div class="statbar">
+  let html = sevSummaryHTML(r.severity_summary) + prioritiesHTML(r) + `<div class="statbar">
     <div class="stat"><b>${ips.length}</b><small>IP addresses</small></div>
     <div class="stat"><b>${subs.length}</b><small>subdomains</small></div>
     <div class="stat"><b>${ports}</b><small>open ports</small></div>
@@ -443,14 +553,29 @@ function renderURLs(r) {
   }
 
   if (ja && ja.files_scanned) {
-    const secrets = ja.secrets || [], eps = ja.endpoints || [];
-    html += `<div class="card"><h3>JS analyzer <span class="muted small">— ${ja.files_scanned} file(s) scanned</span></h3>`;
+    const secrets = ja.secrets || [], eps = ja.endpoints || [], tpls = ja.nuclei_templates || [];
+    const vlibs = ja.vulnerable_libs || [];
+    html += `<div class="card"><h3>JS analyzer <span class="muted small">— ${ja.files_scanned} file(s) scanned${ja.ai_triaged ? " · AI-triaged" : ""}</span></h3>`;
+    if (vlibs.length) {
+      html += `<h4>Outdated libraries with known CVEs (${vlibs.length})</h4>`;
+      html += '<table class="findtable"><thead><tr><th>Severity</th><th>Library</th><th>Version</th><th>Fixed in</th><th>Issue</th></tr></thead><tbody>' +
+        vlibs.map((l) => `<tr><td>${sevChip(l.severity)}</td><td>${esc(l.library)}</td><td><code>${esc(l.version)}</code></td><td class="muted">&ge; ${esc(l.fixed_in)}</td><td class="muted small">${esc(l.note)}</td></tr>`).join("") +
+        "</tbody></table>";
+    }
     if (secrets.length) {
-      html += `<h4 class="bad">⚠ Potential secrets (${secrets.length}) — verify before relying on these</h4>`;
-      html += '<table class="lst"><thead><tr><th>Type</th><th>Confidence</th><th>Match</th><th>Source</th></tr></thead><tbody>' +
-        secrets.map((s) => `<tr><td>${esc(s.type)}</td><td class="${s.confidence === "high" ? "bad" : "warn"}">${esc(s.confidence || "")}</td><td><code>${esc((s.match || "").slice(0, 70))}</code></td><td class="muted"><a href="${esc(s.url)}" target="_blank" rel="noopener">src ↗</a></td></tr>`).join("") +
+      const hi = secrets.filter((s) => s.severity === "critical" || s.severity === "high").length;
+      html += `<h4>Potential secrets (${secrets.length}${hi ? ` · ${hi} high/critical` : ""}) — verify before relying on these</h4>`;
+      html += '<table class="findtable"><thead><tr><th>Severity</th><th>Type</th><th>Match</th><th>Source</th><th></th></tr></thead><tbody>' +
+        secrets.map((s) => `<tr><td>${sevChip(s.severity || "medium")}</td><td>${esc(s.type)}${s.ai_note ? `<div class="muted small">${esc(s.ai_note)}</div>` : ""}</td><td><code>${esc((s.match || "").slice(0, 70))}</code></td><td class="muted"><a href="${esc(s.url)}" target="_blank" rel="noopener">src ↗</a></td><td>${s.lhf ? '<span class="lhf">LHF</span>' : ""}</td></tr>`).join("") +
         "</tbody></table>";
     } else html += '<p class="muted small">No secrets matched the high-signal patterns.</p>';
+    if (tpls.length) {
+      html += `<h4>nuclei re-validation templates (${tpls.length})</h4>`;
+      html += `<p class="muted small">One template per JS file with secrets — re-confirm each exposure (matches by type pattern, never stores the secret). Run: <code>nuclei -u &lt;source-url&gt; -t template.yaml</code></p>`;
+      html += '<table class="findtable"><thead><tr><th>Severity</th><th>Template</th><th>Checks</th><th>Target</th><th></th></tr></thead><tbody>' +
+        tpls.map((t) => `<tr><td>${sevChip(t.severity)}</td><td><code>${esc(t.id)}</code></td><td class="muted">${esc((t.types || []).join(", "))}</td><td class="muted" style="word-break:break-all">${esc(t.target)}</td><td><a class="btn small" download="${esc(t.id)}.yaml" href="data:text/yaml;charset=utf-8,${encodeURIComponent(t.yaml)}">download</a></td></tr>`).join("") +
+        "</tbody></table>";
+    }
     if (eps.length) html += `<details class="bucket" style="margin-top:12px"><summary>Extracted endpoints / paths <span class="badge">${eps.length}</span></summary>${urlList(eps)}</details>`;
     if ((ja.per_file || []).length)
       html += '<h4>Per file</h4><table class="lst"><thead><tr><th>JS file</th><th>Secrets</th><th>Endpoints</th></tr></thead><tbody>' +

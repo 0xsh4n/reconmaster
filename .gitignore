@@ -9,9 +9,11 @@ reconmaster.db-shm
 methodology.json
 docker/.env
 
-# Machine-specific root CAs dropped in for TLS-intercepted builds (keep the dir)
-docker/certs/*.crt
-docker/certs/*.cer
-docker/certs/*.pem
+# Root CAs dropped in for TLS-intercepted builds — never commit cert files
+# (this is a public repo). The certs/ folder is kept via .gitkeep + README only.
+*.crt
+*.cer
+*.pem
+docker/certs/*
 !docker/certs/.gitkeep
 !docker/certs/README.md
