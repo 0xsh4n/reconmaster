@@ -230,6 +230,26 @@ the **shodan** / **censys** CLIs.
 Run the **Bug bounty (Docker)** workflow to use everything, or tick individual
 Docker modules in **Custom**.
 
+### Build fails with `x509: certificate signed by unknown authority`
+
+Your machine runs a TLS-intercepting proxy or antivirus (e.g. **Kaspersky**)
+that re-signs HTTPS with its own root CA — the same thing `truststore` handles
+for the Python side. The build container doesn't trust that CA, so Go/pip/git
+downloads fail. Two fixes:
+
+- **Keep the build verified (preferred):** export your proxy/AV root CA and drop
+  it into [`docker/certs/`](docker/certs/) as a `.crt` — see
+  [docker/certs/README.md](docker/certs/README.md) for the Windows export steps —
+  then rebuild normally.
+- **Quick escape hatch:** skip TLS verification for the build's downloads (use
+  only on a machine you trust):
+
+  ```powershell
+  docker compose -f docker/docker-compose.yml build --build-arg INSECURE_TLS=1
+  ```
+
+The default build is fully verified; `INSECURE_TLS` only loosens it when you ask.
+
 ## Active vulnerability testing
 
 Three modules take the categorised URLs and actually probe them — only against

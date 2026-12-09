@@ -7,6 +7,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Set INSECURE_TLS=1 in docker/.env (or the host env) to skip TLS
+      # verification at build time on a TLS-intercepting network (proxy/AV).
+      args:
+        INSECURE_TLS: ${INSECURE_TLS:-0}
     image: reconmaster-tools:latest
     container_name: reconmaster-tools
     command: ["sleep", "infinity"]
