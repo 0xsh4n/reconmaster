@@ -1,0 +1,16 @@
+#!/bin/sh
+# ReconMaster pre-commit guard — blocks secret/token leaks and sensitive files.
+# Installed by scripts/install-hooks.sh / scripts/install-hooks.ps1.
+# Git for Windows runs this via its bundled sh, so it works on Windows too.
+# Bypass intentionally (discouraged): git commit --no-verify
+ROOT="$(git rev-parse --show-toplevel)"
+if command -v python3 >/dev/null 2>&1; then
+  PY=python3
+elif command -v python >/dev/null 2>&1; then
+  PY=python
+else
+  echo "pre-commit: Python not found on PATH; skipping secret scan." >&2
+  exit 0
+fi
+"$PY" "$ROOT/scripts/secret_scan.py"
+exit $?

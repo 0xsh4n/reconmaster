@@ -353,6 +353,49 @@ reconmaster.db         SQLite store (created on first run; git-ignored)
 methodology.json       learned methodology (created as scans run; git-ignored)
 ```
 
+## Pre-commit security checks (secret / leak guard)
+
+A recon tool's repo is exactly where you don't want to leak a key — and the scan
+store (`reconmaster.db`) can hold *discovered* secrets. So the project ships a
+**pre-commit hook that scans your staged changes and blocks the commit** if it
+finds a secret/token leak or a sensitive file.
+
+**Install it once** (per clone — hooks live in `.git/`, which isn't committed):
+
+```bash
+bash scripts/install-hooks.sh        # Linux / macOS / Kali
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-hooks.ps1   # Windows
+```
+
+Now every `git commit` runs [`scripts/secret_scan.py`](scripts/secret_scan.py).
+It blocks on:
+
+- **Secret/token leaks** — AWS, Google, GitHub, GitLab, Slack, Stripe, SendGrid,
+  OpenAI/DeepSeek (`sk-…`) keys, JWTs, private-key blocks, and generic
+  `api_key = "…"` / `token: "…"` assignments with a real-looking value.
+- **Sensitive files** — `.env`, `*.db` (the scan store), `methodology.json`,
+  `*.pem`/`*.key`, `docker/.env`, SSH keys, `credentials`, … (`.env.example` is
+  allowed).
+
+```bash
+python scripts/secret_scan.py --all   # audit the whole tree any time
+```
+
+False positive? Put `# pragma: allowlist secret` (or `gitleaks:allow`) on the
+line. To bypass once (discouraged): `git commit --no-verify`.
+
+**Prefer the [`pre-commit`](https://pre-commit.com) framework?** A
+[`.pre-commit-config.yaml`](.pre-commit-config.yaml) is included that runs the
+same scanner **plus [gitleaks](https://github.com/gitleaks/gitleaks)** and a few
+standard safety hooks:
+
+```bash
+pip install pre-commit && pre-commit install
+```
+
 ## Notes & limits
 
 - Subdomains are discovered passively and **not** auto-scanned — that keeps the

@@ -1,0 +1,32 @@
+# Optional — for users of the `pre-commit` framework. Gives the same secret gate
+# as scripts/secret_scan.py plus gitleaks and a few standard safety hooks.
+#
+#   pip install pre-commit
+#   pre-commit install              # hook into `git commit`
+#   pre-commit run --all-files      # one-off full scan
+#   pre-commit autoupdate           # bump the pinned rev tags
+#
+# If you'd rather not add the framework, scripts/install-hooks.(sh|ps1) installs
+# the ReconMaster scanner on its own with no extra dependencies.
+repos:
+  - repo: local
+    hooks:
+      - id: reconmaster-secret-scan
+        name: ReconMaster secret / leak scan
+        entry: python scripts/secret_scan.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.4
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ["--maxkb=5000"]
+      - id: check-merge-conflict
