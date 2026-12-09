@@ -134,6 +134,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent2);box-shadow:0 0
 .kv{width:100%;border-collapse:collapse;font-size:13.5px}
 .kv th{text-align:left;color:var(--muted);font-weight:600;width:190px;vertical-align:top;padding:4px 10px 4px 0}
 .kv td{padding:4px 0;vertical-align:top;word-break:break-word}
+.table-scroll{width:100%;min-width:0;overflow-x:auto;overscroll-behavior-x:contain}
 .lst{width:100%;border-collapse:collapse;font:12.5px var(--mono)}
 .lst th{text-align:left;color:var(--muted);border-bottom:2px solid var(--line);padding:7px 8px;position:sticky;top:0;background:var(--panel)}
 .lst td{padding:6px 8px;border-bottom:1px solid var(--line2);vertical-align:top;word-break:break-word}
@@ -143,6 +144,14 @@ code{background:var(--bg2);border:1px solid var(--line);border-radius:5px;paddin
   border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font:12px var(--mono)}
 
 /* traffic */
+.lst.traffic{min-width:980px}
+.lst.traffic th,.lst.traffic td{white-space:nowrap;word-break:normal}
+.lst.traffic td.traffic-url{min-width:360px;max-width:720px;white-space:normal;overflow-wrap:anywhere}
+.lst.phases{min-width:650px}
+.lst.phases td{word-break:normal}
+.lst.phases td.phase-status{width:90px;white-space:nowrap}
+.lst.phases td.phase-name{min-width:230px;white-space:normal}
+.lst.phases td.phase-detail{min-width:300px;white-space:normal;overflow-wrap:anywhere}
 .traffic td.m{color:var(--accent2)}
 .scode-2{color:var(--green)}.scode-3{color:var(--cyan)}.scode-4{color:var(--orange)}.scode-5{color:var(--red)}.scode-x{color:var(--muted)}
 

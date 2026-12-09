@@ -445,21 +445,21 @@ function renderTraffic(tr) {
   const el = $("#tab-traffic");
   if (!tr.length) { el.innerHTML = '<div class="empty">No HTTP traffic captured yet.</div>'; return; }
   el.innerHTML = `<div class="card"><h3>HTTP history (${tr.length})</h3>
-    <table class="lst traffic"><thead><tr><th>#</th><th>Time</th><th>Method</th><th>URL</th><th>Status</th><th>ms</th><th>Size</th><th>Type</th></tr></thead><tbody>` +
+    <div class="table-scroll"><table class="lst traffic"><thead><tr><th>#</th><th>Time</th><th>Method</th><th>URL</th><th>Status</th><th>ms</th><th>Size</th><th>Type</th></tr></thead><tbody>` +
     tr.map((e) => {
       const sc = e.status ? "scode-" + String(e.status)[0] : "scode-x";
       return `<tr><td>${e.n}</td><td class="muted">${esc(e.time)}</td><td class="m">${esc(e.method)}</td>
-        <td>${esc(e.url)}</td><td class="${sc}">${e.status || esc(e.error || "ERR")}</td>
+        <td class="traffic-url">${esc(e.url)}</td><td class="${sc}">${e.status || esc(e.error || "ERR")}</td>
         <td class="muted">${e.ms == null ? "—" : e.ms}</td><td class="muted">${e.resp_bytes || 0}</td><td class="muted">${esc(e.content_type || "")}</td></tr>`;
-    }).join("") + "</tbody></table></div>";
+    }).join("") + "</tbody></table></div></div>";
 }
 
 function renderLogs(log, steps) {
   const el = $("#tab-logs");
   let html = "";
   if (steps.length) {
-    html += `<div class="card"><h3>Phases</h3><table class="lst"><tbody>` +
-      steps.map((s) => `<tr><td class="${s.status === "error" ? "bad" : s.status === "done" ? "good" : s.status === "running" ? "warn" : "muted"}">${esc(s.status)}</td><td>${esc(s.name)}</td><td class="muted">${esc(s.detail || "")}</td></tr>`).join("") + "</tbody></table></div>";
+    html += `<div class="card"><h3>Phases</h3><div class="table-scroll"><table class="lst phases"><tbody>` +
+      steps.map((s) => `<tr><td class="phase-status ${s.status === "error" ? "bad" : s.status === "done" ? "good" : s.status === "running" ? "warn" : "muted"}">${esc(s.status)}</td><td class="phase-name">${esc(s.name)}</td><td class="phase-detail muted">${esc(s.detail || "")}</td></tr>`).join("") + "</tbody></table></div></div>";
   }
   html += `<div class="card"><h3>Event log</h3><div class="logbox">` +
     (log.length ? log.map((l) => `<div class="logline ${esc(l.level)}"><span class="lt">${esc(l.t)}</span><span class="lm">${esc(l.msg)}</span></div>`).join("") : '<span class="muted">No log output.</span>') +

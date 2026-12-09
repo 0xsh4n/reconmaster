@@ -109,7 +109,7 @@ MAX_SCAN_BYTES = 1_000_000
 def _git(args: list[str]) -> str:
     try:
         return subprocess.run(["git"] + args, capture_output=True, text=True,
-                              check=False).stdout
+                              encoding="utf-8", errors="replace", check=False).stdout
     except FileNotFoundError:
         print("secret-scan: git not found on PATH.", file=sys.stderr)
         sys.exit(2)

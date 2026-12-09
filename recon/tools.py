@@ -32,7 +32,7 @@ _cache = {"checked": False, "ready": False, "status": {}}
 def _sh(args, timeout=60, input_text=None):
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
-                           input=input_text)
+                           encoding="utf-8", errors="replace", input=input_text)
         return p.returncode, p.stdout, p.stderr
     except FileNotFoundError:
         return 127, "", "executable not found"
