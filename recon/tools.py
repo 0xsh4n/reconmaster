@@ -152,13 +152,37 @@ def httpx(urls: list[str], timeout: int = 240, rate_limit: int = 2) -> dict:
     return r
 
 
+def _looks_api(u: str) -> bool:
+    path = u.lower().split("?", 1)[0]
+    return ("/api/" in path or "/graphql" in path or "/v1/" in path
+            or "/v2/" in path or "/rest/" in path or path.endswith(".json"))
+
+
 def katana(url: str, depth: int = 2, timeout: int = 240,
            rate_limit: int = 2) -> dict:
+    """Crawl a URL and extract endpoints, including those embedded in JS.
+
+    ``-jc`` crawls linked JS files and ``-jsl`` statically parses JavaScript for
+    endpoints (the previous command had neither JS parsing nor known-file
+    crawling, so API routes hidden in bundles were missed). Falls back to the
+    minimal flag set when the installed katana is too old to know a flag.
+    """
     rate_limit = max(1, rate_limit)
-    r = run_tool(["katana", "-silent", "-jc", "-d", str(depth), "-u", url,
-                  "-rl", str(rate_limit), "-hrl", str(rate_limit),
-                  "-c", str(min(10, rate_limit))], timeout=timeout)
-    r["urls"] = sorted(set(r.get("lines", [])))
+    common = ["-d", str(depth), "-u", url, "-rl", str(rate_limit),
+              "-hrl", str(rate_limit), "-c", str(min(10, rate_limit))]
+    r = run_tool(["katana", "-silent", "-jc", "-jsl", "-kf", "all"] + common,
+                 timeout=timeout)
+    # Older katana builds reject -jsl/-kf; retry with the basic crawl so we still
+    # get URLs rather than nothing.
+    if r.get("available") and r.get("rc") not in (0, None) and not r.get("lines"):
+        err = (r.get("error") or "").lower()
+        if "flag" in err or "unknown" in err or "provided but not defined" in err:
+            r = run_tool(["katana", "-silent", "-jc"] + common, timeout=timeout)
+            r["degraded"] = True
+    urls = sorted(set(r.get("lines", [])))
+    r["urls"] = urls
+    r["js_files"] = [u for u in urls if u.lower().split("?", 1)[0].endswith(".js")]
+    r["js_endpoints"] = [u for u in urls if _looks_api(u)]
     return r
 
 

@@ -48,7 +48,7 @@ from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
 from recon.report import build_html_report
 from recon.traffic import TrafficRecorder
-from recon.utils import parse_target
+from recon.utils import parse_targets
 from recon.workflows import meta as workflow_meta
 from recon.workflows import resolve_modules
 
@@ -83,7 +83,7 @@ def create_app():
     # On shutdown, flush the learned methodology to disk.
     atexit.register(methodology.flush)
 
-    state = {"engine": None, "cancel": None}
+    state = {"engine": None, "cancel": None, "batch_running": False}
     lock = threading.RLock()
 
     # ----------------------------------------------------------------- auth
@@ -193,9 +193,12 @@ def create_app():
         if not pid or not store.get_project(pid):
             return jsonify(error="Select or create a project first."), 400
 
-        target = parse_target(data.get("target") or "")
-        if not target.ok:
-            return jsonify(error="; ".join(target.errors) or "Invalid target."), 400
+        allow_private = bool(data.get("allow_private"))
+        parsed = parse_targets(data.get("target") or "", allow_private=allow_private)
+        targets = parsed["targets"]
+        if not targets:
+            return jsonify(error="; ".join(parsed["errors"]) or "Invalid target.",
+                           warnings=parsed["warnings"], skipped=parsed["skipped"]), 400
 
         workflow = data.get("workflow") or "full"
         modules = resolve_modules(workflow, data.get("modules"))
@@ -227,35 +230,58 @@ def create_app():
 
         with lock:
             eng = state["engine"]
-            if eng and eng.status == "running":
+            if state.get("batch_running") or (eng and eng.status == "running"):
                 return jsonify(error="A scan is already running. Stop it first."), 409
 
-            scan_id = store.create_scan(
-                pid, target.value, target.kind, workflow,
-                config={"modules": modules, "ports": ports, "ai_provider": provider,
-                        "ai_model": model, "verify_ssl": verify_ssl,
-                        "rate_limit": rate_limit},
-            )
             cancel = threading.Event()
-            engine = ReconEngine(
-                target, modules=modules, workflow=workflow,
-                recorder=TrafficRecorder(),
-                ai_provider=provider, ai_key=key or None, ai_model=model,
-                ai_base_url=base_url, ai_verify_tls=ai_verify_tls,
-                verify_ssl=verify_ssl, rate_limit=rate_limit, ports=ports,
-                scan_id=scan_id, project_id=pid,
-            )
-            state.update({"engine": engine, "cancel": cancel})
-            threading.Thread(target=engine.run, kwargs={"cancel": cancel.is_set},
+            engines, scan_ids = [], []
+            for tg in targets:
+                sid = store.create_scan(
+                    pid, tg.value, tg.kind, workflow,
+                    config={"modules": modules, "ports": ports, "ai_provider": provider,
+                            "ai_model": model, "verify_ssl": verify_ssl,
+                            "rate_limit": rate_limit,
+                            "url": tg.url or None, "cidr": tg.cidr or None},
+                )
+                engines.append(ReconEngine(
+                    tg, modules=modules, workflow=workflow,
+                    recorder=TrafficRecorder(),
+                    ai_provider=provider, ai_key=key or None, ai_model=model,
+                    ai_base_url=base_url, ai_verify_tls=ai_verify_tls,
+                    verify_ssl=verify_ssl, rate_limit=rate_limit, ports=ports,
+                    scan_id=sid, project_id=pid,
+                ))
+                scan_ids.append(sid)
+
+            def _run_batch(engs, cancel_evt):
+                # Run each target's engine one after another so only a single
+                # scan touches the network at a time; a stop cancels the rest.
+                try:
+                    for e in engs:
+                        if cancel_evt.is_set():
+                            break
+                        with lock:
+                            state["engine"] = e
+                        e.run(cancel=cancel_evt.is_set)
+                finally:
+                    with lock:
+                        state["batch_running"] = False
+
+            state.update({"engine": engines[0], "cancel": cancel, "batch_running": True})
+            threading.Thread(target=_run_batch, args=(engines, cancel),
                              daemon=True).start()
-        return jsonify(ok=True, scan_id=scan_id, project_id=pid,
-                       target=target.value, kind=target.kind, warnings=target.warnings)
+        return jsonify(ok=True, scan_id=scan_ids[0], scan_ids=scan_ids,
+                       project_id=pid, count=len(scan_ids),
+                       target=targets[0].value, kind=targets[0].kind,
+                       targets=[t.value for t in targets],
+                       warnings=parsed["warnings"], skipped=parsed["skipped"])
 
     @app.post("/api/stop")
     def stop():
         with lock:
             cancel, eng = state.get("cancel"), state.get("engine")
-            if not eng or eng.status != "running" or cancel is None:
+            running = bool(eng and eng.status == "running") or state.get("batch_running")
+            if not running or cancel is None:
                 return jsonify(error="Nothing is running."), 400
             cancel.set()
         return jsonify(ok=True)

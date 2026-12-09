@@ -416,26 +416,36 @@ class ReconEngine:
             if cancel():
                 return
 
-        if t.kind == "domain" and self._on("url_intel"):
+        if self._on("url_intel"):
             step = self._step("URL intel (gau → katana → buckets → rate-limited alive)")
             domain = t.registered_domain or host
-            gau_res = tools_mod.gau(domain, rate_limit=self.rate_limit)
-            gau_urls = (gau_res.get("urls", []) if gau_res.get("available")
-                        and gau_res.get("rc") == 0 else [])
-            if gau_urls:
-                self.results.setdefault("tools", {})["gau"] = {"urls": gau_urls[:500]}
+            # Historical passive sources (gau/wayback/OTX) only make sense for a
+            # registered domain; IP and URL targets rely on live crawling instead.
+            gau_urls = []
+            if t.kind == "domain":
+                gau_res = tools_mod.gau(domain, rate_limit=self.rate_limit)
+                gau_urls = (gau_res.get("urls", []) if gau_res.get("available")
+                            and gau_res.get("rc") == 0 else [])
+                if gau_urls:
+                    self.results.setdefault("tools", {})["gau"] = {"urls": gau_urls[:500]}
             katana_urls = []
             if self._on("pd_katana"):
-                base_url = "https://" + host
+                # Seed the crawler from the exact URL when one was given, else the
+                # first live HTTP endpoint, else https://host.
+                base_url = t.url or ("https://" + host)
                 for probe in self.results.get("http", []):
                     if probe.get("status") and not probe.get("error"):
-                        base_url = probe.get("final_url") or probe.get("url") or base_url
+                        base_url = t.url or probe.get("final_url") or probe.get("url") or base_url
                         break
                 kat = tools_mod.katana(base_url, rate_limit=self.rate_limit)
                 if kat.get("available") and kat.get("urls"):
                     katana_urls = kat["urls"]
-                    self.results.setdefault("tools", {})["katana"] = {"urls": kat["urls"][:500]}
-            ui = urls_mod.run(t.registered_domain or host, do_probe=True,
+                    self.results.setdefault("tools", {})["katana"] = {
+                        "urls": kat["urls"][:500],
+                        "js_files": kat.get("js_files", [])[:200],
+                        "js_endpoints": kat.get("js_endpoints", [])[:200],
+                    }
+            ui = urls_mod.run(domain, do_probe=True,
                               session=S, verify=self.verify_ssl,
                               rate_limit=self.rate_limit,
                               historical_urls=gau_urls or None,

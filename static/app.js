@@ -272,22 +272,32 @@ async function openScan(sid) {
 async function startScan() {
   if (!PROJECT) { msg("Select or create a project first."); return; }
   const target = $("#f-target").value.trim();
-  if (!target) { msg("Enter a target."); return; }
+  if (!target) { msg("Enter at least one target."); return; }
   msg("");
   const body = {
     project_id: PROJECT, target, workflow: $("#f-workflow").value,
     modules: readModules(), ports: $("#f-ports").value,
     rate_limit: $("#f-rate").value,
     verify_ssl: $("#f-verify").checked,
+    allow_private: $("#f-allowpriv").checked,
     ai_provider: $("#f-provider").value, ai_key: $("#f-key").value,
     ai_model: $("#f-model").value, ai_base_url: $("#f-baseurl").value,
     ai_insecure: $("#f-insecure").checked,
   };
   const r = await fetch("/api/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
-  if (!r.ok) { msg(j.error || "Could not start scan."); return; }
-  SCAN_ID = j.scan_id; VIEW = "live"; $("#curtarget").textContent = j.target;
-  if (j.warnings && j.warnings.length) msg(j.warnings.join(" "));
+  if (!r.ok) {
+    const extra = (j.warnings || []).join(" ");
+    msg([j.error || "Could not start scan.", extra].filter(Boolean).join(" — "));
+    return;
+  }
+  SCAN_ID = j.scan_id; VIEW = "live";
+  $("#curtarget").textContent = j.count > 1 ? `${j.count} targets` : j.target;
+  const note = [];
+  if (j.count > 1) note.push(`Queued ${j.count} scans (running one at a time).`);
+  if (j.skipped) note.push(`${j.skipped} internal target(s) skipped by the SSRF guard.`);
+  if (j.warnings && j.warnings.length) note.push(...j.warnings);
+  if (note.length) msg(note.join(" "));
   await loadScans(); showTab("overview"); startPoll();
 }
 async function stopScan() { await fetch("/api/stop", { method: "POST" }); }

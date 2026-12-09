@@ -61,9 +61,10 @@
         <div class="scan-grid">
           <div class="card">
             <h3>Target & workflow</h3>
-            <label>Authorized domain or IP</label>
-            <input id="f-target" placeholder="example.com  ·  192.0.2.10" autocomplete="off">
-            <label>Workflow</label>
+            <label>Authorized targets <span class="muted small">— domain, IP, CIDR or URL; one per line or comma-separated</span></label>
+            <textarea id="f-target" rows="2" placeholder="example.com&#10;192.0.2.10&#10;203.0.113.0/28&#10;https://app.example.com/login" autocomplete="off" spellcheck="false"></textarea>
+            <label class="chk" style="margin-top:8px"><input type="checkbox" id="f-allowpriv"> Include private / internal ranges <span class="muted small">— authorized labs only</span></label>
+            <label style="margin-top:12px">Workflow</label>
             <select id="f-workflow"></select>
             <div id="wf-desc" class="muted small" style="margin:6px 0 2px"></div>
             <label style="margin-top:14px">Modules <span class="muted small">— full control</span></label>

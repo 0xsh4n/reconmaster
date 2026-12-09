@@ -23,8 +23,13 @@ a local database so history is browsable and re-exportable.
 
 A tabbed single-page app, with a **projects** sidebar and **scan history**:
 
-- **New Scan** — target, workflow preset, per-module checkboxes (full control),
-  ports, TLS handling, and the AI provider.
+- **New Scan** — one or more **targets** (domain, IP, CIDR range or URL; one per
+  line or comma-separated), workflow preset, per-module checkboxes (full control),
+  ports, TLS handling, and the AI provider. A CIDR is expanded to its hosts and
+  the targets run as a queue, one at a time. An **SSRF guard** drops private,
+  loopback, link-local (incl. the `169.254.169.254` metadata endpoint) and
+  reserved addresses unless you tick *Include private / internal ranges* for an
+  authorized lab.
 - **Overview** — resolved IPs, DNS/WHOIS, subdomains, hosting/ASN, open ports,
   HTTP fingerprint, TLS, robots — with a stat bar.
 - **Vulnerabilities** — the **evidence-driven assessment**: every signal
@@ -102,7 +107,7 @@ instead of the key file, and `RECONMASTER_DB` to point at a different database.
 | **URLs**    | JS analyzer | fetches JS files and mines them for **secrets** (API keys, tokens, JWTs, private keys) and **endpoints** |
 | **Docker**  | subfinder | ProjectDiscovery passive subdomain enumeration |
 | **Docker**  | httpx | fast alive + title/tech/status probing of all hosts |
-| **Docker**  | katana | JS-aware crawl; URLs folded into the vuln buckets |
+| **Docker**  | katana | JS-aware crawl with JavaScript endpoint extraction (`-jc -jsl -kf`); `.js` files and API routes mined from bundles fold into the vuln buckets + JS analyzer. Runs for domain, IP and URL targets |
 | **Docker**  | nuclei | template-based vulnerability scan |
 | **Docker**  | subcracker | [0xsh4n/subcracker](https://github.com/0xsh4n/subcracker) brute/mutation enum |
 | **Docker**  | dalfox | active **XSS** scan of the XSS-parameter URLs |
