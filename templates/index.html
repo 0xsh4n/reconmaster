@@ -42,14 +42,14 @@
     </div>
 
     <nav class="tabs" id="tabs">
-      <button data-tab="scan" class="active">⚙ New Scan</button>
-      <button data-tab="overview">▦ Overview</button>
-      <button data-tab="urls">🔗 URLs <span class="badge" id="b-urls">0</span></button>
-      <button data-tab="dorks">🔎 Dorks</button>
-      <button data-tab="traffic">🌐 Traffic <span class="badge" id="b-traffic">0</span></button>
-      <button data-tab="logs">📜 Logs</button>
-      <button data-tab="ai">🧠 AI</button>
-      <button data-tab="tools">🐳 Tools</button>
+      <button data-tab="scan" class="active">New Scan</button>
+      <button data-tab="overview">Overview</button>
+      <button data-tab="urls">URLs <span class="badge" id="b-urls">0</span></button>
+      <button data-tab="dorks">Dorks</button>
+      <button data-tab="traffic">Traffic <span class="badge" id="b-traffic">0</span></button>
+      <button data-tab="logs">Logs</button>
+      <button data-tab="ai">AI</button>
+      <button data-tab="tools">Tools</button>
     </nav>
 
     <section class="panels">
@@ -79,7 +79,9 @@
             <div id="keyrow"><label id="keylabel">API key</label>
               <input type="password" id="f-key" placeholder="sk-..." autocomplete="off"></div>
             <label>Model</label>
-            <input id="f-model" autocomplete="off">
+            <input id="f-model" list="model-options" autocomplete="off">
+            <datalist id="model-options"></datalist>
+            <div id="modelhint" class="muted small" style="margin-top:4px"></div>
             <details class="adv"><summary>Endpoint & TLS</summary>
               <label>Endpoint base URL (override)</label>
               <input id="f-baseurl" placeholder="provider default" autocomplete="off">

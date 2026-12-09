@@ -104,6 +104,11 @@ function applyProvider() {
   const p = $("#f-provider").value, m = CFG.providers[p] || {};
   $("#f-model").value = m.default_model || ""; $("#f-model").placeholder = m.default_model || "";
   $("#f-baseurl").placeholder = m.base_url || "provider default";
+  const models = m.models || [];
+  const dl = $("#model-options");
+  if (dl) dl.innerHTML = models.map((x) => `<option value="${esc(x)}"></option>`).join("");
+  const mh = $("#modelhint");
+  if (mh) mh.textContent = models.length ? "Valid models: " + models.join(" · ") : "";
   $("#keyrow").style.display = m.needs_key ? "block" : "none";
   let h = "";
   if (p === "ollama") h = `Local — no key, no data leaves your machine. Needs Ollama running and \`ollama pull ${m.default_model}\`.`;

@@ -1,0 +1,14 @@
+# Optional DEVELOPER tooling — NOT needed to run ReconMaster.
+# The app and the built-in pre-commit secret guard (scripts/secret_scan.py,
+# installed via scripts/install-hooks.*) need nothing beyond requirements.txt;
+# the scanner is pure standard library.
+#
+# Install these only if you want the `pre-commit` framework path
+# (.pre-commit-config.yaml), which adds gitleaks + standard hooks:
+#   pip install -r requirements-dev.txt
+#   pre-commit install
+pre-commit>=3.7
+
+# Further optional security linters you can wire into your own workflow:
+# bandit>=1.7        # Python static security analysis (SAST)
+# pip-audit>=2.7     # scan dependencies for known CVEs

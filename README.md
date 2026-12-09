@@ -90,6 +90,12 @@ Python 3.10+. Dependencies: `Flask`, `requests`, `dnspython`, `python-whois`,
 `tldextract`, `cryptography`, `truststore`. Runs on **Linux (incl. Kali)**,
 **macOS** and **Windows** — the code is pure Python with no OS-specific calls.
 
+Every feature (search, URL intel, JS analyzer, OOB, Docker orchestration,
+methodology, the secret-scan hook) uses only `requests` + the standard library,
+so `requirements.txt` is the complete runtime set — nothing else to install. The
+external recon CLIs live in the Docker toolbox, not on the host. Optional
+developer tooling (the `pre-commit` framework) is in `requirements-dev.txt`.
+
 **Windows:**
 
 ```powershell
@@ -121,9 +127,14 @@ three back-ends — pick one in the **AI provider** dropdown:
 
 | Provider | Where it runs | Key | Default model |
 |----------|---------------|-----|---------------|
-| **DeepSeek** | cloud ([platform.deepseek.com](https://platform.deepseek.com)) | required | `deepseek-chat` |
+| **DeepSeek** | cloud ([platform.deepseek.com](https://platform.deepseek.com)) | required | `deepseek-flash` |
 | **Ollama** | **local**, on your machine | none | `qwen2.5:7b-instruct` |
 | **Sandbase** | cloud ([sandbase.ai](https://www.sandbase.ai/console/keys)), 2000+ models | required | `deepseek/deepseek-v4-flash` |
+
+DeepSeek's current catalogue is `deepseek-flash` (V4.1-Flash — fast + cheap,
+the default here) and `deepseek-v4-pro`; the model field offers these as a
+picklist. These models default to *thinking* mode, which ReconMaster disables so
+the report stays tight and inexpensive.
 
 For the cloud providers, supply the key any of three ways (checked in order):
 
@@ -393,7 +404,7 @@ same scanner **plus [gitleaks](https://github.com/gitleaks/gitleaks)** and a few
 standard safety hooks:
 
 ```bash
-pip install pre-commit && pre-commit install
+pip install -r requirements-dev.txt && pre-commit install
 ```
 
 ## Notes & limits
