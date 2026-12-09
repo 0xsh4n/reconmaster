@@ -86,12 +86,33 @@ scan runs normally — the app never breaks because Docker is absent.
 
 ## Install
 
+Python 3.10+. Dependencies: `Flask`, `requests`, `dnspython`, `python-whois`,
+`tldextract`, `cryptography`, `truststore`. Runs on **Linux (incl. Kali)**,
+**macOS** and **Windows** — the code is pure Python with no OS-specific calls.
+
+**Windows:**
+
 ```powershell
 python -m pip install -r requirements.txt
 ```
 
-Python 3.10+. Dependencies: `Flask`, `requests`, `dnspython`, `python-whois`,
-`tldextract`, `cryptography`, `truststore`.
+**Linux / Kali / macOS** — Debian-based distros (Kali included) mark the system
+Python as *externally managed* (PEP 668), so install into a **virtualenv**:
+
+```bash
+cd reconmaster
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+> **Seeing `ModuleNotFoundError: No module named 'recon'`?** That means Python was
+> started from a different folder than the one holding the `recon/` package. Run
+> the app from **inside the project directory** (`cd reconmaster` first), or use
+> **`./run.sh`** (below) which does that for you. The app also puts its own folder
+> on the import path, so simply `cd`-ing in and running it is enough. Also make
+> sure the whole `recon/` folder actually copied across — it must sit next to
+> `app.py`.
 
 ## AI providers
 
@@ -146,6 +167,24 @@ offloads part of it to system RAM, so it's slower. Type whichever you prefer in
 the **Model** field. Local inference with **no GPU** is slow (a few tokens/sec).
 For fast, high-quality analysis, a cloud provider (**Sandbase**, or top up
 **DeepSeek**) returns in seconds. Ollama is the private, free, offline option.
+
+### Token usage & cost
+
+The AI step is built to be **token-cheap**:
+
+- the recon data is **aggressively trimmed and pruned** (null/empty fields
+  dropped, long lists capped) and serialised as **compact JSON** (no whitespace),
+- the system prompt is kept lean, and
+- the output is capped (~1,100 tokens for cloud providers) with a "keep it tight"
+  instruction — and **output is where most of the cost is**.
+
+After each analysis the **AI tab shows the exact token usage** reported by the
+provider — `total (prompt in · completion out)`. For **DeepSeek** it also shows
+the **cache hit/miss** split and an **estimated cost in USD** for that call
+(computed from [DeepSeek's list prices](https://api-docs.deepseek.com); it's an
+estimate — off-peak discounts and rate changes apply, so confirm against your
+DeepSeek dashboard). Ollama shows tokens and `free (local)`. The usage is saved
+with the scan, so it's there when you re-open it from history.
 
 ## Docker toolbox (ProjectDiscovery tools, subcracker, shodan/censys)
 
@@ -224,17 +263,27 @@ TLS for AI calls** as a fallback.
 
 ## Run
 
+**Windows:**
+
 ```powershell
 python app.py
 ```
 
-Then open **http://127.0.0.1:7878**. Options:
+**Linux / Kali / macOS:**
 
-```powershell
-python app.py --host 127.0.0.1 --port 8000
+```bash
+./run.sh            # chmod +x run.sh the first time
+# or:  python3 app.py
 ```
 
-On Windows you can also just double-click **`run.bat`**.
+Then open **http://127.0.0.1:7878**. Options (either platform):
+
+```bash
+python3 app.py --host 127.0.0.1 --port 8000
+```
+
+On Windows you can also just double-click **`run.bat`**; `run.sh` is the Linux/mac
+equivalent and always launches from the project directory.
 
 ## Using it
 
@@ -299,6 +348,7 @@ static/app.js          SPA logic (projects, tabs, live polling, renderers)
 requirements.txt
 .env.example           DEEPSEEK_API_KEY / SANDBASE_API_KEY template
 run.bat                Windows one-click launcher
+run.sh                 Linux / macOS launcher (runs from the project dir)
 reconmaster.db         SQLite store (created on first run; git-ignored)
 methodology.json       learned methodology (created as scans run; git-ignored)
 ```

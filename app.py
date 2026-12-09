@@ -29,8 +29,15 @@ import io
 import json
 import os
 import re
+import sys
 import threading
 from pathlib import Path
+
+# Ensure this file's own directory (which contains the ``recon`` package) is on
+# the import path, so ``python app.py`` works from any working directory. Without
+# this, launching from elsewhere raises "ModuleNotFoundError: No module named
+# 'recon'". Cross-platform — needed equally on Linux/Kali and Windows.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flask import Flask, abort, jsonify, render_template, request, send_file
 

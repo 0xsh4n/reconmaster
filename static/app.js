@@ -351,6 +351,21 @@ function renderLogs(log, steps) {
   el.innerHTML = html;
 }
 
+function usageBar(ai) {
+  const u = ai.usage;
+  if (!u || !u.total_tokens) return "";
+  const n = (x) => (x || 0).toLocaleString();
+  let bits = `<b>${n(u.total_tokens)}</b> tokens <span class="muted">(${n(u.prompt_tokens)} in · ${n(u.completion_tokens)} out)</span>`;
+  if (u.prompt_cache_hit_tokens != null)
+    bits += ` · cache <span class="good">${n(u.prompt_cache_hit_tokens)} hit</span> / ${n(u.prompt_cache_miss_tokens)} miss`;
+  if (u.estimated_cost_usd != null) {
+    const c = u.estimated_cost_usd;
+    const cost = c === 0 ? "free (local)" : "≈ $" + c.toFixed(c < 0.01 ? 6 : 4);
+    bits += ` · cost <b>${esc(cost)}</b>`;
+  }
+  const note = u.cost_note ? ` <span class="muted small">— ${esc(u.cost_note)}</span>` : "";
+  return `<div class="usagebar">💳 ${bits}${note}</div>`;
+}
 function renderAI(r) {
   const el = $("#tab-ai");
   const ai = r.ai;
@@ -358,8 +373,8 @@ function renderAI(r) {
   const pl = (CFG.providers[ai.provider] && CFG.providers[ai.provider].label) || ai.provider || "AI";
   const hdr = "🧠 AI analyst — " + esc(pl) + (ai.model ? " · " + esc(ai.model) : "");
   el.innerHTML = ai.markdown
-    ? `<div class="card"><h3>${hdr}</h3><div class="md">${md(ai.markdown)}</div></div>`
-    : `<div class="card"><h3>${hdr}</h3><p class="warn">${esc(ai.error || "not run")}</p></div>`;
+    ? `<div class="card"><h3>${hdr}</h3>${usageBar(ai)}<div class="md">${md(ai.markdown)}</div></div>`
+    : `<div class="card"><h3>${hdr}</h3>${usageBar(ai)}<p class="warn">${esc(ai.error || "not run")}</p></div>`;
 }
 
 // ---------------------------------------------------------------- URL intel

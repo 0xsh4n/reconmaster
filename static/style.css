@@ -140,6 +140,12 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding
 .logline{display:flex;gap:10px}.logline .lt{color:var(--faint);flex:none}
 .logline.err .lm{color:var(--red)}.logline.warn .lm{color:var(--orange)}
 
+/* AI usage / cost bar */
+.usagebar{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px;font:12.5px var(--mono);
+  background:var(--bg2);border:1px solid var(--line);border-radius:8px;
+  padding:8px 12px;margin:0 0 14px}
+.usagebar b{color:var(--accent2)}
+
 /* AI markdown */
 .md h2{color:var(--green);font-size:17px;border-top:1px solid var(--line);padding-top:14px;margin:18px 0 8px}
 .md h2:first-child{border:0;padding:0;margin-top:0}
