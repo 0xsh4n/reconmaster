@@ -25,6 +25,7 @@ except Exception:  # pragma: no cover
 
 import argparse
 import atexit
+import hmac
 import io
 import json
 import os
@@ -39,9 +40,10 @@ from pathlib import Path
 # 'recon'". Cross-platform — needed equally on Linux/Kali and Windows.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flask import Flask, abort, jsonify, render_template, request, send_file
+from flask import Flask, abort, g, jsonify, make_response, render_template, request, send_file
 
-from recon import __version__, methodology, store, tools
+from recon import (__version__, accounts, appsettings, findings_store, methodology,
+                   pwhash, secretbox, store, tools)
 from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
 from recon.report import build_html_report
@@ -70,6 +72,10 @@ def create_app():
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     store.init_db()
+    accounts.init_db()
+    appsettings.init_db()
+    findings_store.init_db()
+    app.secret_key = secretbox.app_secret()
 
     # Bring the Docker toolbox up in the background (best-effort; the app works
     # fine without it — Docker-backed modules just skip).
@@ -79,6 +85,57 @@ def create_app():
 
     state = {"engine": None, "cancel": None}
     lock = threading.RLock()
+
+    # ----------------------------------------------------------------- auth
+    COOKIE = accounts._COOKIE
+    # Reachable without a session (serve the shell + the pre-auth endpoints).
+    PUBLIC = {"index", "static", "auth_status", "auth_setup", "auth_login"}
+    # Require role == 'admin' (credential + user management).
+    ADMIN_ONLY = {"settings_integrations_set", "settings_integrations_del",
+                  "settings_integrations_test", "users_list", "users_create",
+                  "users_delete", "auth_events_view"}
+
+    def _client_ip():
+        fwd = (request.headers.get("X-Forwarded-For", "") or "").split(",")[0].strip()
+        return fwd or request.remote_addr or ""
+
+    def _attach_user():
+        g.user = g.csrf = g.session_token = None
+        raw = request.cookies.get(COOKIE)
+        if not raw:
+            return None
+        sess = accounts.get_session(raw)
+        if not sess:
+            return None
+        g.user, g.csrf, g.session_token = sess["user"], sess["csrf"], raw
+        return sess
+
+    def _set_cookie(resp, raw):
+        resp.set_cookie(COOKIE, raw, httponly=True, samesite="Strict",
+                        secure=request.is_secure,
+                        max_age=accounts.SESSION_TTL_HOURS * 3600, path="/")
+        return resp
+
+    def _clear_cookie(resp):
+        resp.delete_cookie(COOKIE, path="/")
+        return resp
+
+    @app.before_request
+    def _guard():
+        if request.method == "OPTIONS":
+            return
+        _attach_user()
+        ep = request.endpoint or ""
+        if ep in PUBLIC:
+            return
+        if not g.user:
+            return jsonify(error="Authentication required.", auth="required"), 401
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            tok = request.headers.get("X-CSRF-Token", "")
+            if not tok or not g.csrf or not hmac.compare_digest(tok, g.csrf):
+                return jsonify(error="CSRF token missing or invalid."), 403
+        if ep in ADMIN_ONLY and (g.user or {}).get("role") != "admin":
+            return jsonify(error="Administrator access required."), 403
 
     # ------------------------------------------------------------------ page
     @app.get("/")
@@ -92,12 +149,19 @@ def create_app():
             name: bool(os.environ.get(p["key_env"])) if p["key_env"] else False
             for name, p in meta.items()
         }
+        stored_keys = {name: bool(appsettings.get_key(name)) for name in meta}
+        wf = dict(workflow_meta())
+        wf["default"] = appsettings.get_setting("default_workflow") or wf.get("default")
         return jsonify(
             version=__version__,
             providers=meta,
             env_keys=env_keys,
-            default_provider=DEFAULT_PROVIDER,
-            **workflow_meta(),
+            stored_keys=stored_keys,
+            default_provider=appsettings.get_setting("default_provider") or DEFAULT_PROVIDER,
+            default_model=appsettings.get_setting("default_model") or "",
+            default_rate=appsettings.get_setting("default_rate") or 2,
+            me={"username": g.user["username"], "role": g.user["role"]} if g.user else None,
+            **wf,
         )
 
     # -------------------------------------------------------------- projects
@@ -144,8 +208,10 @@ def create_app():
         base_url = (data.get("ai_base_url") or "").strip() or None
         ai_verify_tls = not bool(data.get("ai_insecure"))
         key = (data.get("ai_key") or "").strip()
+        if not key:
+            key = appsettings.get_key(provider)          # stored (encrypted) key
         if not key and pcfg["key_env"]:
-            key = os.environ.get(pcfg["key_env"], "")
+            key = os.environ.get(pcfg["key_env"], "")    # env var fallback
 
         ports = None
         praw = re.sub(r"[^0-9,]", "", str(data.get("ports") or ""))
@@ -282,6 +348,189 @@ def create_app():
         tgt = _safe(sc["results"].get("target", "target"))
         return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv",
                          as_attachment=True, download_name=f"checklist_{tgt}_{sid}.csv")
+
+    @app.get("/api/scans/<int:sid>/findings.csv")
+    def findings_csv(sid):
+        import csv as _csv
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        items = (sc["results"].get("assessment") or {}).get("findings", []) or []
+        buf = io.StringIO()
+        w = _csv.writer(buf, lineterminator="\n")
+        w.writerow(["Severity", "Confidence", "Status", "Category", "Title", "Asset",
+                    "Endpoint", "Evidence", "CVE", "First Seen", "Last Seen"])
+        for f in items:
+            w.writerow([f.get("severity"), f.get("confidence"), f.get("status", ""),
+                        f.get("category"), f.get("title"), f.get("asset"), f.get("endpoint"),
+                        f.get("evidence"), f.get("cve") or "", f.get("first_seen", ""),
+                        f.get("last_seen", "")])
+        tgt = _safe(sc["results"].get("target", "target"))
+        return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv",
+                         as_attachment=True, download_name=f"vulnerabilities_{tgt}_{sid}.csv")
+
+    @app.get("/api/scans/<int:sid>/findings.json")
+    def findings_json(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        body = json.dumps(sc["results"].get("assessment") or {}, indent=2, default=str)
+        tgt = _safe(sc["results"].get("target", "target"))
+        return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
+                         as_attachment=True, download_name=f"findings_{tgt}_{sid}.json")
+
+    # ------------------------------------------------------------------ auth
+    def _safe_user(u):
+        return {"id": u["id"], "username": u["username"], "role": u["role"]}
+
+    @app.get("/api/auth/status")
+    def auth_status():
+        out = {"setup_required": accounts.user_count() == 0, "authenticated": bool(g.user)}
+        if g.user:
+            out["user"] = _safe_user(g.user)
+            out["csrf"] = g.csrf
+        return jsonify(out)
+
+    @app.post("/api/auth/setup")
+    def auth_setup():
+        if accounts.user_count() > 0:
+            return jsonify(error="Setup already completed."), 409
+        data = request.get_json(force=True, silent=True) or {}
+        username = (data.get("username") or "").strip()
+        password = data.get("password") or ""
+        if not username:
+            return jsonify(error="Username required."), 400
+        issues = pwhash.strength_issues(password)
+        if issues:
+            return jsonify(error="Password needs " + ", ".join(issues) + "."), 400
+        try:
+            user = accounts.create_user(username, password, role="admin")
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        accounts.log_event("setup", username=username, user_id=user["id"], ip=_client_ip())
+        raw, csrf = accounts.create_session(user["id"], _client_ip(),
+                                            request.headers.get("User-Agent", ""))
+        return _set_cookie(make_response(jsonify(ok=True, user=_safe_user(user), csrf=csrf)), raw)
+
+    @app.post("/api/auth/login")
+    def auth_login():
+        data = request.get_json(force=True, silent=True) or {}
+        username = (data.get("username") or "").strip()
+        password = data.get("password") or ""
+        locked, retry = accounts.is_locked(username)
+        if locked:
+            accounts.log_event("login_locked", username=username, ip=_client_ip())
+            return jsonify(error=f"Too many attempts. Try again in {retry}s."), 429
+        user = accounts.verify_login(username, password)
+        if not user:
+            accounts.register_failure(username)
+            accounts.log_event("login_fail", username=username, ip=_client_ip())
+            return jsonify(error="Invalid username or password."), 401
+        accounts.clear_failures(username)
+        accounts.log_event("login_ok", username=username, user_id=user["id"], ip=_client_ip())
+        raw, csrf = accounts.create_session(user["id"], _client_ip(),
+                                            request.headers.get("User-Agent", ""))
+        return _set_cookie(make_response(jsonify(ok=True, user=_safe_user(user), csrf=csrf)), raw)
+
+    @app.post("/api/auth/logout")
+    def auth_logout():
+        accounts.revoke_session(g.session_token)
+        accounts.log_event("logout", username=g.user["username"], user_id=g.user["id"], ip=_client_ip())
+        return _clear_cookie(make_response(jsonify(ok=True)))
+
+    @app.post("/api/auth/logout-others")
+    def auth_logout_others():
+        return jsonify(ok=True, revoked=accounts.revoke_others(g.user["id"], g.session_token))
+
+    @app.get("/api/auth/sessions")
+    def auth_sessions():
+        return jsonify(accounts.list_sessions(g.user["id"], g.session_token))
+
+    @app.post("/api/auth/change-password")
+    def auth_change_password():
+        data = request.get_json(force=True, silent=True) or {}
+        if not accounts.verify_login(g.user["username"], data.get("current") or ""):
+            return jsonify(error="Current password is incorrect."), 403
+        issues = pwhash.strength_issues(data.get("new") or "")
+        if issues:
+            return jsonify(error="New password needs " + ", ".join(issues) + "."), 400
+        accounts.set_password(g.user["id"], data.get("new"))
+        accounts.revoke_others(g.user["id"], g.session_token)
+        accounts.log_event("pw_change", username=g.user["username"], user_id=g.user["id"], ip=_client_ip())
+        return jsonify(ok=True)
+
+    @app.get("/api/auth/events")
+    def auth_events_view():
+        return jsonify(accounts.recent_events(150))
+
+    # -------------------------------------------------------------- settings
+    @app.get("/api/settings")
+    def settings_get():
+        return jsonify(settings=appsettings.get_all_settings(),
+                       integrations=appsettings.list_integrations(),
+                       is_admin=(g.user["role"] == "admin"),
+                       themes=["light", "dark", "backtrack"])
+
+    @app.post("/api/settings")
+    def settings_set():
+        data = request.get_json(force=True, silent=True) or {}
+        appsettings.set_settings(data.get("settings") or data)
+        return jsonify(ok=True, settings=appsettings.get_all_settings())
+
+    @app.post("/api/integrations/<name>")
+    def settings_integrations_set(name):
+        data = request.get_json(force=True, silent=True) or {}
+        try:
+            appsettings.set_integration(name, key=data.get("key"), secret=data.get("secret"),
+                                        base_url=data.get("base_url"), enabled=data.get("enabled"))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        accounts.log_event("integration_set", username=g.user["username"], user_id=g.user["id"],
+                           ip=_client_ip(), detail=name)
+        return jsonify(ok=True, integrations=appsettings.list_integrations())
+
+    @app.delete("/api/integrations/<name>")
+    def settings_integrations_del(name):
+        ok = appsettings.delete_integration(name)
+        return jsonify(ok=ok, integrations=appsettings.list_integrations())
+
+    @app.post("/api/integrations/<name>/test")
+    def settings_integrations_test(name):
+        return jsonify(appsettings.test_integration(name))
+
+    # -------------------------------------------------- user management (admin)
+    @app.get("/api/users")
+    def users_list():
+        return jsonify(accounts.list_users())
+
+    @app.post("/api/users")
+    def users_create():
+        data = request.get_json(force=True, silent=True) or {}
+        issues = pwhash.strength_issues(data.get("password") or "")
+        if issues:
+            return jsonify(error="Password needs " + ", ".join(issues) + "."), 400
+        try:
+            user = accounts.create_user((data.get("username") or "").strip(),
+                                        data.get("password") or "", data.get("role") or "user")
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        accounts.log_event("user_create", username=g.user["username"], user_id=g.user["id"],
+                           ip=_client_ip(), detail=f"{user['username']}/{user['role']}")
+        return jsonify(ok=True, user=user)
+
+    @app.delete("/api/users/<int:uid>")
+    def users_delete(uid):
+        if uid == g.user["id"]:
+            return jsonify(error="You cannot delete your own account."), 400
+        target = accounts.get_user_by_id(uid)
+        if target and target["role"] == "admin":
+            admins = [u for u in accounts.list_users() if u["role"] == "admin" and not u["disabled"]]
+            if len(admins) <= 1:
+                return jsonify(error="Cannot delete the last administrator."), 400
+        ok = accounts.delete_user(uid)
+        accounts.log_event("user_delete", username=g.user["username"], user_id=g.user["id"],
+                           ip=_client_ip(), detail=str(uid))
+        return jsonify(ok=ok)
 
     return app
 

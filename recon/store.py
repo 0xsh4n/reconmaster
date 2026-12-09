@@ -10,12 +10,15 @@ Connections are opened per call (simple and thread-safe for this workload).
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from datetime import datetime
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent.parent / "reconmaster.db"
+# Override with RECONMASTER_DB to use a different database file (e.g. for tests).
+DB_PATH = Path(os.environ.get("RECONMASTER_DB")
+               or (Path(__file__).resolve().parent.parent / "reconmaster.db"))
 _LOCK = threading.RLock()
 
 
@@ -25,6 +28,14 @@ def _conn():
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+# Public alias so sibling modules (accounts, appsettings) share one DB + pragmas.
+def connect():
+    return _conn()
+
+
+LOCK = _LOCK
 
 
 def init_db():

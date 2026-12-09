@@ -12,6 +12,7 @@ import re
 import socket
 import ssl
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urljoin
 
 import requests
 
@@ -170,8 +171,40 @@ def http_probe(host: str, timeout: float = 8.0, verify_ssl: bool = True, session
             "interesting_headers": _interesting_headers(resp.headers),
             "set_cookie_flags": _cookie_flags(resp),
             "cors": _cors_probe(resp.url, http, verify_ssl, timeout),
+            "forms": _extract_forms(body, resp.url),
         })
     return results
+
+
+_FORM_RE = re.compile(r"<form\b([^>]*)>(.*?)</form>", re.I | re.S)
+_FIELD_RE = re.compile(r"<(?:input|select|textarea)\b([^>]*)>", re.I)
+_ATTR_RE = re.compile(r"""(\w[\w-]*)\s*=\s*["']?([^"'\s>]+)""")
+
+
+def _attrs(s: str) -> dict:
+    return {k.lower(): v for k, v in _ATTR_RE.findall(s or "")}
+
+
+def _extract_forms(body: str, page_url: str) -> list[dict]:
+    """Best-effort <form> parsing — action, method and field names (checklist #54)."""
+    forms = []
+    for fattr, inner in _FORM_RE.findall(body or "")[:30]:
+        a = _attrs(fattr)
+        names = []
+        for fld in _FIELD_RE.findall(inner):
+            nm = _attrs(fld).get("name")
+            if nm and nm not in names:
+                names.append(nm)
+        if not names:
+            continue
+        action = a.get("action") or page_url
+        try:
+            action = urljoin(page_url, action)
+        except Exception:
+            pass
+        forms.append({"action": action, "method": (a.get("method") or "get").upper(),
+                      "params": names[:40]})
+    return forms
 
 
 def _cors_probe(url: str, http, verify_ssl: bool, timeout: float) -> dict | None:

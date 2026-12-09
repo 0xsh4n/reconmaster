@@ -15,8 +15,12 @@ from datetime import datetime
 from . import active as active_mod
 from . import ai as ai_mod
 from . import checklist as checklist_mod
+from . import content as content_mod
 from . import dorks as dorks_mod
+from . import findings as findings_mod
+from . import findings_store
 from . import inventory as inventory_mod
+from . import params as params_mod
 from . import jsanalyzer as js_mod
 from . import methodology as methodology_mod
 from . import nucleigen as nucleigen_mod
@@ -244,6 +248,13 @@ class ReconEngine:
             if c.get("risk") in ("high", "medium"):
                 add("CORS misconfig", "Permissive CORS policy", c["risk"],
                     h.get("url"), note=c.get("note", ""))
+        cont = r.get("content", {}) or {}
+        for f in cont.get("findings", []) or []:
+            add("Exposed file", f.get("category"), f.get("severity"), f.get("url"),
+                lhf=f.get("severity") in ("critical", "high"), note=f.get("evidence", ""))
+        for sm in cont.get("source_maps", []) or []:
+            add("Source map", "Source map exposed", sm.get("severity", "medium"),
+                sm.get("map"), note=sm.get("evidence", ""))
         tools = r.get("tools", {}) or {}
         for f in tools.get("nuclei", []) or []:
             info = f.get("info", {}) if isinstance(f, dict) else {}
@@ -479,6 +490,20 @@ class ReconEngine:
             if cancel():
                 return
 
+        if self._on("content"):
+            step = self._step("Content / sensitive-file discovery")
+            js_files = list((self.results.get("url_intel", {}) or {}).get("js_files", []))
+            cres = content_mod.discover(host, js_files=js_files, timeout=self.timeout,
+                                        verify=self.verify_ssl, session=S)
+            self._merge(content=cres)
+            if cres.get("error"):
+                self._done(step, status="skipped", detail=cres["error"])
+            else:
+                nf = len(cres.get("findings", [])) + len(cres.get("source_maps", []))
+                self._done(step, detail=f"{cres.get('checked', 0)} path(s) checked; {nf} exposure(s)")
+            if cancel():
+                return
+
         if self._on("nuclei"):
             step = self._step("nuclei vuln scan (Docker)")
             res = tools_mod.nuclei("https://" + host)
@@ -540,9 +565,24 @@ class ReconEngine:
         # Aggregate everything with a severity into one Nessus-style summary.
         self._merge(severity_summary=self._severity_summary())
 
+        # Evidence-driven vulnerability assessment: consolidate every signal into a
+        # normalised finding set (confidence levels, dedup) + cross-scan history.
+        vstep = self._step("Vulnerability assessment")
+        assessment = findings_mod.build(self.results)
+        hist = findings_store.reconcile(self.project_id, self.scan_id, assessment["findings"])
+        assessment["status_counts"] = hist["status_counts"]
+        assessment["resolved"] = hist["resolved"]
+        self._merge(assessment=assessment)
+        vc = assessment["counts"]
+        self._done(vstep, detail=f"{assessment['total']} finding(s): "
+                                 f"{vc['critical']}C/{vc['high']}H/{vc['medium']}M · "
+                                 f"{hist['status_counts']['new']} new, "
+                                 f"{hist['status_counts']['resolved']} resolved")
+
         # Correlation + deliverables: priority surfaces, inventory CSV row counts,
         # and 94-item checklist coverage scored against this scan's results.
         step = self._step("Correlation & deliverables")
+        self._merge(params=params_mod.inventory(self.results))
         self._merge(inventory=inventory_mod.summary(self.results))
         self._merge(checklist=checklist_mod.coverage(self.results))
         cl = self.results["checklist"]["counts"]

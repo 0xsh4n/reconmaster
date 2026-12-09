@@ -27,6 +27,14 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
   ports, TLS handling, and the AI provider.
 - **Overview** — resolved IPs, DNS/WHOIS, subdomains, hosting/ASN, open ports,
   HTTP fingerprint, TLS, robots — with a stat bar.
+- **Vulnerabilities** — the **evidence-driven assessment**: every signal
+  (headers, CORS, cookies, TLS, exposed files, JS secrets & library CVEs, risky
+  services, nuclei/dalfox/OOB) consolidated into one de-duplicated finding set,
+  each with a **confidence** level (confirmed / high / needs-validation /
+  informational), evidence, remediation, and **version-aware CVE correlation**.
+  Filter by severity and confidence, expand any finding for its evidence, and see
+  **finding history** across scans (new / recurring / changed / resolved). Export
+  as CSV or JSON.
 - **URLs** — historical URLs (Gau + OTX, with a Wayback CDX fallback; Katana
   URLs are folded in when Docker is up), probed at the configured request rate,
   and sorted into **vuln-test buckets**
@@ -42,9 +50,36 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
 - **Tools** — the **Docker toolbox** status (start/build it here) and per-scan
   output from the containerised tools, plus the **learned methodology** playbook.
 
-Light (**white primary / navy-blue secondary**) and dark (**Dracula**) themes —
-toggle in the top bar. The UI is set in the **Ubuntu** font family. Download a
-self-contained **HTML report** or **JSON** for any scan, past ones included.
+Three themes — light (**white / navy**), dark (**Dracula**) and **BackTrack**
+(charcoal / restrained red) — cycle them in the top bar, or pick one plus a custom
+**accent colour** in **Settings**. The UI is set in the **Ubuntu** font family.
+Download a self-contained **HTML report** or **JSON** for any scan, past ones included.
+
+---
+
+## Authentication & settings
+
+The console requires sign-in. On first launch it forces you to **create an
+administrator** — there are no default credentials. Sessions are server-side
+(HTTP-only, SameSite-Strict cookie), state-changing requests carry a per-session
+**CSRF token**, repeated bad logins are **rate-limited with a progressive lockout**,
+and every API route and report download is protected. Passwords are hashed with
+**Argon2id** (stdlib **scrypt** fallback when `argon2-cffi` is absent).
+
+**Settings** (gear icon, top bar) centralises:
+
+- **Appearance** — theme + accent colour (persisted).
+- **AI** — default provider / model, AI on/off.
+- **Scan** — default workflow, request rate, timeout.
+- **API Integrations** (admin) — keys for the AI providers plus Shodan / Censys,
+  **encrypted at rest** (the encryption key lives in `instance/secret.key`, outside
+  the database — never commit it). Only a masked hint is ever shown; a **Test**
+  button checks each credential. Stored keys are used by scans in place of env vars.
+- **Account & Security** — change password, review and revoke active sessions.
+- **Users** (admin) — add / remove users with `admin` or `user` roles.
+
+Set `RECONMASTER_SECRET_KEY` to supply the encryption key via the environment
+instead of the key file, and `RECONMASTER_DB` to point at a different database.
 
 ---
 

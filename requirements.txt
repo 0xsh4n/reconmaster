@@ -4,4 +4,5 @@ dnspython>=2.6
 python-whois>=0.9.4
 tldextract>=5.1
 cryptography>=42.0
+argon2-cffi>=23.1
 truststore>=0.9

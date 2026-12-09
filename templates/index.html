@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="hidden">
   <!-- ----------------------------------------------------------- sidebar -->
   <aside class="sidebar">
     <div class="brand">RECON<span>MASTER</span><small>v{{version}}</small></div>
@@ -33,7 +33,8 @@
         <span id="curtarget" class="target"></span>
       </div>
       <div class="topctl">
-        <button class="btn ghost small" id="themebtn" title="Toggle theme">◐ Theme</button>
+        <span id="userbar" class="userbar"></span>
+        <button class="btn ghost small" id="themebtn" title="Cycle theme (light / dark / backtrack)">◐ Theme</button>
         <span id="statuspill" class="pill">idle</span>
         <button class="btn ghost small" id="dlhtml" disabled>⬇ HTML</button>
         <button class="btn ghost small" id="dljson" disabled>⬇ JSON</button>
@@ -44,6 +45,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="scan" class="active">New Scan</button>
       <button data-tab="overview">Overview</button>
+      <button data-tab="vulns">Vulnerabilities <span class="badge" id="b-vulns">0</span></button>
       <button data-tab="checklist">Checklist <span class="badge" id="b-checklist">0</span></button>
       <button data-tab="urls">URLs <span class="badge" id="b-urls">0</span></button>
       <button data-tab="dorks">Dorks</button>
@@ -104,6 +106,8 @@
 
       <!-- OVERVIEW -->
       <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
+      <!-- VULNERABILITIES -->
+      <div class="tabpanel hidden" id="tab-vulns"><div class="empty">Run a scan to see the evidence-driven vulnerability assessment.</div></div>
       <!-- CHECKLIST -->
       <div class="tabpanel hidden" id="tab-checklist"><div class="empty">Run a scan to see 94-item recon-checklist coverage + deliverable inventories.</div></div>
       <!-- URLS -->
@@ -122,6 +126,29 @@
   </main>
 </div>
 
+<!-- auth gate: first-run admin setup / login -->
+<div id="authwrap" class="overlay hidden">
+  <form id="auth-form" class="authcard">
+    <div class="authbrand">RECON<span>MASTER</span></div>
+    <h2 id="auth-title">Sign in</h2>
+    <p id="auth-sub" class="muted small"></p>
+    <label for="auth-user">Username</label>
+    <input id="auth-user" autocomplete="username" required>
+    <label for="auth-pass">Password</label>
+    <input id="auth-pass" type="password" autocomplete="current-password" required>
+    <div id="auth-confirm-row" class="hidden">
+      <label for="auth-confirm">Confirm password</label>
+      <input id="auth-confirm" type="password" autocomplete="new-password">
+    </div>
+    <button type="submit" id="auth-submit" class="btn primary authsubmit">Sign in</button>
+    <div id="auth-msg" class="warn small authmsg"></div>
+    <p class="muted small authfoot">⚠ For authorized security testing only.</p>
+  </form>
+</div>
+
+<!-- settings overlay (built by settings.js) -->
+<div id="settingswrap" class="overlay hidden"></div>
+
 <!-- new-project modal (native dialog: focus-trapped, Esc to close) -->
 <dialog id="newproj-dialog" class="modal">
   <form id="newproj-form">
@@ -137,4 +164,5 @@
 </dialog>
 
 <script src="/static/app.js"></script>
+<script src="/static/settings.js"></script>
 </body></html>

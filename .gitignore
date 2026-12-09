@@ -7,6 +7,11 @@ reconmaster.db
 reconmaster.db-wal
 reconmaster.db-shm
 methodology.json
+
+# Encryption key for stored API credentials — MUST never be committed (public repo)
+instance/
+*.key
+secret.key
 docker/.env
 .venv/
 

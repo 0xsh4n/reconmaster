@@ -11,14 +11,44 @@ let VIEW = "none";         // none | live | stored
 let POLL = null;
 let CUR = null;            // normalized current data
 
+// ------------------------------------------------------- auth + CSRF plumbing
+let ME = null, CSRF = null;
+const _fetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  opts = opts || {};
+  const method = (opts.method || "GET").toUpperCase();
+  const u = typeof url === "string" ? url : (url && url.url) || "";
+  const same = u.startsWith("/") || u.startsWith(location.origin);
+  if (same && CSRF && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const h = new Headers(opts.headers || {});
+    if (!h.has("X-CSRF-Token")) h.set("X-CSRF-Token", CSRF);
+    opts.headers = h;
+  }
+  const res = await _fetch(url, opts);
+  if (res.status === 401 && same && !u.includes("/api/auth/")) {
+    ME = null; CSRF = null; showAuth("login", "Session expired — sign in again.");
+  }
+  return res;
+};
+
 // ---------------------------------------------------------------- theme
+const THEMES = ["light", "dark", "backtrack"];
 function applyTheme(t) {
+  if (!THEMES.includes(t)) t = "light";
   document.documentElement.dataset.theme = t;
   localStorage.setItem("rm-theme", t);
 }
+function applyAccent(c) {
+  if (c) document.documentElement.style.setProperty("--accent", c);
+  else document.documentElement.style.removeProperty("--accent");
+  localStorage.setItem("rm-accent", c || "");
+}
 applyTheme(localStorage.getItem("rm-theme") || "light");
-$("#themebtn").onclick = () =>
-  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+applyAccent(localStorage.getItem("rm-accent") || "");
+$("#themebtn").onclick = () => {
+  const i = THEMES.indexOf(document.documentElement.dataset.theme);
+  applyTheme(THEMES[(i + 1) % THEMES.length]);
+};
 
 // ---------------------------------------------------------------- markdown
 function md(src) {
@@ -41,6 +71,57 @@ function md(src) {
   });
   if (code) o.push("</code></pre>"); cl(); return o.join("");
 }
+
+// ---------------------------------------------------------------- auth gate
+function showFatal(msg) { const w = $("#authwrap"); if (w) { w.classList.remove("hidden"); $("#auth-msg").textContent = msg; } }
+function showAuth(mode, msg) {
+  $("#app").classList.add("hidden");
+  const w = $("#authwrap"); w.classList.remove("hidden"); w.dataset.mode = mode;
+  $("#auth-title").textContent = mode === "setup" ? "Create administrator" : "Sign in";
+  $("#auth-sub").textContent = mode === "setup"
+    ? "First run — create the admin account. There are no default credentials."
+    : "ReconMaster is locked. Authorized users only.";
+  $("#auth-confirm-row").classList.toggle("hidden", mode !== "setup");
+  $("#auth-confirm").required = (mode === "setup");
+  $("#auth-submit").textContent = mode === "setup" ? "Create & sign in" : "Sign in";
+  $("#auth-msg").textContent = msg || "";
+  $("#auth-user").value = ""; $("#auth-pass").value = ""; $("#auth-confirm").value = "";
+  setTimeout(() => $("#auth-user").focus(), 30);
+}
+function hideAuth() { $("#authwrap").classList.add("hidden"); $("#app").classList.remove("hidden"); }
+async function submitAuth(e) {
+  e.preventDefault();
+  const mode = $("#authwrap").dataset.mode;
+  const u = $("#auth-user").value.trim(), p = $("#auth-pass").value;
+  if (mode === "setup" && p !== $("#auth-confirm").value) { $("#auth-msg").textContent = "Passwords do not match."; return; }
+  $("#auth-submit").disabled = true; $("#auth-msg").textContent = "";
+  try {
+    const r = await fetch(mode === "setup" ? "/api/auth/setup" : "/api/auth/login",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: u, password: p }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $("#auth-msg").textContent = d.error || "Authentication failed."; return; }
+    ME = d.user; CSRF = d.csrf; await startApp();
+  } catch { $("#auth-msg").textContent = "Request failed."; }
+  finally { $("#auth-submit").disabled = false; }
+}
+function renderUserBar() {
+  const el = $("#userbar"); if (!el || !ME) return;
+  el.innerHTML = `<span class="who">${esc(ME.username)}<small>${esc(ME.role)}</small></span>
+    <button class="btn ghost small" id="settingsbtn" title="Settings">⚙ Settings</button>
+    <button class="btn ghost small" id="logoutbtn" title="Sign out">Sign out</button>`;
+  $("#logoutbtn").onclick = logout;
+  $("#settingsbtn").onclick = () => { if (typeof openSettings === "function") openSettings(); };
+}
+async function logout() { try { await fetch("/api/auth/logout", { method: "POST" }); } catch {} ME = null; CSRF = null; location.reload(); }
+async function boot() {
+  let st;
+  try { st = await (await fetch("/api/auth/status")).json(); }
+  catch { showFatal("Backend unreachable."); return; }
+  if (st.setup_required) return showAuth("setup");
+  if (!st.authenticated) return showAuth("login");
+  ME = st.user; CSRF = st.csrf; await startApp();
+}
+async function startApp() { hideAuth(); renderUserBar(); await init(); }
 
 // ---------------------------------------------------------------- init
 async function init() {
@@ -255,8 +336,10 @@ function render() {
   const ui = r.url_intel || {};
   $("#b-urls").textContent = ui.total || 0;
   $("#b-checklist").textContent = ((r.checklist || {}).counts || {}).covered || 0;
+  $("#b-vulns").textContent = (r.assessment || {}).total || 0;
 
   renderOverview(r);
+  renderVulns(r);
   renderChecklist(r);
   renderURLs(r);
   renderDorks(r);
@@ -337,6 +420,68 @@ function covChip(s) {
   const k = ["covered", "partial", "toolbox", "manual"].includes(s) ? s : "manual";
   return `<span class="covchip ${k}">${k === "toolbox" ? "toolbox" : k}</span>`;
 }
+// ------------------------------------------------------------- vulnerabilities
+let VULN_FILTER = { sev: "all", conf: "all" };
+function filtOpts(arr, cur) { return arr.map((o) => `<option value="${o}" ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join(""); }
+function statusBadge(s) { return s ? `<span class="stbadge st-${esc(s)}">${esc(s)}</span>` : ""; }
+function vulnRow(x) {
+  const refs = (x.references || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`).join("<br>");
+  return `<div class="vuln">
+    <div class="vuln-head">
+      ${sevChip(x.severity)}
+      <span class="vuln-title">${esc(x.title)}</span>
+      <span class="confchip c-${esc(x.confidence)}">${esc(x.confidence)}</span>
+      ${statusBadge(x.status)}
+      ${x.cve && x.cve !== "multiple" ? `<span class="cvechip">${esc(x.cve)}</span>` : ""}
+    </div>
+    <div class="vuln-body">
+      <div class="kv"><b>Category</b> ${esc(x.category)}</div>
+      ${x.endpoint ? `<div class="kv"><b>Where</b> <span style="word-break:break-all">${esc(x.endpoint)}</span></div>` : ""}
+      ${x.evidence ? `<div class="kv"><b>Evidence</b> ${esc(x.evidence)}</div>` : ""}
+      ${x.description ? `<div class="kv"><b>Description</b> ${esc(x.description)}</div>` : ""}
+      ${x.remediation ? `<div class="kv"><b>Remediation</b> ${esc(x.remediation)}</div>` : ""}
+      ${x.first_seen ? `<div class="kv muted small"><b>First seen</b> ${esc(x.first_seen)} · <b>Last seen</b> ${esc(x.last_seen || "")}</div>` : ""}
+      ${refs ? `<div class="kv"><b>References</b> ${refs}</div>` : ""}
+    </div></div>`;
+}
+function renderVulns(r) {
+  const el = $("#tab-vulns");
+  const a = r.assessment;
+  if (!a || !a.findings) { el.innerHTML = '<div class="empty">No vulnerability assessment yet. Run a scan.</div>'; return; }
+  const f = a.findings, c = a.counts || {}, cc = a.confidence_counts || {}, sc = a.status_counts || {};
+  let html = '<div class="sevtiles">' +
+    ["critical", "high", "medium", "low", "info"].map((s) => `<div class="sevtile ${c[s] ? s : "zero"}"><b>${c[s] || 0}</b><small>${s}</small></div>`).join("") + "</div>";
+  html += `<div class="statbar">
+    <div class="stat"><b>${a.total || 0}</b><small>findings</small></div>
+    <div class="stat"><b>${cc.confirmed || 0}</b><small>confirmed</small></div>
+    <div class="stat"><b>${cc["needs-validation"] || 0}</b><small>needs validation</small></div>
+    <div class="stat"><b>${sc.new || 0}</b><small>new</small></div>
+    <div class="stat"><b>${sc.recurring || 0}</b><small>recurring</small></div>
+    <div class="stat"><b>${sc.resolved || 0}</b><small>resolved</small></div></div>`;
+  html += `<div class="card"><div class="vulnbar">
+    <div class="vfilters">
+      <label>Severity <select id="vf-sev">${filtOpts(["all", "critical", "high", "medium", "low", "info"], VULN_FILTER.sev)}</select></label>
+      <label>Confidence <select id="vf-conf">${filtOpts(["all", "confirmed", "high", "needs-validation", "informational"], VULN_FILTER.conf)}</select></label>
+    </div>
+    <div class="vdl">${SCAN_ID ? `<a class="btn ghost small" href="/api/scans/${SCAN_ID}/findings.csv">⬇ CSV</a>
+      <a class="btn ghost small" href="/api/scans/${SCAN_ID}/findings.json">⬇ JSON</a>` : ""}</div></div>`;
+  const shown = f.filter((x) => (VULN_FILTER.sev === "all" || x.severity === VULN_FILTER.sev) &&
+    (VULN_FILTER.conf === "all" || x.confidence === VULN_FILTER.conf));
+  html += shown.length ? '<div class="vulnlist">' + shown.map(vulnRow).join("") + "</div>"
+    : '<p class="muted small">No findings match the filter.</p>';
+  html += "</div>";
+  if ((a.resolved || []).length) {
+    html += `<div class="card"><h3>Resolved since a previous scan (${a.resolved.length})</h3>
+      <table class="lst"><thead><tr><th>Severity</th><th>Title</th><th>Endpoint</th></tr></thead><tbody>` +
+      a.resolved.map((x) => `<tr><td>${sevChip(x.severity)}</td><td>${esc(x.title)}</td><td class="muted small" style="word-break:break-all">${esc(x.endpoint || "")}</td></tr>`).join("") +
+      "</tbody></table></div>";
+  }
+  el.innerHTML = html;
+  $("#vf-sev").onchange = (e) => { VULN_FILTER.sev = e.target.value; renderVulns(r); };
+  $("#vf-conf").onchange = (e) => { VULN_FILTER.conf = e.target.value; renderVulns(r); };
+  el.querySelectorAll(".vuln .vuln-head").forEach((h) => h.onclick = () => h.parentElement.classList.toggle("open"));
+}
+
 function renderChecklist(r) {
   const el = $("#tab-checklist");
   const cl = r.checklist;
@@ -510,9 +655,11 @@ function urlList(urls, max = 200) {
 }
 function renderURLs(r) {
   const el = $("#tab-urls");
-  const ui = r.url_intel, sr = r.search, ja = r.jsanalyze;
-  if ((!ui || !ui.total) && (!sr || !sr.total_results) && (!ja || !ja.files_scanned)) {
-    el.innerHTML = '<div class="empty">No URL intel yet. Enable the “URL intel”, “JS analyzer” and “Search” modules.</div>'; return;
+  const ui = r.url_intel, sr = r.search, ja = r.jsanalyze, co = r.content || {}, pm = r.params || {};
+  const hasContent = (co.findings || []).length || (co.source_maps || []).length;
+  const hasParams = (pm.endpoints || []).length;
+  if ((!ui || !ui.total) && (!sr || !sr.total_results) && (!ja || !ja.files_scanned) && !hasContent && !hasParams) {
+    el.innerHTML = '<div class="empty">No URL intel yet. Enable the “URL intel”, “JS analyzer”, “Content discovery” and “Search” modules.</div>'; return;
   }
   let html = "";
 
@@ -553,6 +700,35 @@ function renderURLs(r) {
         ui.alive.slice(0, 300).map((a) => `<tr><td class="scode-${String(a.status)[0]}">${a.status}</td><td><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url)}</a></td><td class="muted">${esc(a.content_type || "")}</td></tr>`).join("") +
         "</tbody></table></div>";
     }
+  }
+
+  if (hasContent) {
+    const f = co.findings || [], sm = co.source_maps || [];
+    html += `<div class="card"><h3>Content discovery <span class="muted small">— ${co.checked || 0} path(s) checked, curated &amp; rate-limited</span></h3>`;
+    if (f.length) {
+      html += '<table class="findtable"><thead><tr><th>Severity</th><th>Category</th><th>Path</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
+        f.map((x) => `<tr><td>${sevChip(x.severity)}</td><td>${esc(x.category)}</td><td style="word-break:break-all"><a href="${esc(x.url)}" target="_blank" rel="noopener"><code>${esc(x.path)}</code></a></td><td class="muted small">${esc(x.confidence)}</td><td class="muted small">${esc(x.evidence)}</td></tr>`).join("") +
+        "</tbody></table>";
+    } else html += '<p class="muted small">No sensitive files matched the curated path set.</p>';
+    if (sm.length) {
+      html += `<h4>Exposed source maps (${sm.length})</h4>`;
+      html += '<table class="findtable"><thead><tr><th>Severity</th><th>Source map</th><th>From JS</th></tr></thead><tbody>' +
+        sm.map((x) => `<tr><td>${sevChip(x.severity || "medium")}</td><td style="word-break:break-all"><a href="${esc(x.map)}" target="_blank" rel="noopener"><code>${esc(x.map)}</code></a></td><td class="muted small" style="word-break:break-all">${esc(x.js)}</td></tr>`).join("") +
+        "</tbody></table>";
+    }
+    html += "</div>";
+  }
+
+  if (hasParams) {
+    const c = pm.counts || {};
+    html += `<div class="card"><h3>Parameters <span class="muted small">— ${c.unique_params || 0} unique across ${c.endpoints || 0} endpoint(s)</span></h3>`;
+    html += '<p class="muted small">Aggregated from HTML forms, parameterised URLs and JS endpoints — no extra requests sent.</p>';
+    html += '<table class="findtable"><thead><tr><th>Method</th><th>Endpoint</th><th>Parameters</th><th>Source</th></tr></thead><tbody>' +
+      pm.endpoints.slice(0, 200).map((e) => `<tr><td><code>${esc(e.method || "GET")}</code></td><td style="word-break:break-all"><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.path || e.url)}</a></td><td>${(e.params || []).map((p) => `<code>${esc(p)}</code>`).join(" ")}</td><td class="muted small">${esc(e.source)}</td></tr>`).join("") +
+      "</tbody></table>";
+    if ((pm.param_names || []).length)
+      html += `<details class="bucket" style="margin-top:12px"><summary>All unique parameter names <span class="badge">${pm.param_names.length}</span></summary><p class="small" style="word-break:break-all;padding:8px 12px">${pm.param_names.map((p) => `<code>${esc(p)}</code>`).join(" ")}</p></details>`;
+    html += "</div>";
   }
 
   if (ja && ja.files_scanned) {
@@ -698,4 +874,5 @@ async function loadToolsTab() {
   if (build) build.onclick = () => doUp(true);
 }
 
-init();
+$("#auth-form").addEventListener("submit", submitAuth);
+boot();

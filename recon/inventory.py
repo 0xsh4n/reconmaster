@@ -138,6 +138,17 @@ def _endpoint_rows(r: dict) -> list[list]:
         seen.add(ep)
         rows.append([ep, "", "GET", ep, "", "", "", "unknown", "", "js-derived",
                      "js-analyzer", "extracted from JS", "Low", "Medium"])
+    # HTML form endpoints with discovered parameters (#54)
+    for e in (r.get("params", {}) or {}).get("endpoints", []) or []:
+        if e.get("source") != "form":
+            continue
+        url = e.get("url", "")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        rows.append([url, e.get("host", ""), e.get("method", "GET"), e.get("path", ""),
+                     ", ".join(e.get("params", [])), "form/body", "", "unknown", "",
+                     "form", "html-form", "parsed <form>", "Medium", "Medium"])
     return rows
 
 
@@ -181,6 +192,20 @@ def _exposure_rows(r: dict) -> list[list]:
         rows.append([host, "security.txt present", "/.well-known/security.txt",
                      wk.get("security_txt_url", ""), "disclosure contact found",
                      "Info", "confirmed", "High", "Use for coordinated disclosure"])
+    # content / sensitive-file discovery (VALUES never written for secret-bearing files)
+    cont = r.get("content", {}) or {}
+    for f in cont.get("findings", []) or []:
+        rows.append([f.get("url", host), f.get("category", "Exposed file"),
+                     f.get("path", ""), f.get("url", ""), f.get("evidence", ""),
+                     _SEV_SENSITIVITY.get(f.get("severity"), "Medium"),
+                     f.get("confidence", "needs validation"),
+                     "High" if f.get("severity") in ("critical", "high") else "Medium",
+                     f.get("remediation", "")])
+    for sm in cont.get("source_maps", []) or []:
+        rows.append([sm.get("js", host), "Source map exposure", sm.get("map", ""),
+                     sm.get("map", ""), sm.get("evidence", "source map exposed"), "Medium",
+                     sm.get("confidence", "confirmed"), "Medium",
+                     "Remove .map files or restrict them in production"])
     # nuclei / dalfox / oob from the Docker tools
     tools = r.get("tools", {}) or {}
     for f in tools.get("nuclei", []) or []:
@@ -226,6 +251,20 @@ def prioritise(r: dict) -> list[dict]:
     if ui.get("admin_login"):
         add("High", "Admin / login surfaces",
             f"{len(ui['admin_login'])} authentication endpoint(s) discovered")
+    cont = r.get("content", {}) or {}
+    hi_files = [f for f in (cont.get("findings", []) or []) if f.get("severity") in ("critical", "high")]
+    if hi_files:
+        cats = ", ".join(sorted({f.get("category", "file") for f in hi_files}))
+        add("High", "Exposed sensitive files",
+            f"{len(hi_files)} high/critical exposure(s): {cats[:120]}")
+    if cont.get("source_maps"):
+        add("Medium", "Exposed source maps",
+            f"{len(cont['source_maps'])} .map file(s) — original source recoverable")
+    prm = r.get("params", {}) or {}
+    if (prm.get("counts", {}) or {}).get("unique_params"):
+        add("Low", "Parameter attack surface",
+            f"{prm['counts']['unique_params']} unique parameter(s) across "
+            f"{prm['counts']['endpoints']} endpoint(s) for fuzzing")
     sub = r.get("subdomains", {}) or {}
     envs = [s for s in sub.get("subdomains", []) if _env_guess(s) != "production?"]
     if envs:
