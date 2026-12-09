@@ -71,6 +71,9 @@
               <div class="chkwrap"><label>&nbsp;</label>
                 <label class="chk"><input type="checkbox" id="f-verify"> Verify TLS certs</label></div>
             </div>
+            <label for="f-rate">Target request rate (requests/sec)</label>
+            <input id="f-rate" type="number" min="1" max="20" step="1" value="2">
+            <div class="muted small">Limits URL checks, Subfinder, httpx, and katana; lowers gau workers too. Reduce it if a target returns 429.</div>
           </div>
 
           <div class="card">

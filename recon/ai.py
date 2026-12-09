@@ -1,0 +1,632 @@
+"""AI recon analyst — multi-provider, OpenAI-compatible chat completions.
+
+Supports:
+  * DeepSeek   — https://api.deepseek.com            (key required)
+  * Ollama     — local models, e.g. qwen3:4b         (no key, runs on your box)
+  * Sandbase   — https://api.sandbase.ai/v1          (key required, 2000+ models)
+
+All three speak the OpenAI chat-completions shape, so one code path drives them.
+The API key is never logged or persisted.
+
+TLS note: on machines whose HTTPS is intercepted by AV/proxy software,
+certificate verification against the default CA bundle fails. We inject the OS
+trust store via ``truststore`` so Python trusts the locally installed
+interception root; a per-call ``verify_tls=False`` is the fallback.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import requests
+
+from .jsanalyzer import SEVERITY_RANK
+
+# --- Use the operating-system trust store so locally-installed roots (incl.
+# --- corporate / AV TLS-interception roots) are trusted. Safe to call twice.
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+    _TRUSTSTORE = True
+except Exception:  # pragma: no cover
+    _TRUSTSTORE = False
+
+
+PROVIDERS = {
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        # Current DeepSeek-V4.1 catalogue (per api-docs.deepseek.com):
+        #   deepseek-flash   -> DeepSeek-V4.1-Flash-1017 (fast + cheap; our default)
+        #   deepseek-v4-pro  -> DeepSeek-V4-Pro-0813 (higher quality)
+        # Legacy deepseek-chat / deepseek-reasoner (and deepseek-v4-flash) are
+        # still accepted. These models default to THINKING mode ON — we disable it
+        # below so recon output stays tight and cheap.
+        "default_model": "deepseek-flash",
+        "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
+        "needs_key": True,
+        "key_env": "DEEPSEEK_API_KEY",
+        "timeout": 120.0,
+        # Output is the dominant cost; a tight cap keeps spend low. ~1100 tokens
+        # is plenty for the concise report the prompt asks for.
+        "max_tokens": 1100,
+    },
+    "ollama": {
+        "label": "Ollama (local)",
+        "base_url": "http://localhost:11434/v1",
+        # qwen2.5-instruct follows the format cleanly and doesn't "reason out
+        # loud" like qwen3 does on CPU; it is slower but far more usable here.
+        "default_model": "qwen2.5:7b-instruct",
+        "models": ["qwen2.5:7b-instruct", "qwen3:4b", "qwen3:1.7b",
+                   "llama3.2:3b", "mistral:7b-instruct"],
+        "needs_key": False,
+        "key_env": None,
+        "timeout": 600.0,
+        # CPU-only boxes generate a few tok/s; cap output so it finishes in time.
+        "max_tokens": 700,
+    },
+    "sandbase": {
+        "label": "Sandbase",
+        "base_url": "https://api.sandbase.ai/v1",
+        "default_model": "deepseek/deepseek-v4-flash",
+        "models": ["deepseek/deepseek-v4-flash", "deepseek/deepseek-chat",
+                   "openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"],
+        "needs_key": True,
+        "key_env": "SANDBASE_API_KEY",
+        "timeout": 180.0,
+        "max_tokens": 1100,
+    },
+}
+DEFAULT_PROVIDER = "deepseek"
+# Kept for backwards compatibility with earlier callers.
+DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
+
+# Kept deliberately compact — every word here is input tokens on every call.
+SYSTEM_PROMPT = """You are a senior offensive-security analyst on an AUTHORIZED \
+pentest / bug-bounty engagement. You get structured recon data (JSON) for one \
+target. Give a focused, technical analysis — specific, no padding, reason ONLY \
+from the data (never invent findings).
+
+Return GitHub-flavoured Markdown with these sections; omit any with nothing to report:
+## Attack Surface Summary — 2-3 sentences: what/where the target is and how exposed it looks.
+## Key Observations — ranked bullets of the most security-relevant findings (exposed services, missing controls, interesting subs/ports, TLS, tech, email spoofing); note why each matters.
+## Recommended Next Steps — numbered, prioritised, concrete actions, each naming the tool/technique and tied to a finding.
+## Highest-Value Google Dorks — the 5 catalogue dorks most worth running first and what each surfaces.
+## Caveats — one short bullet list of what wasn't covered.
+
+Never suggest destructive actions, DoS, or out-of-scope testing. Keep it tight — \
+under ~350 words total."""
+
+
+def provider_meta() -> dict:
+    """Front-end-friendly view of the provider registry (no secrets)."""
+    return {
+        name: {
+            "label": p["label"],
+            "default_model": p["default_model"],
+            "models": p.get("models", []),
+            "base_url": p["base_url"],
+            "needs_key": p["needs_key"],
+            "key_env": p["key_env"],
+        }
+        for name, p in PROVIDERS.items()
+    }
+
+
+def _prune(obj):
+    """Drop null / empty values recursively — cuts input tokens with no info loss."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            v = _prune(v)
+            if v not in (None, "", [], {}):
+                out[k] = v
+        return out
+    if isinstance(obj, list):
+        return [_prune(v) for v in obj if _prune(v) not in (None, "", [], {})]
+    return obj
+
+
+def _compact_findings(results: dict) -> dict:
+    """Trim the full result blob down to what the model needs (and fits).
+
+    Aggressively capped and pruned so the request stays token-cheap — output is
+    where most of the cost is, but a lean prompt helps too (esp. cache misses).
+    """
+    http = []
+    for h in results.get("http", []):
+        http.append({
+            "url": h.get("url"),
+            "status": h.get("status"),
+            "final_url": h.get("final_url") if h.get("final_url") != h.get("url") else None,
+            "server": h.get("server"),
+            "title": (h.get("title") or "")[:80] or None,
+            "technologies": h.get("technologies"),
+            "missing_security_headers": h.get("security_headers", {}).get("missing"),
+            "cookie_issues": h.get("set_cookie_flags"),
+            "cors": h.get("interesting_headers", {}).get("access-control-allow-origin"),
+            "error": h.get("error"),
+        })
+    ports = {ip: [f"{p['port']}/{p['service']}" for p in plist]
+             for ip, plist in results.get("ports", {}).items()}
+    subs = results.get("subdomains", {}).get("subdomains", [])
+
+    ui = results.get("url_intel") or {}
+    url_intel = {
+        "total": ui.get("total"),
+        "alive": ui.get("alive_count"),
+        "bucket_counts": ui.get("category_counts"),
+        "admin_login_sample": (ui.get("admin_login") or [])[:8],
+        "js_file_count": len(ui.get("js_files") or []),
+    } if ui else None
+
+    ja = results.get("jsanalyze") or {}
+    js_findings = {
+        "files_scanned": ja.get("files_scanned"),
+        "secrets": [{"type": s.get("type"), "url": s.get("url"),
+                     "confidence": s.get("confidence"), "preview": _redact(s.get("match", ""))}
+                    for s in (ja.get("secrets") or [])[:12]],
+        "endpoints_sample": (ja.get("endpoints") or [])[:15],
+    } if ja else None
+
+    oob = results.get("oob") or {}
+    oob_findings = {
+        "probes_sent": oob.get("probes_sent"),
+        "interactions": oob.get("interactions"),
+    } if oob else None
+
+    dalfox = ((results.get("tools") or {}).get("dalfox")) or None
+    return _prune({
+        "target": results.get("target"),
+        "kind": results.get("kind"),
+        "registered_domain": results.get("registered_domain"),
+        "resolved_ips": results.get("resolution", {}).get("ips"),
+        "asn_geo": results.get("asn_geo"),
+        "whois": results.get("whois", {}).get("data"),
+        "dns_records": results.get("dns", {}).get("records"),
+        "email_security": results.get("dns", {}).get("email_security"),
+        "subdomains_count": len(subs),
+        "subdomains_sample": subs[:20],
+        "open_ports": ports,
+        "http": http,
+        "tls": results.get("tls"),
+        "robots_disallowed": results.get("robots", {}).get("disallowed"),
+        "search_result_count": results.get("search", {}).get("total_results"),
+        "url_intel": url_intel,
+        "js_findings": js_findings,
+        "oob_interactions": oob_findings,
+        "dalfox_xss": dalfox,
+        "dork_categories": [d["category"] for d in results.get("dorks", [])],
+        "dork_samples": [
+            f"{row['label']}: {row['query']}"
+            for cat in results.get("dorks", [])
+            for row in cat["dorks"]
+        ][:12],
+    })
+
+
+def _redact(s: str) -> str:
+    """Mask a discovered secret so the analyst can prioritise without echoing it."""
+    s = str(s or "")
+    if len(s) <= 10:
+        return s[:2] + "…"
+    return f"{s[:4]}…{s[-4:]} ({len(s)} chars)"
+
+
+# DeepSeek list prices, USD per 1M tokens (standard rate). These are published
+# rates and can change / have off-peak discounts — shown as an ESTIMATE only.
+# flash/v4-pro are priced here at the chat/reasoner tiers as a stand-in until the
+# exact V4.1 figures are confirmed; verify: https://api-docs.deepseek.com (pricing)
+DEEPSEEK_PRICING = {
+    "deepseek-flash":    {"cache_hit": 0.07, "cache_miss": 0.27, "output": 1.10},
+    "deepseek-v4-pro":   {"cache_hit": 0.14, "cache_miss": 0.55, "output": 2.19},
+    "deepseek-chat":     {"cache_hit": 0.07, "cache_miss": 0.27, "output": 1.10},
+    "deepseek-reasoner": {"cache_hit": 0.14, "cache_miss": 0.55, "output": 2.19},
+}
+
+
+def _deepseek_cost(model: str, usage: dict) -> float | None:
+    """Estimate USD cost for a DeepSeek call from its token usage."""
+    rate = DEEPSEEK_PRICING.get(model) or DEEPSEEK_PRICING["deepseek-chat"]
+    out_tok = usage.get("completion_tokens") or 0
+    hit = usage.get("prompt_cache_hit_tokens")
+    miss = usage.get("prompt_cache_miss_tokens")
+    if hit is None and miss is None:
+        # no cache breakdown — price all input at the (higher) cache-miss rate
+        miss = usage.get("prompt_tokens") or 0
+        hit = 0
+    hit, miss = hit or 0, miss or 0
+    cost = (hit * rate["cache_hit"] + miss * rate["cache_miss"]
+            + out_tok * rate["output"]) / 1_000_000
+    return round(cost, 6)
+
+
+def _usage_summary(provider: str, model: str, raw: dict | None) -> dict | None:
+    """Normalise a provider's token usage into one shape, with DeepSeek cost."""
+    if not raw:
+        return None
+    pt = raw.get("prompt_tokens")
+    if pt is None:
+        pt = raw.get("prompt_eval_count")  # Ollama native
+    ct = raw.get("completion_tokens")
+    if ct is None:
+        ct = raw.get("eval_count")  # Ollama native
+    pt, ct = pt or 0, ct or 0
+    tt = raw.get("total_tokens") or (pt + ct)
+    out = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt}
+    for k in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
+        if raw.get(k) is not None:
+            out[k] = raw[k]
+    if provider == "deepseek":
+        out["estimated_cost_usd"] = _deepseek_cost(model, out)
+        out["cost_note"] = "estimate at DeepSeek list price — verify current rates / your dashboard"
+    elif provider == "ollama":
+        out["estimated_cost_usd"] = 0.0
+        out["cost_note"] = "local model — free"
+    return out
+
+
+def _strip_reasoning(text: str) -> str:
+    """Remove <think>…</think> blocks emitted by reasoning models (qwen3, R1)."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
+    return text.strip()
+
+
+def _extract_json(text: str):
+    """Best-effort: parse a JSON array/object out of a model reply (handles code
+    fences and leading prose). Returns the parsed value or None."""
+    if not text:
+        return None
+    text = text.strip()
+    # strip ```json … ``` fences
+    fence = re.search(r"```(?:json)?\s*(.+?)```", text, re.DOTALL | re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    # fall back to the first balanced [...] or {...}
+    for opener, closer in (("[", "]"), ("{", "}")):
+        i, j = text.find(opener), text.rfind(closer)
+        if 0 <= i < j:
+            try:
+                return json.loads(text[i:j + 1])
+            except Exception:
+                continue
+    return None
+
+
+def _ollama_native(model, base, system, user, num_predict, timeout, result):
+    """Call Ollama's native /api/chat with thinking disabled.
+
+    qwen3 ignores /no_think over the OpenAI-compat endpoint and spends the whole
+    token budget "thinking" (empty content). The native API's ``think: false``
+    turns reasoning off so the model writes the answer directly — much faster on
+    CPU and it actually returns content.
+    """
+    root = base.split("/v1")[0].rstrip("/") if "/v1" in base else base.rstrip("/")
+    url = root + "/api/chat"
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "stream": False,
+        "think": False,  # ignored by non-thinking models (e.g. qwen2.5) — harmless
+        "keep_alive": "30m",  # keep the model resident so later scans skip the load
+        "options": {"temperature": 0.3, "num_predict": num_predict},
+    }
+    try:
+        resp = requests.post(url, json=payload, timeout=timeout)
+    except requests.exceptions.ConnectionError as exc:
+        result["error"] = (
+            f"Could not reach Ollama at {root}. Start it with `ollama serve` "
+            f"and pull the model: `ollama pull {model}`. ({exc})"
+        )
+        return result
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"Request to Ollama failed: {exc}"
+        return result
+
+    if resp.status_code == 404:
+        result["error"] = f"Ollama: model '{model}' not found. Pull it with `ollama pull {model}`."
+        return result
+    if resp.status_code != 200:
+        result["error"] = f"Ollama HTTP {resp.status_code}: {resp.text[:300]}"
+        return result
+    try:
+        data = resp.json()
+        content = (data.get("message", {}) or {}).get("content", "")
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"Unexpected Ollama response: {exc}"
+        return result
+
+    content = _strip_reasoning(content).strip()
+    if not content:
+        result["error"] = (
+            "Ollama returned an empty answer (the model may have hit the token "
+            "cap while reasoning). Try a non-thinking model like "
+            "'qwen2.5:7b-instruct' or a smaller one like 'qwen3:1.7b'."
+        )
+        return result
+    result["markdown"] = content
+    result["usage"] = _usage_summary("ollama", model, data)
+    return result
+
+
+def analyze(
+    results: dict,
+    api_key: str | None = None,
+    model: str | None = None,
+    provider: str = DEFAULT_PROVIDER,
+    base_url: str | None = None,
+    verify_tls: bool = True,
+    timeout: float | None = None,
+) -> dict:
+    """Call the chosen provider and return {'markdown', 'provider', 'model', 'error'}."""
+    cfg = PROVIDERS.get(provider) or PROVIDERS[DEFAULT_PROVIDER]
+    label = cfg["label"]
+    model = (model or cfg["default_model"]).strip()
+    base = (base_url or cfg["base_url"]).rstrip("/")
+    url = base + "/chat/completions"
+    timeout = timeout or cfg["timeout"]
+
+    result = {"markdown": "", "error": None, "provider": provider, "model": model}
+
+    if cfg["needs_key"] and not api_key:
+        result["error"] = f"No {label} API key provided."
+        return result
+
+    # Compact JSON (no indentation/whitespace) to minimise input tokens.
+    user_content = (
+        "Recon data (JSON). Analyse per your instructions; be concise.\n```json\n"
+        + json.dumps(_compact_findings(results), separators=(",", ":"), default=str)
+        + "\n```"
+    )
+    if provider == "ollama":
+        # Local models are often CPU-only and slow — ask for a tight answer so
+        # generation stays well under the timeout.
+        user_content += (
+            "\n\nIMPORTANT (slow local model): Begin your reply immediately with "
+            "the line '## Attack Surface Summary' — do NOT restate, quote or "
+            "summarise the input first, and write no preamble. Keep the whole "
+            "response under ~250 words with terse bullets, and omit any section "
+            "that has nothing to report."
+        )
+        # Use Ollama's native API so we can hard-disable qwen3 "thinking"
+        # (the OpenAI /v1 layer ignores /no_think and burns the whole token
+        # budget on a <reasoning> field, returning empty content).
+        return _ollama_native(model, base, SYSTEM_PROMPT, user_content,
+                              cfg.get("max_tokens", 700), timeout, result)
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": 0.3,
+        "max_tokens": cfg.get("max_tokens", 3000),
+        "stream": False,
+    }
+    if provider == "deepseek" and "reasoner" not in model.lower():
+        # DeepSeek V4.x models default to THINKING mode ON, which adds latency and
+        # bills reasoning tokens. Recon wants a tight, cheap answer, so turn it off.
+        # (deepseek-reasoner is a dedicated thinking model — leave that one alone.)
+        payload["thinking"] = {"type": "disabled"}
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        resp = requests.post(url, headers=headers, json=payload,
+                             timeout=timeout, verify=verify_tls)
+    except requests.exceptions.SSLError as exc:
+        result["error"] = (
+            f"TLS verification failed talking to {label}: {exc}. "
+            "Your machine likely intercepts HTTPS (AV/proxy). Tick "
+            "'Allow insecure TLS for AI calls', or install the 'truststore' "
+            "package so Python trusts the Windows cert store."
+        )
+        return result
+    except requests.exceptions.ConnectionError as exc:
+        if provider == "ollama":
+            result["error"] = (
+                f"Could not reach Ollama at {base}. Start it with `ollama serve` "
+                f"and pull the model: `ollama pull {model}`. ({exc})"
+            )
+        else:
+            result["error"] = f"Could not connect to {label}: {exc}"
+        return result
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"Request to {label} failed: {exc}"
+        return result
+
+    if resp.status_code == 401:
+        result["error"] = f"{label} rejected the API key (401)."
+        return result
+    if resp.status_code == 402:
+        result["error"] = f"{label} account has insufficient balance (402)."
+        return result
+    if resp.status_code == 404:
+        if provider == "ollama":
+            hint = f"Pull it with `ollama pull {model}`."
+        else:
+            known = ", ".join(cfg.get("models", []))
+            hint = (f"Valid {label} models: {known}."
+                    if known else "Pick a valid model ID from the provider's catalogue.")
+            if provider == "deepseek":
+                hint += (" If a model you expect is missing, your API key's account "
+                         "may not have it enabled yet.")
+        result["error"] = f"{label} returned 404 — model '{model}' not found. {hint}"
+        return result
+    if resp.status_code == 429:
+        result["error"] = f"{label} rate/quota limit hit (429). Try again shortly."
+        return result
+    if resp.status_code != 200:
+        result["error"] = f"{label} HTTP {resp.status_code}: {resp.text[:300]}"
+        return result
+
+    try:
+        data = resp.json()
+        content = data["choices"][0]["message"]["content"]
+        result["usage"] = _usage_summary(provider, model, data.get("usage"))
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = f"Unexpected {label} response: {exc}"
+        return result
+
+    result["markdown"] = _strip_reasoning(content)
+    return result
+
+
+def _chat(system: str, user: str, *, provider: str, model: str | None,
+          api_key: str | None, base_url: str | None, verify_tls: bool,
+          timeout: float | None, max_tokens: int) -> dict:
+    """Minimal one-shot chat used by structured helpers (e.g. secret triage).
+
+    Returns {'content', 'usage', 'error'}. Shares the provider quirks of
+    analyze() (Ollama native path, DeepSeek thinking-off) but hands back the raw
+    text instead of formatting Markdown, so callers can parse JSON from it.
+    """
+    cfg = PROVIDERS.get(provider) or PROVIDERS[DEFAULT_PROVIDER]
+    label = cfg["label"]
+    model = (model or cfg["default_model"]).strip()
+    base = (base_url or cfg["base_url"]).rstrip("/")
+    timeout = timeout or cfg["timeout"]
+    out = {"content": "", "usage": None, "error": None}
+
+    if cfg["needs_key"] and not api_key:
+        out["error"] = f"No {label} API key provided."
+        return out
+
+    if provider == "ollama":
+        r = {"markdown": "", "error": None, "usage": None}
+        _ollama_native(model, base, system, user, max_tokens, timeout, r)
+        out["content"], out["usage"], out["error"] = (
+            r.get("markdown", ""), r.get("usage"), r.get("error"))
+        return out
+
+    payload = {
+        "model": model,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user}],
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    if provider == "deepseek" and "reasoner" not in model.lower():
+        payload["thinking"] = {"type": "disabled"}
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        resp = requests.post(base + "/chat/completions", headers=headers,
+                             json=payload, timeout=timeout, verify=verify_tls)
+    except requests.exceptions.SSLError as exc:
+        out["error"] = f"TLS verification failed talking to {label}: {exc}"
+        return out
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"Request to {label} failed: {exc}"
+        return out
+    if resp.status_code != 200:
+        out["error"] = f"{label} HTTP {resp.status_code}: {resp.text[:200]}"
+        return out
+    try:
+        data = resp.json()
+        out["content"] = _strip_reasoning(data["choices"][0]["message"]["content"])
+        out["usage"] = _usage_summary(provider, model, data.get("usage"))
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"Unexpected {label} response: {exc}"
+    return out
+
+
+TRIAGE_SYSTEM = """You are a security analyst triaging secrets that a scanner \
+found in a website's client-side JavaScript on an AUTHORIZED engagement. Each \
+item gives a secret TYPE, the URL, a confidence, a baseline severity, and a \
+REDACTED preview (the real value is withheld on purpose — judge by type and \
+context, do not ask for it). For each item decide:
+- severity: one of critical, high, medium, low, info
+- low_hanging_fruit: true if it is a live, directly-usable credential exposed \
+client-side that an attacker could abuse with little effort
+- note: <= 15 words on impact or why it matters
+
+Rules: a real provider/cloud secret key or private key exposed in client JS is \
+typically critical/high; short-lived or public-by-design tokens are lower; a \
+generic/low-confidence assignment is usually low unless the context says more. \
+Return ONLY a compact JSON array, one object per item, with keys \
+i, severity, low_hanging_fruit, note. No prose, no code fence."""
+
+
+def triage_js_secrets(
+    secrets: list[dict],
+    api_key: str | None = None,
+    model: str | None = None,
+    provider: str = DEFAULT_PROVIDER,
+    base_url: str | None = None,
+    verify_tls: bool = True,
+    timeout: float | None = None,
+    max_items: int = 30,
+) -> dict:
+    """AI-refine severities for JS secret findings and flag low-hanging fruit.
+
+    Only REDACTED previews leave the machine (never the secret value). Returns
+    {'triaged': [...secrets with severity/lhf/ai_note...], 'usage', 'error'}.
+    On any error it returns the secrets unchanged (baseline severity preserved).
+    """
+    result = {"triaged": list(secrets or []), "error": None, "usage": None,
+              "provider": provider, "model": model or ""}
+    secrets = list(secrets or [])
+    if not secrets:
+        return result
+
+    sample = secrets[:max_items]
+    items = [{
+        "i": i,
+        "type": s.get("type"),
+        "url": s.get("url"),
+        "confidence": s.get("confidence"),
+        "baseline_severity": s.get("severity"),
+        "preview": _redact(s.get("match", "")),
+    } for i, s in enumerate(sample)]
+    user = ("Triage these JS secrets (previews are REDACTED on purpose):\n"
+            + json.dumps(items, separators=(",", ":")))
+
+    chat = _chat(TRIAGE_SYSTEM, user, provider=provider, model=model,
+                 api_key=api_key, base_url=base_url, verify_tls=verify_tls,
+                 timeout=timeout, max_tokens=900)
+    result["usage"] = chat["usage"]
+    if chat["error"]:
+        result["error"] = chat["error"]
+        return result
+
+    parsed = _extract_json(chat["content"])
+    if isinstance(parsed, dict):
+        parsed = parsed.get("findings") or parsed.get("items") or []
+    if not isinstance(parsed, list):
+        result["error"] = "AI triage returned unparseable output; kept baseline severities."
+        return result
+
+    by_i = {}
+    for row in parsed:
+        if isinstance(row, dict) and row.get("i") is not None:
+            try:
+                by_i[int(row["i"])] = row
+            except (TypeError, ValueError):
+                pass
+
+    triaged = []
+    for i, s in enumerate(sample):
+        row = by_i.get(i, {})
+        sev = str(row.get("severity", "")).lower().strip()
+        if sev not in SEVERITY_RANK:
+            sev = s.get("severity", "medium")
+        triaged.append({**s, "severity": sev,
+                        "lhf": bool(row.get("low_hanging_fruit")),
+                        "ai_note": str(row.get("note", ""))[:200]})
+    triaged.extend(secrets[len(sample):])  # anything past the cap, unchanged
+    result["triaged"] = triaged
+    return result

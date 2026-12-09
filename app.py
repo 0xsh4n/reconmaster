@@ -153,6 +153,11 @@ def create_app():
             ports = sorted({int(p) for p in praw.split(",") if p and 0 < int(p) < 65536})
 
         verify_ssl = bool(data.get("verify_ssl"))
+        try:
+            rate_limit = int(data.get("rate_limit", 2))
+        except (TypeError, ValueError):
+            rate_limit = 2
+        rate_limit = max(1, min(20, rate_limit))
 
         with lock:
             eng = state["engine"]
@@ -162,7 +167,8 @@ def create_app():
             scan_id = store.create_scan(
                 pid, target.value, target.kind, workflow,
                 config={"modules": modules, "ports": ports, "ai_provider": provider,
-                        "ai_model": model, "verify_ssl": verify_ssl},
+                        "ai_model": model, "verify_ssl": verify_ssl,
+                        "rate_limit": rate_limit},
             )
             cancel = threading.Event()
             engine = ReconEngine(
@@ -170,7 +176,7 @@ def create_app():
                 recorder=TrafficRecorder(),
                 ai_provider=provider, ai_key=key or None, ai_model=model,
                 ai_base_url=base_url, ai_verify_tls=ai_verify_tls,
-                verify_ssl=verify_ssl, ports=ports,
+                verify_ssl=verify_ssl, rate_limit=rate_limit, ports=ports,
                 scan_id=scan_id, project_id=pid,
             )
             state.update({"engine": engine, "cancel": cancel})

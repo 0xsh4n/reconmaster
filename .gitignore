@@ -8,6 +8,7 @@ reconmaster.db-wal
 reconmaster.db-shm
 methodology.json
 docker/.env
+.venv/
 
 # Root CAs dropped in for TLS-intercepted builds — never commit cert files
 # (this is a public repo). The certs/ folder is kept via .gitkeep + README only.

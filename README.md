@@ -27,8 +27,9 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
   ports, TLS handling, and the AI provider.
 - **Overview** — resolved IPs, DNS/WHOIS, subdomains, hosting/ASN, open ports,
   HTTP fingerprint, TLS, robots — with a stat bar.
-- **URLs** — historical URLs (Wayback + OTX, folded in with katana when Docker is
-  up), probed for which are **alive**, and sorted into **vuln-test buckets**
+- **URLs** — historical URLs (Gau + OTX, with a Wayback CDX fallback; Katana
+  URLs are folded in when Docker is up), probed at the configured request rate,
+  and sorted into **vuln-test buckets**
   (SQLi / XSS / open-redirect / SSRF / LFI / SSTI / prototype-pollution / IDOR),
   plus **admin/login** pages, **JS files**, and interesting extensions. The **JS
   analyzer** mines JS files for secrets and endpoints; the **OOB** panel shows any
@@ -62,7 +63,7 @@ self-contained **HTML report** or **JSON** for any scan, past ones included.
 | **Active**  | robots.txt | disallowed paths + sitemap discovery |
 | **OSINT**   | Search-engine | runs scoped DuckDuckGo recon queries and brings the result URLs back |
 | **OSINT**   | Google dorks | 9 categories of ready-to-click scoped searches |
-| **URLs**    | URL intel | Wayback + OTX historical URLs → alive probe → SQLi/XSS/redirect/SSRF/LFI/SSTI/proto/IDOR buckets + admin/JS/ext |
+| **URLs**    | URL intel | Gau + OTX historical URLs (Wayback CDX fallback) + Katana crawl → rate-limited alive probe → vulnerability buckets + admin/JS/ext |
 | **URLs**    | JS analyzer | fetches JS files and mines them for **secrets** (API keys, tokens, JWTs, private keys) and **endpoints** |
 | **Docker**  | subfinder | ProjectDiscovery passive subdomain enumeration |
 | **Docker**  | httpx | fast alive + title/tech/status probing of all hosts |
@@ -99,8 +100,12 @@ developer tooling (the `pre-commit` framework) is in `requirements-dev.txt`.
 **Windows:**
 
 ```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
+
+`run.bat` uses `.venv` automatically when it exists.
 
 **Linux / Kali / macOS** — Debian-based distros (Kali included) mark the system
 Python as *externally managed* (PEP 668), so install into a **virtualenv**:
@@ -201,7 +206,7 @@ with the scan, so it's there when you re-open it from history.
 
 The external CLIs run inside a single **`reconmaster-tools`** container so your
 host only needs Docker — nothing to install on Windows. The container bundles
-**subfinder, dnsx, httpx, katana, nuclei, waybackurls, gau, dalfox,
+**subfinder, dnsx, httpx, katana, nuclei, gau, dalfox,
 interactsh-client**, **[subcracker](https://github.com/0xsh4n/subcracker)**, and
 the **shodan** / **censys** CLIs.
 
@@ -223,6 +228,11 @@ the **shodan** / **censys** CLIs.
 
 - **Keys for shodan / censys** (optional) — set them in the host env or in
   `docker/.env`: `SHODAN_API_KEY`, `CENSYS_API_ID`, `CENSYS_API_SECRET`.
+- **Rate control:** set **Target request rate** on the scan form (default 2
+  requests/second, maximum 20). It controls URL alive probes, Subfinder, httpx,
+  and Katana; it also lowers Gau's worker count. The HTTP probe honors one
+  short `Retry-After` response before recording a 429 as rate-limited (waits up
+  to 30 seconds; longer delays are recorded without an early retry).
 - **No Docker? No problem.** Every Docker-backed module degrades gracefully: it
   logs *"toolbox not ready"* and skips, and the native modules (DNS, WHOIS,
   crt.sh subs, ports, HTTP/TLS, search, URL intel, AI) run as usual. The **Tools**
@@ -359,7 +369,7 @@ recon/
   passive.py           DNS, WHOIS, crt.sh/HackerTarget subs, ASN/GeoIP
   active.py            port scan, HTTP fingerprint, security headers, TLS, robots
   search.py            live DuckDuckGo recon-query OSINT (brings result URLs back)
-  urls.py              URL intel — Wayback/OTX gather, alive probe, vuln buckets
+  urls.py              URL intel — Gau/OTX gather, CDX fallback, paced alive probe, vuln buckets
   jsanalyzer.py        JS secret + endpoint mining (regex, no external tools)
   oob.py               out-of-band payload building + interactsh correlation
   dorks.py             categorised Google-dork generator

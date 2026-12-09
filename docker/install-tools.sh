@@ -90,6 +90,4 @@ install_release projectdiscovery/interactsh   interactsh-client  'interactsh-cli
 # Classic recon tools
 install_release lc/gau                        gau                'linux_amd64\.tar\.gz$'
 install_release hahwul/dalfox                  dalfox             'linux-x86_64\.tar\.gz$'
-install_release tomnomnom/waybackurls          waybackurls        'linux[-_]amd64.*\.(tgz|tar\.gz)$'
-
 echo ">> all recon tools installed to /usr/local/bin"

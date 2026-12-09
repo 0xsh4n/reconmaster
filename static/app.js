@@ -196,6 +196,7 @@ async function startScan() {
   const body = {
     project_id: PROJECT, target, workflow: $("#f-workflow").value,
     modules: readModules(), ports: $("#f-ports").value,
+    rate_limit: $("#f-rate").value,
     verify_ssl: $("#f-verify").checked,
     ai_provider: $("#f-provider").value, ai_key: $("#f-key").value,
     ai_model: $("#f-model").value, ai_base_url: $("#f-baseurl").value,
@@ -517,13 +518,15 @@ function renderURLs(r) {
 
   if (ui && ui.total) {
     const src = ui.sources || {};
+    const historySource = src.gau ? "gau" : "wayback CDX";
     html += `<div class="statbar">
       <div class="stat"><b>${ui.total}</b><small>URLs gathered</small></div>
       <div class="stat"><b>${ui.alive_count || 0}</b><small>alive</small></div>
+      <div class="stat"><b>${ui.rate_limited_count || 0}</b><small>429 rate-limited</small></div>
       <div class="stat"><b>${ui.param_urls_total || 0}</b><small>param URLs</small></div>
       <div class="stat"><b>${(ui.admin_login || []).length}</b><small>admin/login</small></div>
       <div class="stat"><b>${(ui.js_files || []).length}</b><small>JS files</small></div>
-      <div class="stat"><b>${src.wayback || 0}/${src.otx || 0}</b><small>wayback/otx</small></div></div>`;
+      <div class="stat"><b>${src.gau || src.wayback || 0}/${src.otx || 0}</b><small>${historySource}/otx</small></div></div>`;
 
     const cats = ui.categories || {};
     const keys = Object.keys(cats);
