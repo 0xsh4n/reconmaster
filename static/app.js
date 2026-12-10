@@ -142,7 +142,10 @@ async function init() {
   if (st.status === "running") {
     SCAN_ID = st.scan_id; PROJECT = st.project_id; VIEW = "live";
     await loadProjects(); await loadScans();
-    adopt(st); showTab("overview"); startPoll();
+    adopt(st); startPoll();
+    go(location.hash.startsWith(`#scan/${SCAN_ID}`) ? location.hash : `#scan/${SCAN_ID}`);
+  } else {
+    route();   // honor a deep link, else show the New Scan form
   }
 }
 
@@ -252,20 +255,31 @@ async function loadScans() {
       <span class="muted">${esc(s.summary || s.workflow || "")}</span>
       <span class="muted" style="font-size:10px">${esc(s.started || "")}</span></li>`).join("");
   ul.querySelectorAll("li[data-sid]").forEach((li) =>
-    li.addEventListener("click", () => openScan(+li.dataset.sid)));
+    li.addEventListener("click", () => go(`#scan/${li.dataset.sid}`)));
 }
-async function openScan(sid) {
+function projName(pid) {
+  const el = document.querySelector(`#projlist li[data-pid="${pid}"] .pname`);
+  return el ? el.textContent.replace(/\s*✕\s*$/, "").trim() : "Project " + pid;
+}
+async function openScan(sid, opts = {}) {
   stopPoll();
-  const sc = await (await fetch(`/api/scans/${sid}`)).json();
+  let sc;
+  try { sc = await (await fetch(`/api/scans/${sid}`)).json(); } catch { sc = null; }
+  if (!sc || !sc.id) { go("#new"); return; }
   SCAN_ID = sid; PROJECT = sc.project_id; VIEW = "stored";
   CUR = {
     scan_id: sid, status: sc.status, progress: sc.status,
     results: sc.results || {}, log: (sc.results && sc.results.log) || [],
     steps: [], traffic: (sc.results && sc.results.traffic) || [],
   };
+  // Make the sidebar reflect this scan's project (handles deep links too).
+  if (!document.querySelector(`#scanlist li[data-sid="${sid}"]`)) {
+    await selectProject(PROJECT, projName(PROJECT));
+  }
   document.querySelectorAll("#scanlist li").forEach((li) => li.classList.toggle("sel", +li.dataset.sid === sid));
   $("#curtarget").textContent = sc.target || "";
-  render(); showTab("overview");
+  render();
+  if (!opts.noTab) showTab("overview");
 }
 
 // ---------------------------------------------------------------- scan run
@@ -298,7 +312,7 @@ async function startScan() {
   if (j.skipped) note.push(`${j.skipped} internal target(s) skipped by the SSRF guard.`);
   if (j.warnings && j.warnings.length) note.push(...j.warnings);
   if (note.length) msg(note.join(" "));
-  await loadScans(); showTab("overview"); startPoll();
+  await loadScans(); go(`#scan/${SCAN_ID}`); startPoll();
 }
 async function stopScan() { await fetch("/api/stop", { method: "POST" }); }
 function msg(t) { $("#scanmsg").textContent = t; }
@@ -319,16 +333,134 @@ function adopt(st) {
   };
 }
 
-// ---------------------------------------------------------------- tabs
+// ---------------------------------------------------------- tabs + routing
 function bindTabs() {
   $("#tabs").querySelectorAll("button").forEach((b) =>
-    b.addEventListener("click", () => showTab(b.dataset.tab)));
+    b.addEventListener("click", () => {
+      const tab = b.dataset.tab;
+      if (tab === "scan") go("#new");
+      else if (SCAN_ID) go(`#scan/${SCAN_ID}/${tab}`);
+      else showTab(tab);
+    }));
+  window.addEventListener("hashchange", route);
+}
+// A URL-driven navigation: #new, #scan/<id>/<tab>, #scan/<id>/asset/<name>.
+function go(hash) {
+  if (location.hash === hash) route();   // same hash fires no event — re-run
+  else location.hash = hash;
+}
+async function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  if (!parts.length || parts[0] === "new") { showTab("scan"); return; }
+  if (parts[0] === "scan" && parts[1]) {
+    const sid = +parts[1];
+    if (sid && sid !== SCAN_ID) await openScan(sid, { noTab: true });
+    if (!SCAN_ID) return;                 // openScan bailed (404)
+    if (parts[2] === "asset" && parts[3]) { showTab("assets"); showAsset(parts[3]); }
+    else if (parts[2] === "assets") { showTab("assets"); loadAssetsTab(); }
+    else showTab(parts[2] || "overview");
+    return;
+  }
+  showTab("scan");
 }
 function showTab(name) {
   $("#tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tabpanel").forEach((p) => p.classList.add("hidden"));
-  $("#tab-" + name).classList.remove("hidden");
+  const panel = $("#tab-" + name);
+  if (panel) panel.classList.remove("hidden");
   if (name === "tools") loadToolsTab();
+}
+
+// ----------------------------------------------------------- asset pages
+let ASSET_VIEW = null;   // null = index; otherwise the asset name being shown
+async function loadAssetsTab() {
+  ASSET_VIEW = null;
+  const el = $("#tab-assets");
+  if (!SCAN_ID) { el.innerHTML = '<div class="empty">Open a scan to browse its assets.</div>'; return; }
+  el.innerHTML = '<div class="empty">Loading assets…</div>';
+  let data = { assets: [] };
+  try { data = await (await fetch(`/api/scans/${SCAN_ID}/assets`)).json(); } catch { }
+  const list = data.assets || [];
+  if (!list.length) { el.innerHTML = '<div class="empty">No assets discovered yet.</div>'; return; }
+  const typeTag = (t) => `<span class="atype at-${esc(t)}">${esc(t)}</span>`;
+  el.innerHTML = `<div class="card"><h3>Assets <span class="muted">(${list.length})</span></h3>
+    <table class="lst assets-tbl"><thead><tr><th>Asset</th><th>Type</th><th>IP(s)</th>
+    <th>HTTP</th><th>Ports</th><th>Findings</th></tr></thead><tbody>` +
+    list.map((a) => `<tr class="arow" data-name="${esc(a.name)}">
+      <td><b>${esc(a.name)}</b></td><td>${typeTag(a.type)}</td>
+      <td class="muted small">${esc((a.ips || []).slice(0, 3).join(", "))}</td>
+      <td>${a.http ? `${a.http}${a.status ? ` · ${a.status}` : ""}` : "—"}</td>
+      <td>${a.ports || "—"}</td>
+      <td>${a.findings ? `<span class="acount">${a.findings}</span>` : "—"}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+  el.querySelectorAll(".arow").forEach((tr) =>
+    tr.addEventListener("click", () => go(`#scan/${SCAN_ID}/asset/${encodeURIComponent(tr.dataset.name)}`)));
+}
+
+async function showAsset(name) {
+  ASSET_VIEW = name;
+  const el = $("#tab-assets");
+  el.innerHTML = '<div class="empty">Loading asset…</div>';
+  let p = null;
+  try { p = await (await fetch(`/api/scans/${SCAN_ID}/asset/${encodeURIComponent(name)}`)).json(); } catch { }
+  if (!p) { el.innerHTML = '<div class="empty">Could not load this asset.</div>'; return; }
+  el.innerHTML = renderAssetDetail(p);
+  const back = $("#asset-back");
+  if (back) back.onclick = () => go(`#scan/${SCAN_ID}/assets`);
+}
+function renderAssetDetail(p) {
+  const sev = ["critical", "high", "medium", "low", "info"];
+  const chips = sev.filter((s) => p.severity_counts[s])
+    .map((s) => `<span class="sevchip ${s}">${p.severity_counts[s]} ${s}</span>`).join("");
+  let h = `<div class="asset-top">
+    <button class="btn ghost small" id="asset-back">← All assets</button>
+    <h2 class="asset-name">${esc(p.name)} <span class="atype at-${esc(p.type)}">${esc(p.type)}</span></h2>
+    ${chips ? `<div class="sevtiles-row">${chips}</div>` : ""}</div>`;
+
+  if (p.ips && p.ips.length) h += card("Addresses", kvList({ "IP(s)": p.ips.join(", ") }));
+  if (p.subdomain_sources && p.subdomain_sources.length)
+    h += card("Discovery", kvList({ "Found by": p.subdomain_sources.join(", ") }));
+
+  if (p.ports && p.ports.length)
+    h += card(`Open ports (${p.ports.length})`, simpleTable(["Port", "Service", "Banner"],
+      p.ports.map((x) => [x.port, x.service || "", x.banner || ""])));
+
+  if (p.http && p.http.length) {
+    h += card(`HTTP (${p.http.length})`, simpleTable(["URL", "Status", "Server", "Title"],
+      p.http.map((x) => [x.final_url || x.url || "", x.status || "", x.server || "", x.title || ""])));
+  }
+  if (p.tls) {
+    h += card("TLS", kvList({ Issuer: p.tls.issuer, "Valid until": p.tls.not_after,
+      Expired: p.tls.expired ? "YES" : "no", Version: p.tls.tls_version, SAN: (p.tls.san || []).join(", ") }));
+  }
+  if (p.endpoints && p.endpoints.length) {
+    h += card(`Endpoints & parameters (${p.endpoints.length})`,
+      `<p class="muted small">Parameters seen: ${p.param_names.length ? esc(p.param_names.join(", ")) : "none"}</p>` +
+      simpleTable(["Method", "Path", "Params", "Source"],
+        p.endpoints.slice(0, 200).map((e) => [e.method || "GET", e.path || e.url || "",
+          (e.params || []).join(", "), e.source || ""])));
+  }
+  if (p.exposures && p.exposures.length) {
+    h += card(`Exposures (${p.exposures.length})`, simpleTable(["Severity", "Category", "URL", "Evidence"],
+      p.exposures.map((x) => [x.severity || "", x.category || "", x.url || "", x.evidence || ""])));
+  }
+  if (p.findings && p.findings.length) {
+    h += `<div class="card"><h3>Findings (${p.findings.length})</h3><div class="vulnlist">` +
+      p.findings.map(vulnRow).join("") + `</div></div>`;
+  }
+  if (!p.found) h += '<div class="empty">No data recorded for this asset in this scan.</div>';
+  return h;
+}
+function kvList(obj) {
+  const rows = Object.entries(obj).filter(([, v]) => v != null && v !== "")
+    .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(String(v))}</td></tr>`).join("");
+  return rows ? `<table class="kvtbl">${rows}</table>` : '<p class="muted small">—</p>';
+}
+function simpleTable(head, rows) {
+  if (!rows.length) return '<p class="muted small">None.</p>';
+  return `<table class="lst"><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map((r) => `<tr>${r.map((c) => `<td class="small" style="word-break:break-all">${esc(String(c))}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table>`;
 }
 
 // ---------------------------------------------------------------- render
@@ -347,9 +479,15 @@ function render() {
   $("#b-urls").textContent = ui.total || 0;
   $("#b-checklist").textContent = ((r.checklist || {}).counts || {}).covered || 0;
   $("#b-vulns").textContent = (r.assessment || {}).total || 0;
+  const truns = r.tool_runs || [];
+  const running = truns.filter((x) => x.status === "running").length;
+  $("#b-exec").textContent = running ? `${running}▶` : truns.length;
+  $("#b-assets").textContent = assetCount(r);
 
   renderOverview(r);
   renderVulns(r);
+  renderExport(r);
+  renderExec(r);
   renderChecklist(r);
   renderURLs(r);
   renderDorks(r);
@@ -360,6 +498,20 @@ function render() {
 }
 
 function card(title, inner) { return `<div class="card"><h3>${esc(title)}</h3>${inner}</div>`; }
+function assetCount(r) {
+  const s = new Set();
+  if (r.target) s.add(r.target.toLowerCase());
+  ((r.subdomains || {}).subdomains || []).forEach((x) => x && s.add(x.toLowerCase()));
+  Object.keys(r.ports || {}).forEach((x) => x && s.add(x.toLowerCase()));
+  (r.http || []).forEach((h) => {
+    try {
+      const u = h.final_url || h.url || "";
+      const host = new URL(u.includes("://") ? u : "http://" + u).hostname;
+      if (host) s.add(host.toLowerCase());
+    } catch { }
+  });
+  return s.size;
+}
 function fmt(v) {
   if (Array.isArray(v)) return v.map((x) => esc(x)).join("<br>");
   if (v && typeof v === "object") return Object.entries(v).map(([k, x]) => esc(k) + ": " + esc(x)).join("<br>");
@@ -490,6 +642,89 @@ function renderVulns(r) {
   $("#vf-sev").onchange = (e) => { VULN_FILTER.sev = e.target.value; renderVulns(r); };
   $("#vf-conf").onchange = (e) => { VULN_FILTER.conf = e.target.value; renderVulns(r); };
   el.querySelectorAll(".vuln .vuln-head").forEach((h) => h.onclick = () => h.parentElement.classList.toggle("open"));
+}
+
+// ---------------------------------------------------------------- live exec
+function execChip(s) {
+  const m = { running: "run", done: "ok", error: "bad", cancelled: "warn" };
+  const label = s === "running" ? "▶ running" : esc(s);
+  return `<span class="exec-st st-${m[s] || "muted"}">${label}</span>`;
+}
+function renderExec(r) {
+  const el = $("#tab-exec");
+  const runs = r.tool_runs || [];
+  if (!runs.length) {
+    el.innerHTML = '<div class="empty">No external tool commands recorded for this scan. '
+      + 'The Docker toolbox tools (subfinder, httpx, katana, nuclei, gau, dalfox …) run in '
+      + 'the Bug-bounty workflow or when their modules are enabled and Docker is available.</div>';
+    return;
+  }
+  const items = [...runs].reverse();  // newest / currently-running first
+  let html = "";
+  for (const t of items) {
+    const out = (t.stdout || "").trim();
+    const err = (t.stderr || "").trim();
+    const meta = [t.started, t.duration != null ? `${t.duration}s` : null,
+                  t.lines ? `${t.lines} line(s)` : null,
+                  (t.rc != null && t.status !== "running") ? `exit ${t.rc}` : null]
+      .filter(Boolean).join(" · ");
+    html += `<div class="execcard${t.status === "running" ? " live" : ""}">
+      <div class="exec-head">${execChip(t.status)}<b class="exec-tool">${esc(t.tool)}</b>
+        <span class="muted small">${esc(meta)}</span></div>
+      <div class="exec-cmd">$ ${esc(t.cmd)}</div>
+      ${out ? `<pre class="exec-out">${esc(out)}</pre>`
+            : (t.status === "running" ? '<pre class="exec-out muted">… waiting for output …</pre>' : "")}
+      ${err && t.status !== "done" ? `<pre class="exec-err">${esc(err)}</pre>` : ""}
+    </div>`;
+  }
+  el.innerHTML = html;
+}
+
+// -------------------------------------------------------------------- export
+function renderExport(r) {
+  const el = $("#tab-export");
+  if (!SCAN_ID || !CUR || CUR.status === "running" || CUR.status === "queued") {
+    el.innerHTML = '<div class="empty">Finish a scan to export its report and data.</div>';
+    return;
+  }
+  const base = `/api/scans/${SCAN_ID}`;
+  const inv = (r.inventory && r.inventory.inventory_counts) || {};
+  const a = r.assessment || {};
+  const covered = ((r.checklist || {}).counts || {}).covered || 0;
+  const exp = (href, label, note) =>
+    `<a class="exp" href="${base}/${href}"><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ""}</a>`;
+
+  let html = `<div class="card bundle-card">
+    <div><h3>Full bundle</h3><p class="muted small" style="margin:4px 0 0">Every report plus all findings &amp; inventory files, zipped.</p></div>
+    <a class="btn big" href="${base}/bundle.zip">⬇ Download ZIP</a></div>`;
+
+  html += `<div class="card"><h3>Report</h3><div class="expgrid">`
+    + exp("report.html", "HTML report", "styled, standalone")
+    + `<a class="exp" href="${base}/report.html?inline=1" target="_blank" rel="noopener"><b>Print / PDF</b><small>opens report → Ctrl/⌘+P → Save as PDF</small></a>`
+    + exp("report.md", "Markdown", "evidence-driven text")
+    + exp("report.json", "JSON", "full raw results")
+    + `</div></div>`;
+
+  if (a.total) {
+    html += `<div class="card"><h3>Vulnerabilities <span class="muted">(${a.total})</span></h3><div class="expgrid">`
+      + exp("findings.csv", "findings.csv", "severity · confidence · evidence")
+      + exp("findings.json", "findings.json", "normalized + history")
+      + `</div></div>`;
+  }
+
+  const invNames = [["asset", "Assets"], ["subdomain", "Subdomains"],
+                    ["technology", "Technologies"], ["endpoint", "Endpoints"],
+                    ["exposure", "Exposures"]];
+  html += `<div class="card"><h3>Inventories</h3><div class="expgrid">`
+    + invNames.map(([n, lab]) =>
+        exp(`inventory/${n}.csv`, `${lab}.csv`, inv[n] != null ? `${inv[n]} row(s)` : "")).join("")
+    + `</div></div>`;
+
+  html += `<div class="card"><h3>Methodology</h3><div class="expgrid">`
+    + exp("checklist.csv", "checklist.csv", `${covered} covered of 94`)
+    + `</div></div>`;
+
+  el.innerHTML = html;
 }
 
 function renderChecklist(r) {
@@ -846,6 +1081,12 @@ async function loadToolsTab() {
   else if (!st.container) html += '<p class="muted small">Image is built. Start the toolbox below (or it auto-starts with the app).</p>';
   html += '<div class="runbar"><button class="btn ghost small" id="tools-up">▲ Start toolbox</button> <button class="btn ghost small" id="tools-build">⚙ Build + start (slow)</button> <span id="tools-msg" class="muted small"></span></div></div>';
 
+  // toolchain registry + health-check
+  html += '<div class="card"><h3>🧰 Toolchain registry &amp; health</h3>'
+    + '<p class="muted small">The toolbox ships a fixed set of recon CLIs. Run a health-check to probe each one inside the container (installed? which version?).</p>'
+    + '<div class="runbar"><button class="btn ghost small" id="tools-health-btn">⚕ Run health-check</button> <span id="tools-health-msg" class="muted small"></span></div>'
+    + '<div id="tools-health"></div></div>';
+
   // learned methodology
   const pb = me.playbook || [];
   html += '<div class="card"><h3>🎓 Learned methodology <span class="muted small">— trained over ' + (me.runs || 0) + ' scan(s)</span></h3>';
@@ -882,6 +1123,43 @@ async function loadToolsTab() {
   };
   if (up) up.onclick = () => doUp(false);
   if (build) build.onclick = () => doUp(true);
+
+  const hb = $("#tools-health-btn");
+  if (hb) hb.onclick = runToolHealth;
+  if (st.container) runToolHealth();   // auto-probe when the toolbox is up
+}
+function toolStat(s) {
+  const m = {
+    installed: ["good", "✓ installed"], missing: ["bad", "✕ missing"],
+    error: ["warn", "⚠ error"], unknown: ["muted", "— unknown"],
+  };
+  const [cls, lbl] = m[s] || ["muted", s];
+  return `<span class="${cls}" style="font-weight:600">${esc(lbl)}</span>`;
+}
+async function runToolHealth() {
+  const box = $("#tools-health"), msg = $("#tools-health-msg");
+  if (!box) return;
+  msg.textContent = "checking…"; box.innerHTML = "";
+  let h;
+  // Live probe — never serve a stale result from the browser cache.
+  try { h = await (await fetch("/api/tools/health?t=" + Date.now(), { cache: "no-store" })).json(); }
+  catch { msg.textContent = "request failed"; return; }
+  const c = h.counts || {};
+  if (!h.container) {
+    msg.textContent = "toolbox not running — start it above, then re-check";
+  } else {
+    const parts = [`${c.installed || 0}/${c.total || 0} installed`];
+    if (c.missing) parts.push(`${c.missing} missing`);
+    if (c.error) parts.push(`${c.error} error`);
+    msg.textContent = parts.join(" · ");
+  }
+  const rows = (h.tools || []).map((t) => `<tr>
+    <td><b>${esc(t.name)}</b>${t.docs ? ` <a href="${esc(t.docs)}" target="_blank" rel="noopener" class="muted small">↗</a>` : ""}</td>
+    <td class="muted small">${esc(t.category)}</td>
+    <td>${toolStat(t.status)}${t.version ? ` <span class="muted small">${esc(t.version)}</span>` : ""}</td>
+    <td class="muted small">${esc(t.purpose)}</td>
+    <td class="muted small">${esc(t.install)}</td></tr>`).join("");
+  box.innerHTML = `<table class="lst"><thead><tr><th>Tool</th><th>Category</th><th>Status</th><th>Purpose</th><th>Install</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 $("#auth-form").addEventListener("submit", submitAuth);

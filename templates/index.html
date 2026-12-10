@@ -45,14 +45,17 @@
     <nav class="tabs" id="tabs">
       <button data-tab="scan" class="active">New Scan</button>
       <button data-tab="overview">Overview</button>
+      <button data-tab="assets">Assets <span class="badge" id="b-assets">0</span></button>
       <button data-tab="vulns">Vulnerabilities <span class="badge" id="b-vulns">0</span></button>
       <button data-tab="checklist">Checklist <span class="badge" id="b-checklist">0</span></button>
       <button data-tab="urls">URLs <span class="badge" id="b-urls">0</span></button>
       <button data-tab="dorks">Dorks</button>
       <button data-tab="traffic">Traffic <span class="badge" id="b-traffic">0</span></button>
+      <button data-tab="exec">Exec <span class="badge" id="b-exec">0</span></button>
       <button data-tab="logs">Logs</button>
       <button data-tab="ai">AI</button>
       <button data-tab="tools">Tools</button>
+      <button data-tab="export">Export</button>
     </nav>
 
     <section class="panels">
@@ -107,6 +110,8 @@
 
       <!-- OVERVIEW -->
       <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
+
+      <div class="tabpanel hidden" id="tab-assets"><div class="empty">Open a scan to browse its assets.</div></div>
       <!-- VULNERABILITIES -->
       <div class="tabpanel hidden" id="tab-vulns"><div class="empty">Run a scan to see the evidence-driven vulnerability assessment.</div></div>
       <!-- CHECKLIST -->
@@ -118,11 +123,15 @@
       <!-- TRAFFIC -->
       <div class="tabpanel hidden" id="tab-traffic"><div class="empty">No traffic captured yet.</div></div>
       <!-- LOGS -->
+      <!-- EXEC (live Docker command execution) -->
+      <div class="tabpanel hidden" id="tab-exec"><div class="empty">External tool commands (Docker toolbox) appear here live as they run.</div></div>
       <div class="tabpanel hidden" id="tab-logs"><div class="empty">No log output yet.</div></div>
       <!-- AI -->
       <div class="tabpanel hidden" id="tab-ai"><div class="empty">AI analysis will appear here.</div></div>
       <!-- TOOLS -->
       <div class="tabpanel hidden" id="tab-tools"><div class="empty">Loading toolbox…</div></div>
+      <!-- EXPORT -->
+      <div class="tabpanel hidden" id="tab-export"><div class="empty">Finish a scan to export its report and data.</div></div>
     </section>
   </main>
 </div>

@@ -98,12 +98,15 @@ class ReconEngine:
             "warnings": list(target.warnings),
             "traffic": [],
         }
+        # Live record of every external (Docker) command this scan runs.
+        self._toolrec = tools_mod.ToolRunRecorder()
 
     # ----------------------------------------------------------- snapshot
     def snapshot(self) -> dict:
         with self._lock:
             res = dict(self.results)
             res["traffic"] = self.recorder.entries
+            res["tool_runs"] = self._toolrec.export()
             return {
                 "scan_id": self.scan_id,
                 "project_id": self.project_id,
@@ -167,6 +170,8 @@ class ReconEngine:
             self.status = "running"
             self.results["started"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._log(f"Scan started on {self.target.value} ({self.target.kind}) — workflow '{self.workflow}'")
+        # Route external command execution through this scan's recorder + cancel flag.
+        tools_mod.set_context(self._toolrec, cancel)
         try:
             self._run_phases(cancel)
             with self._lock:
@@ -180,11 +185,13 @@ class ReconEngine:
                 self.results["error"] = str(exc)
             self._log(f"Scan failed: {exc}", "err")
         finally:
+            tools_mod.clear_context()
             with self._lock:
                 self.results["duration"] = round(time.time() - self._start, 1)
                 self.results["finished"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 self.results["traffic"] = self.recorder.entries
                 self.results["log"] = list(self.log)
+                self.results["tool_runs"] = self._toolrec.export()
             self._persist()
             try:
                 methodology_mod.record(self.results)  # the tool "trains" itself

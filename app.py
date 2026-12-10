@@ -46,7 +46,9 @@ from recon import (__version__, accounts, appsettings, findings_store, methodolo
                    pwhash, secretbox, store, tools)
 from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
-from recon.report import build_html_report
+from recon import assets as assets_mod
+from recon import exports
+from recon.report import build_html_report, build_markdown_report
 from recon.traffic import TrafficRecorder
 from recon.utils import parse_targets
 from recon.workflows import meta as workflow_meta
@@ -300,6 +302,12 @@ def create_app():
     def tools_status():
         return jsonify(tools.status())
 
+    @app.get("/api/tools/health")
+    def tools_health():
+        resp = jsonify(tools.health())
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     @app.post("/api/tools/up")
     def tools_up():
         data = request.get_json(force=True, silent=True) or {}
@@ -331,8 +339,10 @@ def create_app():
             abort(404)
         html_doc = build_html_report(sc["results"])
         name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.html"
+        # ?inline=1 opens it in a tab (for Print → Save as PDF); default downloads.
+        inline = request.args.get("inline") == "1"
         return send_file(io.BytesIO(html_doc.encode("utf-8")), mimetype="text/html",
-                         as_attachment=True, download_name=name)
+                         as_attachment=not inline, download_name=name)
 
     @app.get("/api/scans/<int:sid>/report.json")
     def report_json(sid):
@@ -343,6 +353,47 @@ def create_app():
         name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.json"
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
                          as_attachment=True, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/assets")
+    def assets_index(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        return jsonify(assets=assets_mod.asset_index(sc["results"]))
+
+    @app.get("/api/scans/<int:sid>/asset/<path:name>")
+    def asset_profile(sid, name):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        return jsonify(assets_mod.profile(sc["results"], name))
+
+    @app.get("/api/scans/<int:sid>/report.md")
+    def report_md(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        body = build_markdown_report(sc["results"])
+        name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.md"
+        return send_file(io.BytesIO(body.encode("utf-8")), mimetype="text/markdown",
+                         as_attachment=True, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/exports")
+    def exports_manifest(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        return jsonify(files=exports.manifest(sc["results"]))
+
+    @app.get("/api/scans/<int:sid>/bundle.zip")
+    def bundle_zip(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        data = exports.bundle(sc["results"])
+        tgt = _safe(sc["results"].get("target", "target"))
+        return send_file(io.BytesIO(data), mimetype="application/zip",
+                         as_attachment=True, download_name=f"reconmaster_{tgt}_{sid}.zip")
 
     @app.get("/api/scans/<int:sid>/inventory/<name>.csv")
     def inventory_csv(sid, name):
@@ -359,41 +410,23 @@ def create_app():
 
     @app.get("/api/scans/<int:sid>/checklist.csv")
     def checklist_csv(sid):
-        import csv as _csv
-
-        from recon import checklist as cl_mod
         sc = store.get_scan(sid)
         if not sc:
             abort(404)
-        cov = sc["results"].get("checklist") or cl_mod.coverage(sc["results"])
-        buf = io.StringIO()
-        w = _csv.writer(buf, lineterminator="\n")
-        w.writerow(["#", "Phase", "Task", "Type", "Status", "Evidence"])
-        for it in cov["items"]:
-            w.writerow([it["id"], it["phase"], it["task"], it["type"], it["status"], it["evidence"]])
         tgt = _safe(sc["results"].get("target", "target"))
-        return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv",
-                         as_attachment=True, download_name=f"checklist_{tgt}_{sid}.csv")
+        return send_file(io.BytesIO(exports.checklist_csv(sc["results"]).encode("utf-8")),
+                         mimetype="text/csv", as_attachment=True,
+                         download_name=f"checklist_{tgt}_{sid}.csv")
 
     @app.get("/api/scans/<int:sid>/findings.csv")
     def findings_csv(sid):
-        import csv as _csv
         sc = store.get_scan(sid)
         if not sc:
             abort(404)
-        items = (sc["results"].get("assessment") or {}).get("findings", []) or []
-        buf = io.StringIO()
-        w = _csv.writer(buf, lineterminator="\n")
-        w.writerow(["Severity", "Confidence", "Status", "Category", "Title", "Asset",
-                    "Endpoint", "Evidence", "CVE", "First Seen", "Last Seen"])
-        for f in items:
-            w.writerow([f.get("severity"), f.get("confidence"), f.get("status", ""),
-                        f.get("category"), f.get("title"), f.get("asset"), f.get("endpoint"),
-                        f.get("evidence"), f.get("cve") or "", f.get("first_seen", ""),
-                        f.get("last_seen", "")])
         tgt = _safe(sc["results"].get("target", "target"))
-        return send_file(io.BytesIO(buf.getvalue().encode("utf-8")), mimetype="text/csv",
-                         as_attachment=True, download_name=f"vulnerabilities_{tgt}_{sid}.csv")
+        return send_file(io.BytesIO(exports.findings_csv(sc["results"]).encode("utf-8")),
+                         mimetype="text/csv", as_attachment=True,
+                         download_name=f"vulnerabilities_{tgt}_{sid}.csv")
 
     @app.get("/api/scans/<int:sid>/findings.json")
     def findings_json(sid):

@@ -106,6 +106,8 @@ def build_html_report(results: dict) -> str:
     )
 
     sections = [
+        _exec_summary_section(results),
+        _findings_section(results),
         _overview_section(results),
         _ai_section(ai_html, ai.get("provider"), ai.get("model")),
         _dns_section(results),
@@ -141,6 +143,96 @@ def _fmt(v) -> str:
     if isinstance(v, dict):
         return "<br>".join(f"{html.escape(str(k))}: {html.escape(str(val))}" for k, val in v.items())
     return html.escape(str(v))
+
+
+_SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+
+
+def _posture_line(counts: dict, total: int) -> str:
+    """One factual sentence derived from the counts — never a fabricated verdict."""
+    crit, high = counts.get("critical", 0), counts.get("high", 0)
+    med = counts.get("medium", 0)
+    if crit:
+        return (f"{crit} critical and {high} high-severity finding(s) require prompt "
+                f"remediation.")
+    if high:
+        return f"{high} high-severity finding(s) should be prioritised for remediation."
+    if med:
+        return f"No critical/high issues; {med} medium-severity item(s) warrant attention."
+    if total:
+        return "Only low-severity or informational hardening items were identified."
+    return "No findings were produced from the evidence collected in this scan."
+
+
+def _exec_summary_section(r: dict) -> str:
+    a = r.get("assessment") or {}
+    counts = a.get("counts") or {}
+    conf = a.get("confidence_counts") or {}
+    status = a.get("status_counts") or {}
+    total = a.get("total", 0)
+    res = r.get("resolution", {}) or {}
+
+    chips = "".join(
+        f'<span class="sevchip sev-{s}">{counts.get(s, 0)} {s}</span>'
+        for s in _SEV_ORDER
+    )
+    bar = f'<div class="sevbar">{chips}</div>'
+    posture = f'<p class="posture">{html.escape(_posture_line(counts, total))}</p>'
+
+    conf_bits = ", ".join(f"{conf.get(k, 0)} {k.replace('-', ' ')}"
+                          for k in ("confirmed", "high", "needs-validation", "informational")
+                          if conf.get(k))
+    hist_bits = ", ".join(f"{status.get(k, 0)} {k}" for k in ("new", "recurring", "changed", "resolved")
+                          if status.get(k))
+    meta = _kv([
+        ("Target", r.get("target")),
+        ("Type", r.get("kind")),
+        ("Resolved IPs", res.get("ips")),
+        ("Scan window", f"{r.get('started', '?')} → {r.get('finished', '?')} "
+                        f"({r.get('duration', 0)}s)"),
+        ("Total findings", total),
+        ("Confidence", conf_bits or "—"),
+        ("History", hist_bits or "first scan of this target"),
+    ])
+    return _card("Executive summary", posture + bar + meta)
+
+
+def _finding_block(f: dict) -> str:
+    sev = f.get("severity", "info")
+    cve = f.get("cve")
+    head = (f'<h3 class="fhead"><span class="sevtag sev-{html.escape(sev)}">'
+            f'{html.escape(sev.upper())}</span> {html.escape(f.get("title", "Finding"))}'
+            f'<span class="confpill">{html.escape(f.get("confidence", ""))}</span>')
+    if f.get("status") and f["status"] != "new":
+        head += f'<span class="statpill">{html.escape(f["status"])}</span>'
+    if cve and cve not in ("multiple", "EOL"):
+        head += f'<span class="cvepill">{html.escape(str(cve))}</span>'
+    head += "</h3>"
+    refs = f.get("references") or []
+    ref_html = "<br>".join(
+        f'<a href="{html.escape(u)}" target="_blank" rel="noopener">{html.escape(u)}</a>'
+        for u in refs) if refs else None
+    body = _kv([
+        ("Category", f.get("category")),
+        ("Affected", f.get("endpoint") or f.get("asset")),
+        ("Evidence", f.get("evidence")),
+        ("Description", f.get("description")),
+        ("Remediation", f.get("remediation")),
+        ("First seen", f.get("first_seen")),
+        ("References", ref_html),
+    ])
+    return f'<div class="finding">{head}{body}</div>'
+
+
+def _findings_section(r: dict) -> str:
+    a = r.get("assessment") or {}
+    fs = a.get("findings") or []
+    if not fs:
+        return ""
+    fs = sorted(fs, key=lambda f: _SEV_ORDER.index(f.get("severity", "info"))
+                if f.get("severity") in _SEV_ORDER else 99)
+    inner = "".join(_finding_block(f) for f in fs)
+    return _card(f"Findings ({len(fs)})", inner)
 
 
 def _overview_section(r: dict) -> str:
@@ -307,6 +399,32 @@ a{{color:var(--cyan)}}.muted{{color:var(--muted)}}.bad{{color:var(--red)}}.warn{
 pre{{background:#0a1220;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}}
 details{{margin-top:8px}}summary{{cursor:pointer;color:var(--muted)}}
 .disc{{color:var(--amber);font-size:12px;margin-top:26px;border-top:1px solid var(--line);padding-top:14px}}
+.posture{{font-size:15px;margin:0 0 14px;color:var(--text)}}
+.sevbar{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}}
+.sevchip{{font:600 12px ui-monospace,monospace;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:capitalize}}
+.sevchip.sev-critical{{color:#ff7b7b;border-color:#ff7b7b}}
+.sevchip.sev-high{{color:var(--red);border-color:var(--red)}}
+.sevchip.sev-medium{{color:var(--amber);border-color:var(--amber)}}
+.sevchip.sev-low{{color:var(--green);border-color:var(--green)}}
+.finding{{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}}
+.fhead{{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 10px;color:var(--text);font-size:14px}}
+.sevtag{{font:700 10px ui-monospace,monospace;padding:2px 8px;border-radius:5px;letter-spacing:.05em}}
+.sevtag.sev-critical{{background:#ff7b7b;color:#160808}}.sevtag.sev-high{{background:var(--red);color:#160808}}
+.sevtag.sev-medium{{background:var(--amber);color:#1a1405}}.sevtag.sev-low{{background:var(--green);color:#06160e}}
+.sevtag.sev-info{{background:var(--line);color:var(--muted)}}
+.confpill,.statpill,.cvepill{{font:600 10px ui-monospace,monospace;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase}}
+.cvepill{{color:var(--cyan);border-color:var(--cyan)}}.statpill{{color:var(--amber);border-color:var(--amber)}}
+@media print{{
+  :root{{color-scheme:light}}
+  body{{background:#fff;color:#111}}
+  .card{{background:#fff;border:1px solid #ccc;break-inside:avoid;page-break-inside:avoid}}
+  .card h2{{color:#b02020}}.card h3{{color:#111}}
+  .finding{{break-inside:avoid;page-break-inside:avoid;border-color:#ccc}}
+  code,pre{{background:#f4f4f4;border-color:#ddd;color:#a0300a}}
+  a{{color:#1a4fb0}}.muted{{color:#555}}table.kv th{{color:#555}}
+  details{{display:none}}
+  header{{border-color:#ccc}}
+}}
 </style></head><body><main>
 <header><h1>RECON<span>MASTER</span> // report</h1>
 <div class="sub">Target: <b>{target}</b> · generated {generated}</div></header>
@@ -315,3 +433,64 @@ details{{margin-top:8px}}summary{{cursor:pointer;color:var(--muted)}}
 <pre>{raw_json}</pre></details></section>
 <p class="disc">⚠ For authorized security testing only. Verify you have explicit permission to test this target.</p>
 </main></body></html>"""
+
+
+# --------------------------------------------------------------------------- #
+# Markdown report — evidence-driven, portable, diff-friendly
+# --------------------------------------------------------------------------- #
+def build_markdown_report(results: dict) -> str:
+    r = results
+    a = r.get("assessment") or {}
+    counts = a.get("counts") or {}
+    total = a.get("total", 0)
+    res = r.get("resolution", {}) or {}
+    out: list[str] = []
+    out.append(f"# ReconMaster report — {r.get('target', 'target')}\n")
+    out.append(f"_Generated {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · "
+               f"for authorized security testing only._\n")
+
+    out.append("## Executive summary\n")
+    out.append(_posture_line(counts, total) + "\n")
+    sev_line = " · ".join(f"**{counts.get(s, 0)}** {s}" for s in _SEV_ORDER)
+    out.append(sev_line + "\n")
+    out.append(f"- **Target:** {r.get('target')} ({r.get('kind')})")
+    if res.get("ips"):
+        out.append(f"- **Resolved IPs:** {', '.join(res['ips'])}")
+    out.append(f"- **Scan window:** {r.get('started', '?')} → {r.get('finished', '?')} "
+               f"({r.get('duration', 0)}s)")
+    out.append(f"- **Total findings:** {total}\n")
+
+    fs = a.get("findings") or []
+    if fs:
+        fs = sorted(fs, key=lambda f: _SEV_ORDER.index(f.get("severity", "info"))
+                    if f.get("severity") in _SEV_ORDER else 99)
+        out.append("## Findings\n")
+        for f in fs:
+            cve = f.get("cve")
+            tag = f.get("severity", "info").upper()
+            out.append(f"### [{tag}] {f.get('title', 'Finding')}")
+            meta = [f"**Confidence:** {f.get('confidence', '')}",
+                    f"**Category:** {f.get('category', '')}"]
+            if f.get("status") and f["status"] != "new":
+                meta.append(f"**History:** {f['status']}")
+            if cve and cve not in ("multiple", "EOL"):
+                meta.append(f"**CVE:** {cve}")
+            out.append(" · ".join(meta))
+            if f.get("endpoint") or f.get("asset"):
+                out.append(f"- **Affected:** {f.get('endpoint') or f.get('asset')}")
+            if f.get("evidence"):
+                out.append(f"- **Evidence:** {f['evidence']}")
+            if f.get("description"):
+                out.append(f"- **Description:** {f['description']}")
+            if f.get("remediation"):
+                out.append(f"- **Remediation:** {f['remediation']}")
+            for u in (f.get("references") or []):
+                out.append(f"- **Reference:** {u}")
+            out.append("")
+
+    cl = (r.get("checklist") or {}).get("counts")
+    if cl:
+        out.append("## Methodology coverage\n")
+        out.append(f"{cl.get('covered', 0)} covered · {cl.get('partial', 0)} partial · "
+                   f"{cl.get('manual', 0)} manual of {cl.get('total', 0)} checks.\n")
+    return "\n".join(out)

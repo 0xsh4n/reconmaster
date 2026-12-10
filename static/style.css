@@ -363,3 +363,53 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 .st-changed{background:var(--sev-medium);color:#161616}
 .st-recurring{background:var(--line2);color:var(--muted)}
 .cvechip{font:600 11px var(--mono);color:var(--accent2)}
+
+/* -------------------------------------------------------------- export panel */
+.bundle-card{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.btn.big{padding:11px 18px;font-size:14px;font-weight:600}
+.expgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.exp{display:flex;flex-direction:column;gap:3px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel2);color:var(--text);text-decoration:none;transition:border-color .12s,background .12s}
+.exp:hover{border-color:var(--accent2);background:var(--line2)}
+.exp b{font-size:13.5px;font-weight:600}
+.exp small{color:var(--muted);font-size:11.5px}
+
+/* --------------------------------------------------------------- live exec */
+.execcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--panel2)}
+.execcard.live{border-color:var(--accent2)}
+.exec-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.exec-tool{font:600 13px var(--mono)}
+.exec-st{font:700 10px var(--font);padding:2px 8px;border-radius:5px;text-transform:uppercase;letter-spacing:.03em}
+.exec-st.st-run{background:var(--accent2);color:#fff;animation:execpulse 1.3s ease-in-out infinite}
+.exec-st.st-ok{background:var(--green,#1a7f37);color:#fff}
+.exec-st.st-bad{background:var(--accent);color:#fff}
+.exec-st.st-warn{background:var(--sev-medium,#b7791f);color:#161616}
+.exec-st.st-muted{background:var(--line2);color:var(--muted)}
+@keyframes execpulse{0%,100%{opacity:1}50%{opacity:.45}}
+.exec-cmd{font:12.5px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);
+  border-radius:7px;padding:7px 10px;overflow-x:auto;white-space:pre;word-break:break-all}
+.exec-out,.exec-err{font:11.5px var(--mono);line-height:1.5;margin:8px 0 0;padding:9px 11px;border-radius:7px;
+  max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.exec-out{background:var(--bg);border:1px solid var(--line);color:var(--muted)}
+.exec-err{background:#2a1416;border:1px solid var(--accent);color:#f3b0b0}
+
+/* ------------------------------------------------------------ asset pages */
+.assets-tbl .arow{cursor:pointer}
+.assets-tbl .arow:hover td{background:var(--bg2)}
+.assets-tbl td b{font:600 12.5px var(--mono)}
+.acount{display:inline-block;min-width:20px;text-align:center;background:var(--accent);color:#fff;
+  border-radius:999px;padding:1px 7px;font:700 11px var(--font)}
+.atype{display:inline-block;font:700 10px var(--font);padding:2px 8px;border-radius:999px;
+  text-transform:uppercase;letter-spacing:.03em;border:1px solid var(--line)}
+.at-domain{color:var(--accent2);border-color:var(--accent2)}
+.at-subdomain{color:var(--muted)}
+.at-ip{color:var(--orange);border-color:var(--orange)}
+.at-host{color:var(--muted)}
+.asset-top{margin-bottom:14px}
+.asset-name{display:flex;align-items:center;gap:10px;margin:10px 0 0;font-size:19px;
+  font-weight:700;word-break:break-all;color:var(--text)}
+.sevtiles-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.kvtbl{border-collapse:collapse;font-size:13px}
+.kvtbl th{text-align:left;color:var(--muted);font-weight:600;padding:4px 16px 4px 0;
+  vertical-align:top;white-space:nowrap}
+.kvtbl td{padding:4px 0;word-break:break-all}

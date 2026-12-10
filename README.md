@@ -48,17 +48,37 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
   analyzer** mines JS files for secrets and endpoints; the **OOB** panel shows any
   interactsh callbacks (blind SSRF/SQLi). Also the live **search-engine OSINT**.
 - **Dorks** — the categorised, one-click Google-dork catalogue.
+- **Assets** — a per-asset index (target, subdomains, probed hosts, IPs) with a
+  one-line summary each; click any asset for a **detail page** that consolidates
+  everything known about it — addresses, open ports, HTTP probes, TLS, endpoints &
+  parameters, exposures and findings — in one place.
 - **Traffic** — every HTTP request the scanner made (method, URL, status, timing,
   size, type) — a live proxy-style history.
+- **Exec** — live visibility into every external (Docker) tool command: the exact
+  command, a live status (running / done / error / cancelled), streaming stdout,
+  exit code and duration. **Stop** kills the running process promptly, not just at
+  the next phase boundary.
 - **Logs** — per-phase status plus a timestamped event log.
 - **AI** — the analyst's write-up (summary, ranked observations, next steps).
-- **Tools** — the **Docker toolbox** status (start/build it here) and per-scan
-  output from the containerised tools, plus the **learned methodology** playbook.
+- **Tools** — the **Docker toolbox** status (start/build it here), a **toolchain
+  registry & health-check** that probes every CLI inside the container (installed?
+  which version?), per-scan output from the containerised tools, plus the
+  **learned methodology** playbook.
+
+Navigation is URL-driven: the selected scan, tab and asset live in the address
+(`#scan/<id>/<tab>`, `#scan/<id>/asset/<host>`), so views are bookmarkable and
+shareable and the browser back/forward buttons work.
 
 Three themes — light (**white / navy**), dark (**Dracula**) and **BackTrack**
 (charcoal / restrained red) — cycle them in the top bar, or pick one plus a custom
 **accent colour** in **Settings**. The UI is set in the **Ubuntu** font family.
-Download a self-contained **HTML report** or **JSON** for any scan, past ones included.
+The **Export** tab turns any finished scan into deliverables: a professional,
+evidence-driven **HTML report** (executive summary with a severity breakdown,
+then every finding with evidence, remediation and references — print it to a clean
+light PDF with the browser's *Print → Save as PDF*), the same report as
+**Markdown** or **JSON**, the **findings** as CSV/JSON, the five structured
+**inventories** (assets, subdomains, technologies, endpoints, exposures) as CSV,
+the methodology **checklist** as CSV, and a single **ZIP bundle** of all of them.
 
 ---
 
@@ -277,6 +297,20 @@ the **shodan** / **censys** CLIs.
   logs *"toolbox not ready"* and skips, and the native modules (DNS, WHOIS,
   crt.sh subs, ports, HTTP/TLS, search, URL intel, AI) run as usual. The **Tools**
   tab shows the toolbox status and the exact build command when it isn't ready.
+
+- **Health-check:** the toolchain is declared once in
+  [`recon/toolregistry.py`](recon/toolregistry.py) (name, category, purpose,
+  install method, version probe). The **Tools** tab runs a live health-check —
+  which CLIs are installed and at what version — and the build fails fast if any
+  tool is missing, because the final build step runs the same check:
+
+  ```powershell
+  docker exec reconmaster-tools install-tools.sh check
+  ```
+- **Reproducible builds:** [`install-tools.sh`](docker/install-tools.sh) installs
+  prebuilt release binaries and is idempotent (re-running skips what's present;
+  `FORCE=1` reinstalls). Pin any tool to a fixed release with `PIN_<TOOL>`, e.g.
+  `PIN_NUCLEI=v3.3.0` — otherwise it tracks each project's latest release.
 
 Run the **Bug bounty (Docker)** workflow to use everything, or tick individual
 Docker modules in **Custom**.

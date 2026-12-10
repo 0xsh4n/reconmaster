@@ -51,6 +51,10 @@ RUN if [ "$INSECURE_TLS" = "1" ]; then \
 # Pre-pull nuclei templates (best effort; also refreshed at runtime)
 RUN nuclei -update-templates || true
 
+# Build gate: health-check EVERY tool in the registry (release binaries + the
+# pip/git/apt tools added above). Fails the build if any is missing.
+RUN install-tools.sh check
+
 WORKDIR /work
 # Keep the container alive so the app can `docker exec` into it on demand.
 CMD ["sleep", "infinity"]
