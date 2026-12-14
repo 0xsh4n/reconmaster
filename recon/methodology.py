@@ -1,6 +1,6 @@
 """Methodology store — the tool "learns" from every scan.
 
-After each scan (and when the program stops) ReconMaster records which modules
+After each scan (and when the program stops) Bountrex records which modules
 actually produced results, what kinds of signals showed up (open ports, techs,
 vuln-parameter classes), and updates a persisted **playbook**: an ordered,
 yield-ranked methodology it can replay on the next target. Think of it as the

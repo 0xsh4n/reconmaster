@@ -1,4 +1,4 @@
-/* ReconMaster — Settings panel (PROMPT 02).
+/* Bountrex — Settings panel.
    Loaded after app.js; reuses its globals ($, esc, applyTheme, applyAccent, CSRF
    via the wrapped fetch). Defines the global openSettings(). */
 "use strict";
@@ -14,64 +14,93 @@ async function sapi(method, url, body) {
   return { ok: r.ok, status: r.status, data: d };
 }
 
-async function openSettings() {
+async function openSettings(section) {
   const res = await sapi("GET", "/api/settings");
   if (!res.ok) return;
   SETT = res.data;
+  if (section) SETT_SECTION = section;
   const admin = SETT.is_admin;
-  const navs = [["appearance", "Appearance"], ["ai", "AI"], ["scan", "Scan"]]
-    .concat(admin ? [["integrations", "API Integrations"]] : [])
-    .concat([["account", "Account & Security"]])
-    .concat(admin ? [["users", "Users"]] : []);
+  const navs = [
+    ["appearance", "Appearance", "moon"],
+    ["ai", "AI provider", "spark"],
+    ["scan", "Scan defaults", "scan"],
+    ["integrations", "Integrations", "database", admin],
+    ["account", "Account and security", "lock"],
+    ["users", "Users", "user", admin],
+    ["about", "About and shortcuts", "info"],
+  ].filter(([, , , show]) => show !== false);
   const w = $("#settingswrap");
   w.innerHTML = `
-    <div class="settings-card">
+    <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="set-title">
       <div class="settings-head">
-        <h2>Settings</h2>
-        <button class="btn ghost small" id="set-close">✕ Close</button>
+        <h2 id="set-title">Settings</h2>
+        <button class="icon-btn" id="set-close" type="button" title="Close settings" aria-label="Close settings">${svgIcon("x")}</button>
       </div>
       <div class="settings-body">
-        <nav class="settings-nav">${navs.map(([k, l]) =>
-          `<button data-sec="${k}">${esc(l)}</button>`).join("")}</nav>
+        <nav class="settings-nav" aria-label="Settings sections">${navs.map(([k, l, icon]) =>
+          `<button type="button" data-sec="${k}">${svgIcon(icon)}<span>${esc(l)}</span></button>`).join("")}</nav>
         <div class="settings-pane" id="set-pane"></div>
       </div>
     </div>`;
   w.classList.remove("hidden");
+  Settings.lastFocus = document.activeElement;
   $("#set-close").onclick = closeSettings;
   w.onclick = (e) => { if (e.target === w) closeSettings(); };
   w.querySelectorAll(".settings-nav button").forEach((b) =>
     b.onclick = () => { SETT_SECTION = b.dataset.sec; renderSection(); });
   if (!navs.find(([k]) => k === SETT_SECTION)) SETT_SECTION = "appearance";
   renderSection();
+  const active = w.querySelector(".settings-nav button.active") || $("#set-close");
+  if (active) active.focus();
 }
 
-function closeSettings() { $("#settingswrap").classList.add("hidden"); }
+const Settings = { lastFocus: null };
+function closeSettings() {
+  $("#settingswrap").classList.add("hidden");
+  if (Settings.lastFocus && document.contains(Settings.lastFocus)) Settings.lastFocus.focus();
+  Settings.lastFocus = null;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#settingswrap").classList.contains("hidden")) closeSettings();
+});
 
 function renderSection() {
-  $all(".settings-nav button").forEach((b) => b.classList.toggle("active", b.dataset.sec === SETT_SECTION));
+  $all(".settings-nav button").forEach((b) => {
+    const on = b.dataset.sec === SETT_SECTION;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   const fns = { appearance: secAppearance, ai: secAI, scan: secScan,
-                integrations: secIntegrations, account: secAccount, users: secUsers };
+                integrations: secIntegrations, account: secAccount, users: secUsers, about: secAbout };
   (fns[SETT_SECTION] || secAppearance)();
 }
 function $all(s) { return Array.from(document.querySelectorAll(s)); }
-function pane(html) { $("#set-pane").innerHTML = html; }
+function pane(html) {
+  $("#set-pane").innerHTML = html;
+  if (typeof scheduleTableEnhance === "function") scheduleTableEnhance();
+}
 function note(id, msg, bad) { const e = $(id); if (e) { e.textContent = msg; e.className = "set-note small " + (bad ? "warn" : "ok"); } }
 
 // ------------------------------------------------------------- Appearance
 function secAppearance() {
-  const cur = document.documentElement.dataset.theme || "light";
-  const accent = localStorage.getItem("rm-accent") || "";
-  pane(`<h3>Appearance</h3>
+  const cur = document.documentElement.dataset.theme || "backtrack";
+  const names = (typeof THEME_NAMES !== "undefined") ? THEME_NAMES : {};
+  const accent = localStorage.getItem("rm-accent") ||
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#cf353d";
+  const order = ["backtrack", "dark", "light"];
+  const themes = (SETT.themes || order).slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  pane(`<h2>Appearance</h2>
+    <p class="muted small">The interface uses three themes. BackTrack is the default: charcoal surfaces with a restrained red accent.</p>
     <label>Theme</label>
-    <div class="themebtns">${(SETT.themes || ["light", "dark", "backtrack"]).map((t) =>
-      `<button class="themeopt${t === cur ? " active" : ""}" data-t="${t}">${esc(t)}</button>`).join("")}</div>
-    <label style="margin-top:14px">Accent colour <span class="muted small">— overrides the theme accent</span></label>
+    <div class="themebtns" role="group" aria-label="Theme">${themes.map((t) =>
+      `<button type="button" class="themeopt${t === cur ? " active" : ""}" data-t="${t}" aria-pressed="${t === cur}">${esc(names[t] || t)}</button>`).join("")}</div>
+    <label style="margin-top:14px">Accent color <span class="muted small">overrides the theme accent</span></label>
     <div class="row">
-      <input type="color" id="set-accent" value="${esc(accent || "#2f6fed")}">
-      <button class="btn ghost small" id="set-accent-reset">Reset</button>
+      <input type="color" id="set-accent" value="${esc(accent)}" aria-label="Accent color">
+      <button class="btn ghost small" id="set-accent-reset" type="button">Reset</button>
     </div>
-    <p class="muted small" style="margin-top:12px">Theme + accent are saved to your browser and as the server default.</p>
-    <div id="set-appearance-note" class="set-note small"></div>`);
+    <p class="muted small" style="margin-top:12px">Theme and accent are saved in this browser and as the server default for new sessions.</p>
+    <div id="set-appearance-note" class="set-note small" role="status"></div>`);
   $all(".themeopt").forEach((b) => b.onclick = async () => {
     applyTheme(b.dataset.t); secAppearance(); await saveSettings({ theme: b.dataset.t });
     note("#set-appearance-note", "Theme saved.");
@@ -83,27 +112,55 @@ function secAppearance() {
 // --------------------------------------------------------------------- AI
 function secAI() {
   const s = SETT.settings, provs = (CFG && CFG.providers) || {};
-  pane(`<h3>AI Configuration</h3>
+  const provOpts = (val, allowInherit) =>
+    (allowInherit ? `<option value="" ${!val ? "selected" : ""}>Inherit default provider</option>` : "") +
+    Object.entries(provs).map(([k, p]) =>
+      `<option value="${k}" ${k === val ? "selected" : ""}>${esc(p.label || k)}</option>`).join("");
+  pane(`<h2>AI Configuration</h2>
     <label class="chk"><input type="checkbox" id="set-ai-enabled" ${s.ai_enabled ? "checked" : ""}> Enable AI analysis</label>
     <label style="margin-top:12px">Default provider</label>
-    <select id="set-ai-provider">${Object.entries(provs).map(([k, p]) =>
-      `<option value="${k}" ${k === s.default_provider ? "selected" : ""}>${esc(p.label || k)}</option>`).join("")}</select>
-    <label style="margin-top:12px">Default model <span class="muted small">— blank uses the provider default</span></label>
+    <select id="set-ai-provider">${provOpts(s.default_provider, false)}</select>
+    <label style="margin-top:12px">Default model <span class="muted small">? blank uses the provider default</span></label>
     <input id="set-ai-model" value="${esc(s.default_model || "")}" placeholder="provider default">
+    <h3 style="margin-top:18px">Autonomous Agent Model Roles</h3>
+    <p class="muted small">Optional role overrides. Leave blank to reuse the default provider and model.</p>
+    <div class="row" style="margin-top:8px">
+      <div><label>Planner provider</label><select id="set-plan-prov">${provOpts(s.planner_provider || "", true)}</select></div>
+      <div><label>Planner model</label><input id="set-plan-model" value="${esc(s.planner_model || "")}" placeholder="inherit default"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label>Analysis provider</label><select id="set-an-prov">${provOpts(s.analysis_provider || "", true)}</select></div>
+      <div><label>Analysis model</label><input id="set-an-model" value="${esc(s.analysis_model || "")}" placeholder="inherit default"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label>Classifier provider</label><select id="set-cl-prov">${provOpts(s.classifier_provider || "", true)}</select></div>
+      <div><label>Classifier model</label><input id="set-cl-model" value="${esc(s.classifier_model || "")}" placeholder="inherit default"></div>
+    </div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="set-auto-approve" ${s.autonomous_approval_required !== false ? "checked" : ""}> Require operator approval before intrusive autonomous validation</label>
     <button class="btn primary small" id="set-ai-save" style="margin-top:14px">Save</button>
     <div id="set-ai-note" class="set-note small"></div>
     <p class="muted small" style="margin-top:10px">Provider API keys are configured under <b>API Integrations</b>.</p>`);
   $("#set-ai-save").onclick = async () => {
-    await saveSettings({ ai_enabled: $("#set-ai-enabled").checked,
-      default_provider: $("#set-ai-provider").value, default_model: $("#set-ai-model").value.trim() });
-    note("#set-ai-note", "AI settings saved.");
+    await saveSettings({
+      ai_enabled: $("#set-ai-enabled").checked,
+      default_provider: $("#set-ai-provider").value,
+      default_model: $("#set-ai-model").value.trim(),
+      planner_provider: $("#set-plan-prov").value,
+      planner_model: $("#set-plan-model").value.trim(),
+      analysis_provider: $("#set-an-prov").value,
+      analysis_model: $("#set-an-model").value.trim(),
+      classifier_provider: $("#set-cl-prov").value,
+      classifier_model: $("#set-cl-model").value.trim(),
+      autonomous_approval_required: $("#set-auto-approve").checked,
+    });
+    note("#set-ai-note", "AI & autonomous role settings saved.");
   };
 }
 
 // ------------------------------------------------------------------- Scan
 function secScan() {
   const s = SETT.settings, wfs = (CFG && CFG.workflows) || {};
-  pane(`<h3>Scan Configuration</h3>
+  pane(`<h2>Scan Configuration</h2>
     <label>Default workflow</label>
     <select id="set-wf">${Object.entries(wfs).map(([k, w]) =>
       `<option value="${k}" ${k === s.default_workflow ? "selected" : ""}>${esc(w.label || k)}</option>`).join("")}</select>
@@ -125,8 +182,8 @@ function secScan() {
 // ----------------------------------------------------------- Integrations
 function secIntegrations() {
   const items = SETT.integrations || [];
-  pane(`<h3>API Integrations</h3>
-    <p class="muted small">Keys are encrypted at rest (key stored outside the database). Only a masked hint is ever shown.</p>
+  pane(`<h2>API Integrations</h2>
+    <p class="muted small">Keys are encrypted at rest. Add a HackerOne API username and token, or a Bugcrowd Hacker API token, to import engagement scope. Only a masked hint is shown.</p>
     <div class="intg-list">${items.map(intgRow).join("")}</div>`);
   items.forEach((it) => bindIntg(it.name));
 }
@@ -139,8 +196,8 @@ function intgRow(it) {
       <label class="chk"><input type="checkbox" class="intg-en" ${it.enabled ? "checked" : ""}> enabled</label>
     </div>
     <div class="intg-fields">
-      <input type="password" class="intg-key" placeholder="${it.has_key ? "replace key…" : "API key"}" autocomplete="off">
-      ${it.needs_secret ? `<input type="password" class="intg-secret" placeholder="API secret" autocomplete="off">` : ""}
+      <input type="password" class="intg-key" placeholder="${it.has_key ? "replace key…" : esc(it.key_label || "API key")}" autocomplete="off">
+      ${it.needs_secret ? `<input type="password" class="intg-secret" placeholder="${esc(it.secret_label || "API secret")}" autocomplete="off">` : ""}
       <input class="intg-base" placeholder="base URL" value="${esc(it.base_url || "")}">
     </div>
     <div class="intg-actions">
@@ -183,17 +240,17 @@ function bindIntg(name) {
 
 // -------------------------------------------------------- Account & Security
 function secAccount() {
-  pane(`<h3>Account &amp; Security</h3>
-    <h4>Change password</h4>
+  pane(`<h2>Account &amp; Security</h2>
+    <h2>Change password</h2>
     <label>Current password</label><input type="password" id="set-cur" autocomplete="current-password">
     <label>New password</label><input type="password" id="set-new" autocomplete="new-password">
     <label>Confirm new password</label><input type="password" id="set-new2" autocomplete="new-password">
     <button class="btn primary small" id="set-pw-save" style="margin-top:12px">Update password</button>
-    <div id="set-pw-note" class="set-note small"></div>
-    <h4 style="margin-top:20px">Active sessions</h4>
-    <div id="set-sessions" class="muted small">loading…</div>
+    <div id="set-pw-note" class="set-note small" role="status"></div>
+    <h2 style="margin-top:20px">Active sessions</h2>
+    <div id="set-sessions" class="muted small">Loading sessions.</div>
     <button class="btn ghost small" id="set-logout-others" style="margin-top:10px">Sign out all other sessions</button>
-    <div id="set-sess-note" class="set-note small"></div>`);
+    <div id="set-sess-note" class="set-note small" role="status"></div>`);
   $("#set-pw-save").onclick = async () => {
     const cur = $("#set-cur").value, nw = $("#set-new").value, nw2 = $("#set-new2").value;
     if (nw !== nw2) return note("#set-pw-note", "New passwords do not match.", true);
@@ -212,17 +269,18 @@ function secAccount() {
 async function loadSessions() {
   const r = await sapi("GET", "/api/auth/sessions");
   const el = $("#set-sessions"); if (!el) return;
-  if (!r.ok) { el.textContent = "could not load"; return; }
+  if (!r.ok) { el.textContent = "Could not load sessions."; return; }
   el.innerHTML = '<table class="lst"><thead><tr><th>Last seen</th><th>IP</th><th>Client</th><th></th></tr></thead><tbody>' +
-    r.data.map((s) => `<tr><td>${esc(s.last_seen)}</td><td>${esc(s.ip || "")}</td><td class="muted">${esc((s.user_agent || "").slice(0, 40))}</td><td>${s.current ? '<span class="pill ok">this</span>' : ""}</td></tr>`).join("") +
+    r.data.map((s) => `<tr><td>${esc(s.last_seen)}</td><td>${esc(s.ip || "")}</td><td class="muted">${esc((s.user_agent || "").slice(0, 40))}</td><td>${s.current ? '<span class="pill ok">this device</span>' : ""}</td></tr>`).join("") +
     "</tbody></table>";
+  if (typeof scheduleTableEnhance === "function") scheduleTableEnhance();
 }
 
 // ------------------------------------------------------------------ Users
 function secUsers() {
-  pane(`<h3>Users</h3>
+  pane(`<h2>Users</h2>
     <div id="set-users" class="muted small">loading…</div>
-    <h4 style="margin-top:18px">Add user</h4>
+    <h2 style="margin-top:18px">Add user</h2>
     <div class="row">
       <div><label>Username</label><input id="set-nu-user" autocomplete="off"></div>
       <div><label>Role</label><select id="set-nu-role"><option value="user">user</option><option value="admin">admin</option></select></div>
@@ -242,7 +300,7 @@ function secUsers() {
 async function loadUsers() {
   const r = await sapi("GET", "/api/users");
   const el = $("#set-users"); if (!el) return;
-  if (!r.ok) { el.textContent = "could not load"; return; }
+  if (!r.ok) { el.textContent = "Could not load users."; return; }
   el.innerHTML = '<table class="lst"><thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody>' +
     r.data.map((u) => `<tr><td>${u.id}</td><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="muted">${esc(u.created)}</td>
       <td>${(ME && u.id === ME.id) ? '<span class="muted small">you</span>' : `<button class="btn ghost small del-user" data-id="${u.id}">delete</button>`}</td></tr>`).join("") +
@@ -253,6 +311,31 @@ async function loadUsers() {
     if (!r.ok) return note("#set-users-note", r.data.error || "Failed.", true);
     loadUsers();
   });
+  if (typeof scheduleTableEnhance === "function") scheduleTableEnhance();
+}
+
+// ------------------------------------------------------------------ About
+function secAbout() {
+  const version = window.RM_VERSION || ($(".brand-ver") && $(".brand-ver").textContent.replace(/^v/, "")) || "unknown";
+  const shortcuts = [
+    ["Ctrl K", "Open the command palette"],
+    ["/", "Focus the sidebar filter"],
+    ["Esc", "Close a dialog, exit full-screen terminal or close the sidebar"],
+    ["Arrow keys", "Move between tabs or palette results"],
+    ["Enter", "Open the selected palette result"],
+  ];
+  pane(`<h2>About Bountrex</h2>
+    <table class="kvtbl"><tbody>
+      <tr><th>Version</th><td>${esc(version)}</td></tr>
+      <tr><th>Theme</th><td>${esc((typeof THEME_NAMES !== "undefined" && THEME_NAMES[document.documentElement.dataset.theme]) || document.documentElement.dataset.theme || "BackTrack")}</td></tr>
+      <tr><th>Signed in as</th><td>${esc(ME ? ME.username : "unknown")} (${esc(ME ? ME.role : "")})</td></tr>
+      <tr><th>Server</th><td><code>${esc(location.origin)}</code></td></tr>
+    </tbody></table>
+    <h3>Keyboard shortcuts</h3>
+    <table class="kvtbl"><tbody>${shortcuts.map(([k, v]) =>
+      `<tr><th><kbd>${esc(k)}</kbd></th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+    <h3>Authorization</h3>
+    <p class="warn small">Bountrex sends real traffic to authorized targets. Only scan systems you own or have written permission to test. Findings are evidence for manual review, not proof of exploitability.</p>`);
 }
 
 async function saveSettings(partial) {

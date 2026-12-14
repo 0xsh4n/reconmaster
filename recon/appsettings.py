@@ -19,16 +19,19 @@ from .utils import DEFAULT_UA
 # name -> display + test metadata. ``secret`` = needs an API secret as well as a key.
 INTEGRATIONS = {
     "deepseek": {"label": "DeepSeek", "kind": "ai", "secret": False, "base": "https://api.deepseek.com"},
-    "openai": {"label": "OpenAI-compatible", "kind": "ai", "secret": False, "base": "https://api.openai.com"},
+    "openai": {"label": "OpenAI-compatible", "kind": "ai", "secret": False, "base": "https://api.openai.com/v1"},
     "sandbase": {"label": "Sandbase", "kind": "ai", "secret": False, "base": ""},
     "ollama": {"label": "Ollama (local)", "kind": "ai", "secret": False, "base": "http://localhost:11434"},
     "shodan": {"label": "Shodan", "kind": "intel", "secret": False, "base": "https://api.shodan.io"},
     "censys": {"label": "Censys", "kind": "intel", "secret": True, "base": "https://search.censys.io"},
+    "hackerone": {"label": "HackerOne Scope API", "kind": "scope", "secret": True, "key_label": "API username", "secret_label": "API token", "base": "https://api.hackerone.com"},
+    "bugcrowd": {"label": "Bugcrowd Scope API (US)", "kind": "scope", "secret": False, "key_label": "Authorization token (Token id:secret)", "base": "https://hacker-api.bugcrowd.com"},
+    "bugcrowd_eu": {"label": "Bugcrowd Scope API (EU)", "kind": "scope", "secret": False, "key_label": "Authorization token (Token id:secret)", "base": "https://hacker-api.eu.bugcrowd.net"},
 }
 
 # App-setting defaults (frontend merges these; backend reads via get_setting).
 DEFAULTS = {
-    "theme": "light",
+    "theme": "backtrack",
     "accent": "",
     "default_workflow": "full",
     "default_rate": 2,
@@ -36,6 +39,13 @@ DEFAULTS = {
     "ai_enabled": True,
     "default_provider": "deepseek",
     "default_model": "",
+    "planner_provider": "",
+    "planner_model": "",
+    "analysis_provider": "",
+    "analysis_model": "",
+    "classifier_provider": "",
+    "classifier_model": "",
+    "autonomous_approval_required": True,
 }
 
 
@@ -121,6 +131,8 @@ def list_integrations() -> list[dict]:
         out.append({
             "name": name, "label": meta["label"], "kind": meta["kind"],
             "needs_secret": meta["secret"],
+            "key_label": meta.get("key_label", "API key"),
+            "secret_label": meta.get("secret_label", "API secret"),
             "enabled": bool(r["enabled"]) if r else False,
             "has_key": bool(key_plain),
             "key_hint": secretbox.mask(key_plain),
@@ -179,9 +191,13 @@ def get_secret(name: str) -> str:
 
 def get_base_url(name: str) -> str:
     r = _row(name)
-    if r and r["base_url"]:
-        return r["base_url"]
-    return INTEGRATIONS.get(name, {}).get("base", "")
+    base = (r["base_url"] if r and r["base_url"]
+            else INTEGRATIONS.get(name, {}).get("base", ""))
+    # Older saved OpenAI integration rows used the host root. Chat Completions
+    # and the models test both require the /v1 API prefix.
+    if name == "openai" and base.rstrip("/") == "https://api.openai.com":
+        return "https://api.openai.com/v1"
+    return base
 
 
 def _record_test(name: str, ok: bool, detail: str):
@@ -209,6 +225,19 @@ def test_integration(name: str) -> dict:
             if not (key and secret):
                 return _fin(name, False, "need API ID + secret")
             r = requests.get(f"{base}/api/v1/account", auth=(key, secret), headers=hdr, timeout=10)
+            return _fin(name, r.status_code == 200, f"HTTP {r.status_code}")
+        if name == "hackerone":
+            if not (key and secret):
+                return _fin(name, False, "need API username + token")
+            r = requests.get("https://api.hackerone.com/v1/hackers/programs",
+                             params={"page[size]": 1}, auth=(key, secret), headers=hdr, timeout=12)
+            return _fin(name, r.status_code == 200, f"HTTP {r.status_code}")
+        if name in ("bugcrowd", "bugcrowd_eu"):
+            if not key:
+                return _fin(name, False, "no API authorization token set")
+            token = key if key.startswith("Token ") else f"Token {key}"
+            r = requests.get(f"{base}/v1/engagements", params={"limit": 1},
+                             headers={**hdr, "Authorization": token, "Accept": "application/json"}, timeout=12)
             return _fin(name, r.status_code == 200, f"HTTP {r.status_code}")
         if meta["kind"] == "ai":
             if name == "ollama":

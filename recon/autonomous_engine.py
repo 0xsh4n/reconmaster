@@ -1,0 +1,2544 @@
+"""Autonomous Pentester Engine for Bountrex.
+
+Implements a state-driven, evidence-driven autonomous security assessment engine:
+  - ScopeGuard: strict authorized-scope & execution-mode enforcement
+  - AutonomousPlanner: modular AI-assisted + deterministic assessment planning
+  - AutonomousExecutor: registered-tool-only execution (no arbitrary shell)
+  - AutonomousAnalyst: evidence correlation, contextual patterns, candidate triage
+  - DecisionEngine: attack-surface-graph-driven adaptive loop + approval gates
+  - Reporting integration: feeds verified findings/evidence into consultancy reports
+
+All external CLI runs go through ``recon.tools`` / ``recon.nmap`` / ``recon.nse``.
+AI calls never receive unredacted secrets and never mark findings confirmed without
+supporting validation evidence.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import re
+import secrets as _secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import urljoin
+
+import requests
+
+from . import active as active_mod
+from . import ai as ai_mod
+from . import autonomous_memory as mem_mod
+from . import checklist as checklist_mod
+from . import content as content_mod
+from . import cvss as cvss_mod
+from . import dorks as dorks_mod
+from . import findings as findings_mod
+from . import findings_store
+from . import inventory as inventory_mod
+from . import jsanalyzer as js_mod
+from . import nmap as nmap_mod
+from . import nucleigen as nucleigen_mod
+from . import oob as oob_mod
+from . import params as params_mod
+from . import passive as passive_mod
+from . import search as search_mod
+from . import sqli as sqli_mod
+from . import store
+from . import tools as tools_mod
+from . import urls as urls_mod
+from .attack_graph import AttackSurfaceGraph
+from .traffic import TrafficRecorder
+from .utils import DEFAULT_UA, Target, dedupe, parse_targets
+
+
+# --------------------------------------------------------------------------- #
+# State Machine & Lifecycle Phases
+# --------------------------------------------------------------------------- #
+class AgentState(Enum):
+    IDLE = "idle"
+    PLANNING = "planning"
+    SCOPE_VALIDATING = "scope_validating"
+    RECON_RUNNING = "recon_running"
+    ANALYZING = "analyzing"
+    TESTING = "testing"
+    AWAITING_APPROVAL = "awaiting_approval"
+    REPORTING = "reporting"
+    PAUSED = "paused"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+    ERROR = "error"
+
+
+class AssessmentPhase(Enum):
+    """The 15-phase autonomous assessment lifecycle."""
+
+    SCOPE_VALIDATION = "scope_validation"
+    INITIAL_RECON = "initial_recon"
+    ASSET_DISCOVERY = "asset_discovery"
+    DNS_INTELLIGENCE = "dns_intelligence"
+    PORT_SERVICE_DISCOV = "port_service_discovery"
+    HTTP_PROBING = "http_probing"
+    TECHNOLOGY_IDENTIFICATION = "technology_identification"
+    URL_ENDPOINT_DISCOV = "url_endpoint_discovery"
+    JS_ANALYSIS = "js_analysis"
+    VULN_CANDIDATE_IDENT = "vuln_candidate_identification"
+    TARGETED_VULN_TESTING = "targeted_vuln_testing"
+    EVIDENCE_VALIDATION = "evidence_validation"
+    FINDING_DEDUPLICATION = "finding_deduplication"
+    RISK_ASSESSMENT = "risk_assessment"
+    REPORT_GENERATION = "report_generation"
+
+
+LIFECYCLE_ORDER: list[AssessmentPhase] = list(AssessmentPhase)
+
+EXECUTION_MODES = {
+    "passive": {
+        "label": "Passive OSINT",
+        "description": "OSINT, DNS intelligence, historical URLs, CT logs, public metadata. Zero target packets.",
+        "allows_active": False,
+        "allows_intrusive": False,
+    },
+    "active_controlled": {
+        "label": "Active Controlled",
+        "description": "HTTP probing, safe port/service enumeration, crawling, tech detection, non-destructive checks.",
+        "allows_active": True,
+        "allows_intrusive": False,
+    },
+    "advanced_authorized": {
+        "label": "Advanced Authorized",
+        "description": "Full controlled assessment including targeted SQLi/XSS/traversal validation & authenticated checks.",
+        "allows_active": True,
+        "allows_intrusive": True,
+    },
+}
+
+
+# --------------------------------------------------------------------------- #
+# Registered Capability Registry (strict allow-list; zero arbitrary shell)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class CapabilitySpec:
+    name: str
+    mode: str          # passive | active_controlled | advanced_authorized
+    intrusive: bool
+    description: str
+    docker: bool = False
+
+
+APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
+    "dns_records": CapabilitySpec("dns_records", "passive", False, "DNS record & SPF/DMARC lookup"),
+    "whois_lookup": CapabilitySpec("whois_lookup", "passive", False, "WHOIS/RDAP registration lookup"),
+    "subdomains_osint": CapabilitySpec("subdomains_osint", "passive", False, "Passive CT & aggregator subdomain enum"),
+    "subfinder": CapabilitySpec("subfinder", "passive", False, "Docker subfinder passive subdomain enum", docker=True),
+    "asn_geo": CapabilitySpec("asn_geo", "passive", False, "ASN / GeoIP intelligence enrichment"),
+    "search_osint": CapabilitySpec("search_osint", "passive", False, "Search-engine OSINT queries"),
+    "dorks_build": CapabilitySpec("dorks_build", "passive", False, "Generate target Google dork catalogue"),
+    "gau": CapabilitySpec("gau", "passive", False, "Docker gau historical URL archive lookup", docker=True),
+    "url_intel_passive": CapabilitySpec("url_intel_passive", "passive", False, "Historical Wayback/OTX URL gathering"),
+
+    "port_scan": CapabilitySpec("port_scan", "active_controlled", False, "TCP connect scan of common ports"),
+    "nmap_safe": CapabilitySpec("nmap_safe", "active_controlled", False, "Docker nmap standard/service safe scan", docker=True),
+    "httpx": CapabilitySpec("httpx", "active_controlled", False, "Docker httpx live HTTP/tech probing", docker=True),
+    "http_probe": CapabilitySpec("http_probe", "active_controlled", False, "HTTP/HTTPS header, cookie, CORS, form fingerprint"),
+    "tls_inspect": CapabilitySpec("tls_inspect", "active_controlled", False, "TLS certificate, cipher & protocol check"),
+    "robots_wellknown": CapabilitySpec("robots_wellknown", "active_controlled", False, "Fetch robots.txt, sitemap, .well-known/security.txt"),
+    "content_discovery": CapabilitySpec("content_discovery", "active_controlled", False, "Curated sensitive-file & API doc discovery"),
+    "openapi_inspect": CapabilitySpec("openapi_inspect", "active_controlled", False, "Parse exposed OpenAPI/Swagger specs into route inventory"),
+    "katana": CapabilitySpec("katana", "active_controlled", False, "Docker katana JS-aware crawler", docker=True),
+    "url_intel_active": CapabilitySpec("url_intel_active", "active_controlled", False, "Probe & categorize discovered URLs"),
+    "js_analyze": CapabilitySpec("js_analyze", "active_controlled", False, "Extract endpoints, libraries & redacted secrets from JS"),
+    "param_inventory": CapabilitySpec("param_inventory", "active_controlled", False, "Build per-endpoint parameter inventory"),
+    "cors_validate": CapabilitySpec("cors_validate", "active_controlled", False, "Verify CORS reflection & credential policy"),
+    "cve_correlate": CapabilitySpec("cve_correlate", "active_controlled", False, "Version-aware CVE correlation on observed banners/libs"),
+
+    "sqli_validate": CapabilitySpec("sqli_validate", "advanced_authorized", True, "Non-destructive SQLi validation (error/boolean/time)"),
+    "xss_validate": CapabilitySpec("xss_validate", "advanced_authorized", True, "Reflected XSS reflection verification (benign canary)"),
+    "dalfox_scan": CapabilitySpec("dalfox_scan", "advanced_authorized", True, "Docker dalfox XSS validation", docker=True),
+    "nuclei_scan": CapabilitySpec("nuclei_scan", "advanced_authorized", True, "Docker nuclei template scan", docker=True),
+    "traversal_check": CapabilitySpec("traversal_check", "advanced_authorized", True, "Safe path-traversal error-indicator check"),
+    "authz_boundary_check": CapabilitySpec("authz_boundary_check", "advanced_authorized", True, "Authorized test-identity access-control boundary check"),
+    "interactsh_oob": CapabilitySpec("interactsh_oob", "advanced_authorized", True, "Docker interactsh blind SSRF/OOB callback verification", docker=True),
+}
+
+
+@dataclass
+class ToolAction:
+    tool_name: str
+    args: dict[str, Any] = field(default_factory=dict)
+    rationale: str = ""
+    confidence: float = 1.0
+    test_key: str = ""
+    requires_approval: bool = False
+
+
+@dataclass
+class AssessmentPlan:
+    phases: list[str] = field(default_factory=lambda: [p.value for p in LIFECYCLE_ORDER])
+    priorities: list[str] = field(default_factory=list)
+    selected_tools: list[str] = field(default_factory=list)
+    focus_areas: list[str] = field(default_factory=list)
+    success_criteria: dict[str, Any] = field(default_factory=dict)
+    planner_source: str = "deterministic"
+    model_used: str = ""
+    prompt_version: str = ai_mod.PROMPT_VERSION
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "phases": list(self.phases),
+            "priorities": list(self.priorities),
+            "selected_tools": list(self.selected_tools),
+            "focus_areas": list(self.focus_areas),
+            "success_criteria": dict(self.success_criteria),
+            "planner_source": self.planner_source,
+            "model_used": self.model_used,
+            "prompt_version": self.prompt_version,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> "AssessmentPlan":
+        if not d:
+            return cls()
+        return cls(
+            phases=list(d.get("phases") or [p.value for p in LIFECYCLE_ORDER]),
+            priorities=list(d.get("priorities") or []),
+            selected_tools=list(d.get("selected_tools") or []),
+            focus_areas=list(d.get("focus_areas") or []),
+            success_criteria=dict(d.get("success_criteria") or {}),
+            planner_source=d.get("planner_source", "deterministic"),
+            model_used=d.get("model_used", ""),
+            prompt_version=d.get("prompt_version", ai_mod.PROMPT_VERSION),
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Scope Guard
+# --------------------------------------------------------------------------- #
+class ScopeGuard:
+    """Enforces authorized target boundaries and execution mode restrictions."""
+
+    def __init__(
+        self,
+        targets: list[Target],
+        *,
+        profile: str = "active_controlled",
+        allow_private: bool = False,
+        excluded_assets: list[str] | None = None,
+        test_identities: list[dict[str, Any]] | None = None,
+        require_approval: bool = True,
+        program_scope: dict[str, Any] | None = None,
+    ):
+        self.targets = list(targets)
+        self.profile = profile if profile in EXECUTION_MODES else "active_controlled"
+        self.allow_private = bool(allow_private)
+        self.excluded_assets = {x.strip().lower() for x in (excluded_assets or []) if x and x.strip()}
+        self.test_identities = list(test_identities or [])
+        self.require_approval = bool(require_approval)
+        self.program_scope = dict(program_scope or {})
+        self.scope_in_entries = list(self.program_scope.get("in_scope") or [])
+        self.scope_out_entries = list(self.program_scope.get("out_of_scope") or [])
+
+        self.authorized_domains: set[str] = set()
+        self.authorized_hosts: set[str] = set()
+        self.authorized_ips: set[str] = set()
+        self.authorized_cidrs: list[ipaddress._BaseNetwork] = []
+        for t in self.targets:
+            val = (t.value or "").lower()
+            if t.is_ip:
+                self.authorized_ips.add(val)
+            elif val:
+                self.authorized_hosts.add(val)
+                if t.registered_domain:
+                    self.authorized_domains.add(t.registered_domain.lower())
+                else:
+                    self.authorized_domains.add(val)
+            if t.cidr:
+                try:
+                    self.authorized_cidrs.append(ipaddress.ip_network(t.cidr, strict=False))
+                except ValueError:
+                    pass
+
+    def register_resolved_ips(self, ips: list[str], source_host: str = "") -> None:
+        if self.scope_in_entries and source_host and not any(
+            self._program_asset_match(e.get("asset", ""), source_host) for e in self.scope_in_entries
+        ):
+            # A wildcard suffix is a passive discovery pivot, not permission to
+            # scan the apex IP it resolves to.
+            return
+        for ip in ips or []:
+            try:
+                addr = ipaddress.ip_address(ip.strip())
+            except ValueError:
+                continue
+            if not self.allow_private and (
+                addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
+            ):
+                continue
+            self.authorized_ips.add(str(addr))
+
+    def is_host_in_scope(self, host_or_url: str) -> tuple[bool, str]:
+        if not host_or_url:
+            return False, "empty host"
+        raw = host_or_url.strip()
+        if "://" in raw:
+            parsed = urlparse(raw)
+            host = (parsed.hostname or "").lower().rstrip(".")
+        else:
+            host = raw.split("/")[0].split(":")[0].lower().rstrip(".")
+        if not host:
+            return False, "unparseable host"
+        if host in self.excluded_assets:
+            return False, f"{host} is explicitly excluded"
+
+        if self.scope_in_entries:
+            if any(self._program_asset_match(e.get("asset", ""), raw) for e in self.scope_out_entries):
+                return False, f"{raw} matches a program out-of-scope entry"
+            # Permit an address only after it was resolved from an in-scope
+            # hostname during this assessment; arbitrary sibling IPs stay denied.
+            try:
+                addr = ipaddress.ip_address(host)
+                if not self.allow_private and (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved):
+                    return False, f"{host} blocked by private/internal guard"
+                if str(addr) in self.authorized_ips:
+                    return True, "resolved address of an in-scope asset"
+            except ValueError:
+                pass
+            if any(self._program_asset_match(e.get("asset", ""), raw) for e in self.scope_in_entries):
+                return True, "matches the platform's published in-scope asset"
+            return False, f"{raw} is not listed in the platform's published scope"
+
+        # IP check
+        try:
+            addr = ipaddress.ip_address(host)
+            if not self.allow_private and (
+                addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
+            ):
+                return False, f"{host} blocked by private/internal guard"
+            if str(addr) in self.authorized_ips:
+                return True, "authorized IP"
+            for net in self.authorized_cidrs:
+                if addr in net:
+                    return True, f"in authorized CIDR {net}"
+            return False, f"IP {host} outside authorized scope"
+        except ValueError:
+            pass
+
+        if host in self.authorized_hosts:
+            return True, "exact authorized host"
+        for dom in self.authorized_domains:
+            if host == dom or host.endswith("." + dom):
+                return True, f"subdomain of authorized domain {dom}"
+        return False, f"third-party/out-of-scope host {host}"
+
+    @staticmethod
+    def _program_asset_match(asset: str, candidate: str) -> bool:
+        """Match only exact platform assets, explicit wildcards and URL prefixes."""
+        asset, candidate = (asset or "").strip(), (candidate or "").strip()
+        if not asset or asset.upper() == "REDACTED":
+            return False
+        try:
+            net = ipaddress.ip_network(asset, strict=False)
+            chost = urlparse(candidate).hostname if "://" in candidate else candidate.split("/")[0].split(":")[0]
+            return ipaddress.ip_address(chost) in net
+        except ValueError:
+            pass
+        wildcard = "*." in asset
+        normalized = asset.replace("*.", "")
+        pa = urlparse(normalized if "://" in normalized else "//" + normalized)
+        ahost = (pa.hostname or "").lower().rstrip(".")
+        if not ahost:
+            return False
+        if "://" in candidate:
+            pc = urlparse(candidate)
+            chost, cpath = (pc.hostname or "").lower().rstrip("."), pc.path or "/"
+        else:
+            chost = candidate.split("/")[0].split(":")[0].lower().rstrip(".")
+            cpath = "/" + candidate.split("/", 1)[1] if "/" in candidate else ""
+        host_ok = chost.endswith("." + ahost) if wildcard else chost == ahost
+        if not host_ok:
+            return False
+        apath = pa.path or ""
+        if apath in ("", "/"):
+            return True
+        if not cpath:
+            return False
+        prefix = apath.rstrip("/")
+        return cpath == prefix or cpath.startswith(prefix + "/")
+
+    def is_mode_allowed(self, cap: CapabilitySpec) -> tuple[bool, str]:
+        mode_cfg = EXECUTION_MODES[self.profile]
+        if cap.mode == "passive":
+            return True, "passive capability allowed"
+        if cap.mode == "active_controlled":
+            if not mode_cfg["allows_active"]:
+                return False, f"capability '{cap.name}' blocked in passive mode"
+            return True, "active controlled allowed"
+        if cap.mode == "advanced_authorized":
+            if not mode_cfg["allows_intrusive"]:
+                return False, f"intrusive capability '{cap.name}' requires advanced_authorized mode"
+            return True, "advanced authorized allowed"
+        return False, "unknown capability mode"
+
+    def is_wildcard_seed_host(self, candidate: str) -> bool:
+        if not self.scope_in_entries:
+            return False
+        c = candidate.strip().lower().rstrip(".")
+        if "://" in c:
+            return False
+        for entry in self.scope_in_entries:
+            asset = str(entry.get("asset", ""))
+            if "*." not in asset:
+                continue
+            normalized = asset.replace("*.", "")
+            parsed = urlparse(normalized if "://" in normalized else "//" + normalized)
+            if c == (parsed.hostname or "").lower().rstrip("."):
+                return True
+        return False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "profile": self.profile,
+            "allow_private": self.allow_private,
+            "targets": [t.url or t.value for t in self.targets],
+            "authorized_domains": sorted(self.authorized_domains),
+            "authorized_hosts": sorted(self.authorized_hosts),
+            "authorized_ips": sorted(self.authorized_ips),
+            "excluded_assets": sorted(self.excluded_assets),
+            "has_test_identities": bool(self.test_identities),
+            "require_approval": self.require_approval,
+            "program_scope": self.program_scope or None,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# A. Planner
+# --------------------------------------------------------------------------- #
+PLANNER_SYSTEM = """You are the planning module of an authorized autonomous penetration testing platform.
+Given target metadata, execution profile, and prior project memory, output ONLY valid JSON:
+{
+  "priorities": ["short priority strings (max 6)"],
+  "selected_tools": ["only names from approved_tools list"],
+  "focus_areas": ["e.g. web_app, api, network_services, js_analysis"],
+  "success_criteria": {"minimum_evidence": "string"}
+}
+Rules:
+- Only select tools present in approved_tools.
+- Respect execution profile (passive must never select active/intrusive tools).
+- Never invent findings or execute shell commands."""
+
+
+class AutonomousPlanner:
+    def __init__(self, ai_cfg: dict[str, Any], verify_tls: bool = True):
+        self.ai_cfg = ai_cfg
+        self.verify_tls = verify_tls
+
+    def create_plan(
+        self,
+        target: Target,
+        scope: ScopeGuard,
+        memory: mem_mod.AssessmentMemory,
+        prior_memory: dict[str, Any],
+        docker_ready: bool,
+    ) -> tuple[AssessmentPlan, dict[str, Any] | None]:
+        approved = [
+            name for name, spec in APPROVED_CAPABILITIES.items()
+            if scope.is_mode_allowed(spec)[0] and (not spec.docker or docker_ready)
+        ]
+        plan = self._deterministic_plan(target, scope, approved)
+
+        # Try AI refinement when provider is usable
+        payload = {
+            "target": {"value": target.value, "kind": target.kind, "url": target.url,
+                       "registered_domain": target.registered_domain},
+            "profile": scope.profile,
+            "approved_tools": approved,
+            "prior_project_memory": {
+                "known_subdomains_count": len(prior_memory.get("known_subdomains") or []),
+                "prior_false_positives_count": len(prior_memory.get("false_positives") or []),
+            },
+            "current_memory": memory.summary_for_ai(),
+        }
+        ai_res = ai_mod.structured_chat(
+            PLANNER_SYSTEM,
+            payload,
+            role="planner",
+            provider=self.ai_cfg["provider"],
+            model=self.ai_cfg["model"],
+            api_key=self.ai_cfg["api_key"],
+            base_url=self.ai_cfg["base_url"],
+            verify_tls=self.verify_tls,
+            timeout=25.0,
+            max_tokens=500,
+        )
+        usage = ai_res.get("usage")
+        memory.record_usage(usage)
+        memory.model_metadata["planner"] = {
+            "provider": ai_res.get("provider"),
+            "model": ai_res.get("model"),
+            "prompt_version": ai_res.get("prompt_version"),
+            "error": ai_res.get("error"),
+        }
+        data = ai_res.get("data")
+        if isinstance(data, dict) and not ai_res.get("error"):
+            tools_sel = [t for t in (data.get("selected_tools") or []) if t in approved]
+            if tools_sel:
+                plan.selected_tools = dedupe(tools_sel)
+            if isinstance(data.get("priorities"), list) and data["priorities"]:
+                plan.priorities = [str(x)[:100] for x in data["priorities"][:6]]
+            if isinstance(data.get("focus_areas"), list) and data["focus_areas"]:
+                plan.focus_areas = [str(x)[:60] for x in data["focus_areas"][:6]]
+            if isinstance(data.get("success_criteria"), dict):
+                plan.success_criteria.update(data["success_criteria"])
+            plan.planner_source = f"ai:{ai_res.get('provider')}:{ai_res.get('model')}"
+            plan.model_used = ai_res.get("model") or ""
+        return plan, usage
+
+    def _deterministic_plan(
+        self, target: Target, scope: ScopeGuard, approved: list[str]
+    ) -> AssessmentPlan:
+        focus = []
+        priorities = []
+        if target.kind == "domain":
+            focus.extend(["dns_intelligence", "subdomain_discovery"])
+            priorities.append("Enumerate DNS posture and subdomains")
+        else:
+            focus.append("network_services")
+            priorities.append("Enumerate exposed ports and network services")
+
+        if scope.profile != "passive":
+            focus.extend(["http_probing", "technology_fingerprinting", "endpoint_discovery"])
+            priorities.append("Probe live HTTP services, technologies, and endpoints")
+            if target.url or target.kind == "domain":
+                focus.append("js_analysis")
+                priorities.append("Analyze JavaScript bundles and API specifications")
+        if scope.profile == "advanced_authorized":
+            focus.append("targeted_validation")
+            priorities.append("Validate high-signal vulnerability candidates with evidence")
+
+        return AssessmentPlan(
+            phases=[p.value for p in LIFECYCLE_ORDER],
+            priorities=priorities,
+            selected_tools=approved,
+            focus_areas=dedupe(focus),
+            success_criteria={
+                "scope_enforced": True,
+                "evidence_backed_findings": True,
+                "profile": scope.profile,
+            },
+            planner_source="deterministic",
+        )
+
+
+# --------------------------------------------------------------------------- #
+# B. Executor (strictly registered capabilities — never arbitrary shell)
+# --------------------------------------------------------------------------- #
+class _ScopedSession(requests.Session):
+    """Traffic-recording session that refuses redirects outside authorized scope."""
+
+    def __init__(self, scope: ScopeGuard, recorder: TrafficRecorder, *, verify: bool):
+        super().__init__()
+        self._scope = scope
+        self.verify = verify
+        self.headers.update({"User-Agent": DEFAULT_UA})
+        self.hooks["response"].append(recorder._hook)
+
+    def get_redirect_target(self, response):
+        target = super().get_redirect_target(response)
+        if not target:
+            return None
+        absolute = urljoin(response.url, target)
+        allowed, _ = self._scope.is_host_in_scope(absolute)
+        return target if allowed else None
+
+
+class AutonomousExecutor:
+    """Executes validated ToolActions against registered Bountrex modules."""
+
+    def __init__(
+        self,
+        scope: ScopeGuard,
+        recorder: TrafficRecorder,
+        toolrec: tools_mod.ToolRunRecorder,
+        *,
+        rate_limit: int = 2,
+        timeout: float = 8.0,
+        verify_ssl: bool = False,
+        cancel_fn: Callable[[], bool] = lambda: False,
+        transport_send: Callable | None = None,
+    ):
+        self.scope = scope
+        self.recorder = recorder
+        self.toolrec = toolrec
+        self.rate_limit = max(1, min(20, int(rate_limit)))
+        self.timeout = float(timeout)
+        self.verify_ssl = bool(verify_ssl)
+        self.cancel_fn = cancel_fn
+        self.session = _ScopedSession(scope, recorder, verify=verify_ssl)
+        self.transport_send = transport_send  # injectable for offline SQLi/HTTP testing
+
+    def _out_of_scope_target(self, action: ToolAction, *, allow_wildcard_seed: bool = False) -> str | None:
+        """Find the first URL/host target in an action that escapes the scope."""
+        target_keys = {"url", "host", "target", "domain", "ip", "targets",
+                       "urls", "js_urls", "crawl_urls", "historical_urls"}
+
+        def check(key: str, value: Any) -> str | None:
+            if key not in target_keys or value is None:
+                return None
+            if isinstance(value, str):
+                if not value.strip():
+                    return None
+                in_scope, _ = self.scope.is_host_in_scope(value)
+                if not in_scope and allow_wildcard_seed and self.scope.is_wildcard_seed_host(value):
+                    in_scope = True
+                return value if not in_scope else None
+            if isinstance(value, dict):
+                for subkey in ("url", "host", "target", "domain", "ip"):
+                    bad = check(subkey, value.get(subkey))
+                    if bad:
+                        return bad
+                return None
+            if isinstance(value, (list, tuple, set)):
+                for item in value:
+                    bad = check(key if isinstance(item, str) else "targets", item)
+                    if bad:
+                        return bad
+                return None
+            # Endpoint records used by SQLi validation expose a .url attribute.
+            endpoint_url = getattr(value, "url", None)
+            if isinstance(endpoint_url, str):
+                return check("url", endpoint_url)
+            return None
+
+        for key, value in action.args.items():
+            bad = check(key, value)
+            if bad:
+                return bad
+        return None
+
+    def execute(self, action: ToolAction) -> dict[str, Any]:
+        spec = APPROVED_CAPABILITIES.get(action.tool_name)
+        if not spec:
+            raise PermissionError(f"Blocked unregistered tool action: {action.tool_name}")
+
+        allowed_mode, mode_msg = self.scope.is_mode_allowed(spec)
+        if not allowed_mode:
+            return {"ok": False, "skipped": True, "reason": mode_msg, "tool": action.tool_name}
+
+        # Scope check on target / URL args when present
+        tgt_arg = action.args.get("url") or action.args.get("host") or action.args.get("target") or ""
+        if tgt_arg:
+            in_scope, scope_msg = self.scope.is_host_in_scope(str(tgt_arg))
+            if not in_scope and spec.mode == "passive" and self.scope.is_wildcard_seed_host(str(tgt_arg)):
+                in_scope, scope_msg = True, "passive wildcard discovery seed"
+            if not in_scope:
+                return {"ok": False, "skipped": True, "reason": f"Scope guard: {scope_msg}", "tool": action.tool_name}
+        escaped = self._out_of_scope_target(action, allow_wildcard_seed=spec.mode == "passive")
+        if escaped:
+            return {"ok": False, "skipped": True,
+                    "reason": f"Scope guard: target '{escaped[:180]}' is outside authorized scope",
+                    "tool": action.tool_name}
+
+        t0 = time.time()
+        cmd_preview = [action.tool_name] + [f"{k}={v}" for k, v in sorted(action.args.items()) if k != "identities"][:4]
+        rec_entry = None
+        if not spec.docker:
+            # Docker wrappers already record via tools.set_context(self.toolrec);
+            # native capabilities get clean terminal entries so the dashboard terminal stays accurate.
+            rec_entry = self.toolrec.start(action.tool_name, cmd_preview)
+
+        try:
+            handler = getattr(self, f"_cap_{action.tool_name}", None)
+            if not handler:
+                raise RuntimeError(f"No handler bound for {action.tool_name}")
+            data = handler(action.args)
+            duration = round(time.time() - t0, 2)
+            if rec_entry:
+                summary_line = json.dumps(self._compact_terminal_out(data), default=str)[:1200]
+                self.toolrec.finish(rec_entry, 0, summary_line, "", cancelled=self.cancel_fn())
+            return {"ok": True, "skipped": False, "tool": action.tool_name, "duration": duration, "data": data}
+        except Exception as exc:  # noqa: BLE001
+            duration = round(time.time() - t0, 2)
+            if rec_entry:
+                self.toolrec.finish(rec_entry, 1, "", str(exc)[:300], cancelled=self.cancel_fn())
+            return {"ok": False, "skipped": False, "tool": action.tool_name, "duration": duration, "error": str(exc)[:300]}
+
+    @staticmethod
+    def _compact_terminal_out(data: Any) -> Any:
+        if isinstance(data, dict):
+            out = {}
+            for k, v in list(data.items())[:8]:
+                if isinstance(v, list):
+                    out[k] = f"[{len(v)} items]"
+                elif isinstance(v, dict):
+                    out[k] = f"{{{len(v)} keys}}"
+                else:
+                    out[k] = v
+            return out
+        return str(data)[:300]
+
+    # ---- Passive capabilities ----
+    def _cap_dns_records(self, args: dict) -> dict:
+        return passive_mod.dns_records(args["host"], timeout=self.timeout)
+
+    def _cap_whois_lookup(self, args: dict) -> dict:
+        return passive_mod.whois_lookup(args["domain"])
+
+    def _cap_subdomains_osint(self, args: dict) -> dict:
+        return passive_mod.gather_subdomains(args["domain"], timeout=20.0, session=self.session)
+
+    def _cap_subfinder(self, args: dict) -> dict:
+        return tools_mod.subfinder(args["domain"], rate_limit=self.rate_limit)
+
+    def _cap_asn_geo(self, args: dict) -> dict:
+        return passive_mod.enrich_ips(args.get("ips", [])[:3], timeout=self.timeout, session=self.session)
+
+    def _cap_search_osint(self, args: dict) -> dict:
+        return search_mod.run(args["domain"], session=self.session)
+
+    def _cap_dorks_build(self, args: dict) -> dict:
+        return {"dorks": dorks_mod.generate(args["scope"], is_ip=bool(args.get("is_ip")))}
+
+    def _cap_gau(self, args: dict) -> dict:
+        return tools_mod.gau(args["domain"], rate_limit=self.rate_limit)
+
+    def _cap_url_intel_passive(self, args: dict) -> dict:
+        return urls_mod.run(
+            args["domain"], do_probe=False, session=self.session,
+            verify=self.verify_ssl, rate_limit=self.rate_limit,
+            historical_urls=args.get("historical_urls"),
+            historical_source=args.get("historical_source", "gau"),
+        )
+
+    # ---- Active controlled capabilities ----
+    def _cap_port_scan(self, args: dict) -> dict:
+        ip = args["ip"]
+        ports = args.get("ports")
+        return {"ip": ip, "ports": active_mod.scan_ports(ip, ports=ports, timeout=1.5)}
+
+    def _cap_nmap_safe(self, args: dict) -> dict:
+        profile = args.get("profile", "standard")
+        if profile not in ("quick", "standard", "service"):
+            profile = "standard"
+        return nmap_mod.scan(
+            args["target"], profile, ports=args.get("ports", ""),
+            allow_private=self.scope.allow_private, skip_ping=bool(args.get("skip_ping", True)),
+        )
+
+    def _cap_httpx(self, args: dict) -> dict:
+        return tools_mod.httpx(args.get("targets", [])[:200], rate_limit=self.rate_limit)
+
+    def _cap_http_probe(self, args: dict) -> dict:
+        host = args["host"]
+        port = args.get("port")
+        # If a non-standard port is specified, probe http(s)://host:port directly
+        if port and int(port) not in (80, 443):
+            scheme = "https" if int(port) in (443, 8443) else "http"
+            url = f"{scheme}://{host}:{int(port)}"
+            return {"http": self._probe_exact_url(url)}
+        if args.get("url"):
+            return {"http": self._probe_exact_url(args["url"])}
+        return {"http": active_mod.http_probe(host, timeout=self.timeout, verify_ssl=self.verify_ssl, session=self.session)}
+
+    def _probe_exact_url(self, url: str) -> list[dict]:
+        """Probe an exact URL/port reusing active_mod fingerprinting helpers."""
+        try:
+            resp = self.session.get(
+                url, timeout=self.timeout, verify=self.verify_ssl,
+                allow_redirects=True, headers={"User-Agent": DEFAULT_UA, "Accept": "*/*"},
+            )
+        except Exception as exc:  # noqa: BLE001
+            return [{"url": url, "error": str(exc)[:200]}]
+        headers = {k.lower(): v for k, v in resp.headers.items()}
+        body = resp.text[:200_000] if resp.text else ""
+        title = ""
+        m = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
+        if m:
+            title = re.sub(r"\s+", " ", m.group(1)).strip()[:160]
+        present = {h: headers[h] for h in active_mod.SECURITY_HEADERS if h in headers}
+        missing = [h for h in active_mod.SECURITY_HEADERS if h not in headers]
+        return [{
+            "url": url,
+            "final_url": resp.url,
+            "status": resp.status_code,
+            "server": resp.headers.get("Server"),
+            "powered_by": resp.headers.get("X-Powered-By"),
+            "title": title,
+            "content_type": resp.headers.get("Content-Type"),
+            "redirect_chain": [r.url for r in resp.history] + ([resp.url] if resp.history else []),
+            "technologies": active_mod._fingerprint(resp.headers, body),
+            "security_headers": {
+                "present": present,
+                "missing": missing,
+                "missing_labels": {h: active_mod.SECURITY_HEADERS[h] for h in missing},
+            },
+            "interesting_headers": active_mod._interesting_headers(resp.headers),
+            "set_cookie_flags": active_mod._cookie_flags(resp),
+            "cors": active_mod._cors_probe(resp.url, self.session, self.verify_ssl, self.timeout),
+            "forms": active_mod._extract_forms(body, resp.url),
+        }]
+
+    def _cap_tls_inspect(self, args: dict) -> dict:
+        return active_mod.tls_info(args["host"], port=int(args.get("port", 443)), timeout=self.timeout)
+
+    def _cap_robots_wellknown(self, args: dict) -> dict:
+        host = args["host"]
+        robots = active_mod.robots_and_sitemap(host, timeout=self.timeout, verify_ssl=self.verify_ssl, session=self.session)
+        wk = active_mod.wellknown_resources(host, timeout=self.timeout, verify_ssl=self.verify_ssl, session=self.session)
+        return {"robots": robots, "wellknown": wk}
+
+    def _cap_content_discovery(self, args: dict) -> dict:
+        return content_mod.discover(
+            args["host"], js_files=args.get("js_files"),
+            timeout=self.timeout, verify=self.verify_ssl, session=self.session,
+        )
+
+    def _cap_openapi_inspect(self, args: dict) -> dict:
+        """Fetch an exposed OpenAPI/Swagger JSON spec and extract API operations."""
+        spec_url = args["url"]
+        r = self.session.get(spec_url, timeout=self.timeout, verify=self.verify_ssl, headers={"User-Agent": DEFAULT_UA})
+        if r.status_code != 200:
+            return {"spec_url": spec_url, "routes": [], "status": r.status_code}
+        try:
+            doc = r.json()
+        except Exception:
+            return {"spec_url": spec_url, "routes": [], "error": "non-JSON OpenAPI response"}
+
+        paths = doc.get("paths") or {}
+        parsed = urlparse(spec_url)
+        base_path = (doc.get("basePath") or "").rstrip("/")
+        servers = doc.get("servers") or []
+        if servers and isinstance(servers[0], dict) and servers[0].get("url"):
+            s_url = str(servers[0]["url"])
+            if s_url.startswith("/"):
+                base_path = s_url.rstrip("/")
+
+        routes = []
+        sensitive_words = ("admin", "user", "account", "token", "auth", "key", "export", "import", "debug", "config", "delete")
+        for path, methods in list(paths.items())[:150]:
+            if not isinstance(methods, dict):
+                continue
+            for meth, op in methods.items():
+                if meth.lower() not in ("get", "post", "put", "patch", "delete", "head", "options"):
+                    continue
+                if not isinstance(op, dict):
+                    continue
+                pnames = [p.get("name") for p in (op.get("parameters") or []) if isinstance(p, dict) and p.get("name")]
+                has_sec = bool(op.get("security") or doc.get("security"))
+                full_path = base_path + path if not path.startswith(base_path) else path
+                full_url = f"{parsed.scheme}://{parsed.netloc}{full_path}"
+                is_sensitive = any(w in path.lower() for w in sensitive_words)
+                routes.append({
+                    "method": meth.upper(),
+                    "path": full_path,
+                    "url": full_url,
+                    "params": pnames,
+                    "auth_declared": has_sec,
+                    "sensitive": is_sensitive,
+                    "summary": (op.get("summary") or "")[:120],
+                })
+        return {
+            "spec_url": spec_url,
+            "title": ((doc.get("info") or {}).get("title") or ""),
+            "version": ((doc.get("info") or {}).get("version") or ""),
+            "routes": routes,
+        }
+
+    def _cap_katana(self, args: dict) -> dict:
+        return tools_mod.katana(args["url"], rate_limit=self.rate_limit)
+
+    def _cap_url_intel_active(self, args: dict) -> dict:
+        return urls_mod.run(
+            args["domain"], do_probe=True, session=self.session,
+            verify=self.verify_ssl, rate_limit=self.rate_limit,
+            historical_urls=args.get("historical_urls"),
+            historical_source=args.get("historical_source", "gau"),
+            crawl_urls=args.get("crawl_urls"),
+        )
+
+    def _cap_js_analyze(self, args: dict) -> dict:
+        return js_mod.analyze(args.get("js_urls", [])[:40], verify=self.verify_ssl, session=self.session)
+
+    def _cap_param_inventory(self, args: dict) -> dict:
+        return params_mod.inventory(args["results"])
+
+    def _cap_cors_validate(self, args: dict) -> dict:
+        url = args["url"]
+        probe = active_mod._cors_probe(url, self.session, self.verify_ssl, self.timeout)
+        return {"url": url, "cors": probe}
+
+    def _cap_cve_correlate(self, args: dict) -> dict:
+        return findings_mod.build(args["results"])
+
+    # ---- Advanced authorized capabilities ----
+    def _cap_sqli_validate(self, args: dict) -> dict:
+        targets = args.get("targets") or []
+        if not targets:
+            eps = (args.get("results", {}).get("params") or {}).get("endpoints", [])
+            targets = sqli_mod.candidates(eps, max_params=int(args.get("max_params", 10)))
+        # Strictly filter targets to authorized scope
+        scoped = [t for t in targets if self.scope.is_host_in_scope(t.url)[0]]
+        return sqli_mod.scan(
+            scoped,
+            send=self.transport_send,
+            techniques=args.get("techniques") or ["error", "boolean", "time"],
+            sleep=min(3, sqli_mod.SAFE_MAX_SLEEP),
+            delay=max(0.0, 1.0 / max(1, self.rate_limit) * 0.2),
+            verify=self.verify_ssl,
+            timeout=max(8, int(self.timeout)),
+            max_targets=int(args.get("max_targets", 15)),
+            cancel=self.cancel_fn,
+        )
+
+    def _cap_xss_validate(self, args: dict) -> dict:
+        """Non-destructive reflection check using a harmless canary (no exploit execution)."""
+        urls_list = [u for u in (args.get("urls") or []) if self.scope.is_host_in_scope(u)[0]][:20]
+        findings_out = []
+        tested = 0
+        for raw_url in urls_list:
+            if self.cancel_fn():
+                break
+            parsed = urlparse(raw_url)
+            qs = parse_qs(parsed.query, keep_blank_values=True)
+            if not qs:
+                continue
+            for param in list(qs.keys())[:4]:
+                canary = f"rmprobe{_secrets.token_hex(3)}"
+                probe_val = f"{canary}<rm>"
+                new_qs = {k: list(v) for k, v in qs.items()}
+                new_qs[param] = [probe_val]
+                test_url = urlunparse(parsed._replace(query=urlencode(new_qs, doseq=True)))
+                tested += 1
+                try:
+                    resp = self.session.get(test_url, timeout=self.timeout, verify=self.verify_ssl,
+                                            allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+                except Exception:
+                    continue
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                body = resp.text[:100_000] if resp.text else ""
+                if "html" in ctype and probe_val in body:
+                    findings_out.append({
+                        "url": raw_url,
+                        "test_url": test_url,
+                        "parameter": param,
+                        "status": resp.status_code,
+                        "content_type": ctype,
+                        "evidence": f"Unencoded angle-bracket canary '{probe_val}' reflected in HTML response (HTTP {resp.status_code}).",
+                        "confidence": "high",
+                    })
+                elif canary in body:
+                    findings_out.append({
+                        "url": raw_url,
+                        "test_url": test_url,
+                        "parameter": param,
+                        "status": resp.status_code,
+                        "content_type": ctype,
+                        "evidence": f"Canary '{canary}' reflected in response, angle brackets encoded/filtered.",
+                        "confidence": "false_positive",
+                    })
+        return {"tested": tested, "findings": findings_out}
+
+    def _cap_dalfox_scan(self, args: dict) -> dict:
+        urls_list = [u for u in (args.get("urls") or []) if self.scope.is_host_in_scope(u)[0]][:40]
+        return tools_mod.dalfox_pipe(urls_list)
+
+    def _cap_nuclei_scan(self, args: dict) -> dict:
+        return tools_mod.nuclei(args["url"])
+
+    def _cap_traversal_check(self, args: dict) -> dict:
+        """Safe path-traversal error-indicator check (compares baseline vs benign nonexistent relative token)."""
+        urls_list = [u for u in (args.get("urls") or []) if self.scope.is_host_in_scope(u)[0]][:15]
+        error_sig = re.compile(
+            r"(?:no such file or directory|failed to open stream|include\(|fopen\(|file_get_contents\(|java\.io\.FileNotFoundException|ENOENT|root:x:0:0)",
+            re.I,
+        )
+        findings_out = []
+        tested = 0
+        for raw_url in urls_list:
+            if self.cancel_fn():
+                break
+            parsed = urlparse(raw_url)
+            qs = parse_qs(parsed.query, keep_blank_values=True)
+            lfi_params = [k for k in qs if k.lower() in urls_mod.PARAM_BUCKETS["lfi"]]
+            if not lfi_params:
+                continue
+            try:
+                base_r = self.session.get(raw_url, timeout=self.timeout, verify=self.verify_ssl,
+                                          headers={"User-Agent": DEFAULT_UA})
+                base_has_sig = bool(error_sig.search(base_r.text or ""))
+            except Exception:
+                continue
+            for p in lfi_params[:2]:
+                tested += 1
+                new_qs = {k: list(v) for k, v in qs.items()}
+                new_qs[p] = [f"../__rm_nonexistent_{_secrets.token_hex(3)}__"]
+                test_url = urlunparse(parsed._replace(query=urlencode(new_qs, doseq=True)))
+                try:
+                    r = self.session.get(test_url, timeout=self.timeout, verify=self.verify_ssl,
+                                         headers={"User-Agent": DEFAULT_UA})
+                except Exception:
+                    continue
+                m = error_sig.search(r.text or "")
+                if m and not base_has_sig:
+                    findings_out.append({
+                        "url": raw_url,
+                        "test_url": test_url,
+                        "parameter": p,
+                        "evidence": f"Filesystem/include error signature '{m.group(0)}' triggered on relative path probe (HTTP {r.status_code}), absent at baseline.",
+                        "confidence": "high",
+                    })
+        return {"tested": tested, "findings": findings_out}
+
+    def _cap_authz_boundary_check(self, args: dict) -> dict:
+        """Compare unauthenticated vs explicitly configured test-identity responses on GET routes."""
+        routes = [rt for rt in (args.get("routes") or []) if rt.get("method", "GET") == "GET" and self.scope.is_host_in_scope(rt.get("url", ""))[0]]
+        identities = args.get("identities") or self.scope.test_identities or []
+        findings_out = []
+        tested = 0
+        for rt in routes[:20]:
+            if self.cancel_fn():
+                break
+            url = rt["url"]
+            tested += 1
+            try:
+                unauth = self.session.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                          allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+            except Exception:
+                continue
+            # If OpenAPI marked endpoint as requiring auth or sensitive/admin, yet 200 unauthenticated
+            if (rt.get("auth_declared") or rt.get("sensitive")) and unauth.status_code == 200 and len(unauth.text or "") > 10:
+                findings_out.append({
+                    "url": url,
+                    "title": f"Unauthenticated access to sensitive/protected route ({rt.get('path')})",
+                    "severity": "high" if "admin" in url.lower() else "medium",
+                    "confidence": "high",
+                    "evidence": f"GET {url} returned HTTP 200 ({len(unauth.text)} bytes) without authentication headers.",
+                })
+            # If test identities provided, check horizontal/role differential
+            for ident in identities[:2]:
+                hdrs = {"User-Agent": DEFAULT_UA, **(ident.get("headers") or {})}
+                try:
+                    authed = self.session.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                              allow_redirects=False, headers=hdrs, cookies=ident.get("cookies"))
+                except Exception:
+                    continue
+                if unauth.status_code in (401, 403) and authed.status_code == 200 and rt.get("sensitive") and ident.get("role") in ("low", "user", "guest"):
+                    findings_out.append({
+                        "url": url,
+                        "title": f"Low-privilege identity '{ident.get('name', 'user')}' accessed sensitive route",
+                        "severity": "high",
+                        "confidence": "needs_manual_verification",
+                        "evidence": f"Unauthenticated returned HTTP {unauth.status_code}; role '{ident.get('role')}' returned HTTP 200.",
+                    })
+        return {"tested": tested, "findings": findings_out}
+
+    def _cap_interactsh_oob(self, args: dict) -> dict:
+        start = tools_mod.interactsh_start()
+        if not start.get("available"):
+            return start
+        domain = start["payload_domain"]
+        targets = oob_mod.build_targets(domain, args.get("url_intel") or {}, base_url=args.get("base_url"))
+        targets = [t for t in targets if self.scope.is_host_in_scope(t.get("test_url", ""))[0]]
+        sent = oob_mod.fire(targets, session=self.session, verify=self.verify_ssl) if targets else 0
+        time.sleep(min(8, int(args.get("wait", 6))))
+        ev = tools_mod.interactsh_results()
+        hits = oob_mod.correlate(targets, ev.get("events", []))
+        tools_mod.interactsh_stop()
+        return {"available": True, "payload_domain": domain, "probes_sent": sent, "targets": len(targets), "interactions": hits}
+
+
+# --------------------------------------------------------------------------- #
+# C. Analyst
+# --------------------------------------------------------------------------- #
+ANALYST_SYSTEM = """You are the security analyst module of an autonomous penetration test.
+Analyze the compact tool summary and attack graph counts. Do NOT fabricate findings or confirm vulnerabilities without evidence.
+Return ONLY valid JSON:
+{
+  "observations": ["concise factual observations (max 5)"],
+  "recommended_tasks": [{"action": "registered_tool_name", "reason": "why", "priority": 20}],
+  "false_positive_flags": ["candidate_id if clearly benign"]
+}"""
+
+
+class AutonomousAnalyst:
+    """Correlates tool output into the attack graph, candidates, and contextual tasks."""
+
+    def __init__(self, ai_cfg: dict[str, Any], verify_tls: bool = True):
+        self.ai_cfg = ai_cfg
+        self.verify_tls = verify_tls
+
+    @staticmethod
+    def _cid(category: str, endpoint: str, token: str = "") -> str:
+        raw = f"{category}|{endpoint}|{token}".lower()
+        return "cand-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+    def ingest_dns_and_resolution(
+        self, target: Target, ips: list[str], dns: dict | None, graph: AttackSurfaceGraph,
+        memory: mem_mod.AssessmentMemory, scope: ScopeGuard,
+    ) -> list[str]:
+        observations = []
+        root_kind = "ip" if target.is_ip else "domain"
+        root_id = graph.add_node(root_kind, target.value, evidence="scope_validation")
+        if ips:
+            scope.register_resolved_ips(ips, source_host=target.value)
+            for ip in ips:
+                ip_id = graph.add_node("ip", ip, evidence="dns_resolution")
+                if root_kind != "ip":
+                    graph.add_edge(root_id, "resolves_to", ip_id, evidence="dns_resolution")
+            observations.append(f"Resolved {len(ips)} IP address(es) for {target.value}.")
+        if dns:
+            es = dns.get("email_security") or {}
+            if not es.get("has_spf") or not es.get("dmarc"):
+                observations.append("Email authentication controls (SPF/DMARC) are incomplete or absent.")
+                cid = self._cid("DNS / Email security", target.value, "spf_dmarc")
+                memory.upsert_candidate({
+                    "id": cid,
+                    "category": "Security misconfiguration",
+                    "title": "Missing or incomplete SPF/DMARC email security policy",
+                    "severity": "low",
+                    "confidence": "confirmed",
+                    "state": "confirmed",
+                    "asset": target.value,
+                    "endpoint": target.value,
+                    "why_suspicious": "TXT/DMARC lookup returned missing SPF or DMARC policy.",
+                    "validation_method": "dns_records TXT & _dmarc query",
+                    "evidence": f"SPF={'present' if es.get('has_spf') else 'missing'}, DMARC={'present' if es.get('dmarc') else 'missing'}",
+                    "description": "Missing SPF/DMARC records can facilitate domain spoofing.",
+                    "remediation": "Publish restrictive SPF (v=spf1) and DMARC (v=DMARC1) TXT records.",
+                    "source": "dns_records",
+                })
+        return observations
+
+    def ingest_subdomains(
+        self, target: Target, subs: list[str], provenance: dict[str, list[str]],
+        graph: AttackSurfaceGraph,
+    ) -> list[str]:
+        if not subs:
+            return []
+        dom_id = graph.node_id("domain", target.value)
+        for s in subs[:200]:
+            src = ",".join(provenance.get(s, ["osint"]))
+            sid = graph.add_node("subdomain", s, evidence=f"subdomain_enum:{src}")
+            if dom_id in graph.nodes:
+                graph.add_edge(dom_id, "contains", sid, evidence=f"subdomain_enum:{src}")
+        return [f"Discovered {len(subs)} subdomain(s) within authorized domain scope."]
+
+    def ingest_ports(
+        self, portmap: dict[str, list[dict]], graph: AttackSurfaceGraph,
+        memory: mem_mod.AssessmentMemory,
+    ) -> list[str]:
+        obs = []
+        total = 0
+        for ip, plist in (portmap or {}).items():
+            ip_id = graph.add_node("ip", ip, evidence="port_scan")
+            for p in plist or []:
+                total += 1
+                port_num = p.get("port")
+                svc_name = p.get("service") or "unknown"
+                banner = p.get("banner") or ""
+                pkey = f"{ip}:{port_num}"
+                pid = graph.add_node("port", pkey, label=f"{port_num}/tcp",
+                                     evidence="port_scan", meta={"ip": ip, "port": port_num, "service": svc_name})
+                graph.add_edge(ip_id, "exposes_port", pid, evidence="port_scan")
+                sid = graph.add_node("service", f"{pkey}/{svc_name}", label=svc_name,
+                                     evidence="port_scan", meta={"banner": banner, "port": port_num, "service": svc_name})
+                graph.add_edge(pid, "runs_service", sid, evidence="port_scan")
+
+                # Contextual pattern: if HTTP-like port discovered, queue HTTP probing
+                if port_num in (80, 443, 3000, 5000, 8000, 8008, 8080, 8081, 8443, 8888, 9000) or "http" in svc_name.lower():
+                    memory.add_task(f"http_probe:{ip}:{port_num}", "http_probe", ip,
+                                    f"HTTP-capable port {port_num}/{svc_name} discovered on {ip}", priority=15)
+
+                if port_num in findings_mod._RISKY_PORTS:
+                    label, sev = findings_mod._RISKY_PORTS[port_num]
+                    cid = self._cid("Exposed service", pkey, str(port_num))
+                    memory.upsert_candidate({
+                        "id": cid,
+                        "category": "Exposed service",
+                        "title": f"{label} service exposed on {pkey}",
+                        "severity": sev,
+                        "confidence": "needs-validation",
+                        "state": "needs_manual_verification",
+                        "asset": ip,
+                        "endpoint": pkey,
+                        "why_suspicious": f"Sensitive administrative/datastore port {port_num} ({label}) is reachable.",
+                        "validation_method": "TCP connect & banner observation",
+                        "evidence": f"Port {port_num} open; banner={banner or 'none'}",
+                        "remediation": "Restrict access to trusted networks and enforce authentication.",
+                        "source": "port_scan",
+                    })
+        if total:
+            obs.append(f"Identified {total} open port(s)/service(s) across {len(portmap)} host(s).")
+        return obs
+
+    def ingest_http(
+        self, http_list: list[dict], target: Target, graph: AttackSurfaceGraph,
+        memory: mem_mod.AssessmentMemory, scope: ScopeGuard,
+    ) -> list[str]:
+        obs = []
+        live_urls = []
+        for h in http_list or []:
+            if h.get("error"):
+                continue
+            url = h.get("final_url") or h.get("url")
+            if not url or not scope.is_host_in_scope(url)[0]:
+                continue
+            live_urls.append(url)
+            parsed = urlparse(url)
+            host = (parsed.hostname or target.value).lower()
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            uid = graph.add_node("url", url, evidence="http_probe", meta={"status": h.get("status")})
+            # Link from port or host
+            p_nid = graph.node_id("port", f"{host}:{port}")
+            if p_nid in graph.nodes:
+                graph.add_edge(p_nid, "serves_http", uid, evidence="http_probe")
+            else:
+                host_nid = graph.node_id("subdomain", host)
+                if host_nid not in graph.nodes:
+                    host_nid = graph.node_id("domain", target.value) if target.kind == "domain" else graph.node_id("ip", target.value)
+                if host_nid in graph.nodes:
+                    graph.add_edge(host_nid, "has_url", uid, evidence="http_probe")
+
+            # Technologies -> contextual follow-up tasks
+            techs = list(h.get("technologies") or [])
+            if h.get("server"):
+                techs.append(h["server"])
+            if h.get("powered_by"):
+                techs.append(h["powered_by"])
+            for tech in dedupe(techs):
+                tid = graph.add_node("technology", tech, evidence="http_fingerprint")
+                graph.add_edge(uid, "uses_tech", tid, evidence="http_fingerprint")
+                low = tech.lower()
+                if any(js_fw in low for js_fw in ("react", "next", "angular", "nuxt", "vue", "express")):
+                    memory.add_task(f"js_focus:{host}", "js_analyze", url,
+                                    f"JS-heavy framework '{tech}' detected; prioritize bundle & API extraction", priority=20)
+                if "spring" in low or "java" in low or "wordpress" in low or "apache" in low or "nginx" in low:
+                    memory.add_task(f"content_focus:{host}", "content_discovery", host,
+                                    f"Technology '{tech}' detected; inspect sensitive paths/configs", priority=25)
+
+            # Forms -> parameter nodes
+            for form in h.get("forms") or []:
+                action = form.get("action") or url
+                if scope.is_host_in_scope(action)[0]:
+                    fid = graph.add_node("url", action, evidence="html_form")
+                    graph.add_edge(uid, "has_url", fid, evidence="html_form")
+                    for p in form.get("params") or []:
+                        pnid = graph.add_node("parameter", f"{action}#{p}", label=p, evidence="html_form")
+                        graph.add_edge(fid, "accepts_param", pnid, evidence="html_form")
+
+            # CORS candidate
+            cors = h.get("cors") or {}
+            if cors.get("risk") in ("high", "medium"):
+                cid = self._cid("CORS", url, "cors")
+                memory.upsert_candidate({
+                    "id": cid,
+                    "category": "CORS",
+                    "title": "Arbitrary Origin Reflection in CORS Policy" if cors["risk"] == "high" else "Permissive CORS Policy",
+                    "severity": cors["risk"],
+                    "confidence": "needs-validation",
+                    "state": "candidate",
+                    "asset": host,
+                    "endpoint": url,
+                    "why_suspicious": cors.get("note") or "Permissive Access-Control-Allow-Origin observed.",
+                    "validation_method": "cors_validate",
+                    "evidence": cors.get("note") or "",
+                    "remediation": "Restrict Access-Control-Allow-Origin to an explicit allow-list of trusted origins.",
+                    "source": "http_probe",
+                })
+                cnid = graph.add_node("vuln_candidate", cid, label="CORS misconfiguration", evidence="http_probe")
+                graph.add_edge(uid, "has_candidate", cnid, evidence="http_probe")
+                memory.add_task(f"cors_validate:{url}", "cors_validate", url,
+                                "Verify CORS reflection & credentials policy", priority=30)
+
+        if live_urls:
+            obs.append(f"Probed {len(live_urls)} live HTTP endpoint(s) with technology and security-header telemetry.")
+        return obs
+
+    def ingest_content(
+        self, content_res: dict, graph: AttackSurfaceGraph, memory: mem_mod.AssessmentMemory, scope: ScopeGuard,
+    ) -> list[str]:
+        obs = []
+        for f in (content_res or {}).get("findings", []) or []:
+            url = f.get("url") or ""
+            if not scope.is_host_in_scope(url)[0]:
+                continue
+            cat = f.get("category") or "Exposure"
+            uid = graph.add_node("url", url, evidence="content_discovery")
+            # Contextual OpenAPI / Swagger discovery -> schedule API route extraction
+            if cat == "API documentation" or any(k in url.lower() for k in ("swagger", "openapi", "api-docs")):
+                memory.add_task(f"openapi_inspect:{url}", "openapi_inspect", url,
+                                "Exposed OpenAPI/Swagger specification discovered; extract API routes", priority=10)
+            cid = self._cid("Exposure", url, f.get("path", ""))
+            conf = "confirmed" if f.get("confidence") == "confirmed" else "needs-validation"
+            state = "confirmed" if conf == "confirmed" else "needs_manual_verification"
+            memory.upsert_candidate({
+                "id": cid,
+                "category": findings_mod._content_cat(cat),
+                "title": f"{cat} exposed ({f.get('path', '')})",
+                "severity": f.get("severity") or "info",
+                "confidence": conf,
+                "state": state,
+                "asset": urlparse(url).hostname or "",
+                "endpoint": url,
+                "why_suspicious": f"Curated sensitive path returned HTTP {f.get('status')} and matched expected marker.",
+                "validation_method": "soft-404 baseline comparison + content marker match",
+                "evidence": f.get("evidence") or "",
+                "request_evidence": f"GET {url}",
+                "response_evidence": f"HTTP {f.get('status')} — {f.get('evidence', '')}",
+                "reproduction_steps": [f"Send GET {url}", f"Observe HTTP {f.get('status')} with {f.get('evidence', '')}"],
+                "remediation": f.get("remediation") or "",
+                "source": "content_discovery",
+            })
+            if state == "confirmed":
+                vnid = graph.add_node("validated_finding", cid, label=cat, evidence="content_discovery")
+                graph.add_edge(uid, "confirmed_as", vnid, evidence="content_discovery")
+        for sm in (content_res or {}).get("source_maps", []) or []:
+            murl = sm.get("map") or ""
+            if not murl or not scope.is_host_in_scope(murl)[0]:
+                continue
+            uid = graph.add_node("url", murl, evidence="source_map_check")
+            cid = self._cid("Sensitive file", murl, "sourcemap")
+            memory.upsert_candidate({
+                "id": cid,
+                "category": "Sensitive file",
+                "title": "JavaScript Source Map Exposed",
+                "severity": sm.get("severity") or "medium",
+                "confidence": "confirmed",
+                "state": "confirmed",
+                "asset": urlparse(murl).hostname or "",
+                "endpoint": murl,
+                "why_suspicious": "Production .js.map file is publicly downloadable.",
+                "validation_method": "Valid source map JSON structure verified",
+                "evidence": sm.get("evidence") or "Source map exposed",
+                "remediation": "Remove .map files from public web roots or restrict access.",
+                "source": "content_discovery",
+            })
+            vnid = graph.add_node("validated_finding", cid, label="Source map exposed", evidence="content_discovery")
+            graph.add_edge(uid, "confirmed_as", vnid, evidence="content_discovery")
+        n_exp = len((content_res or {}).get("findings") or []) + len((content_res or {}).get("source_maps") or [])
+        if n_exp:
+            obs.append(f"Content discovery identified {n_exp} sensitive file or API documentation exposure(s).")
+        return obs
+
+    def ingest_openapi(
+        self, api_res: dict, graph: AttackSurfaceGraph, memory: mem_mod.AssessmentMemory,
+    ) -> list[str]:
+        routes = (api_res or {}).get("routes") or []
+        spec_url = (api_res or {}).get("spec_url") or ""
+        if not routes:
+            return []
+        spec_nid = graph.add_node("url", spec_url, evidence="openapi_inspect")
+        for rt in routes[:100]:
+            ep_url = rt.get("url") or ""
+            if not ep_url:
+                continue
+            aid = graph.add_node("api_endpoint", f"{rt['method']} {ep_url}", label=f"{rt['method']} {rt['path']}",
+                                 evidence="openapi_inspect", meta=rt)
+            graph.add_edge(spec_nid, "exposes_api", aid, evidence="openapi_inspect")
+            for p in rt.get("params") or []:
+                pnid = graph.add_node("parameter", f"{ep_url}#{p}", label=p, evidence="openapi_inspect")
+                graph.add_edge(aid, "accepts_param", pnid, evidence="openapi_inspect")
+        memory.add_task(f"authz_boundary:{spec_url}", "authz_boundary_check", spec_url,
+                        f"Inspect authentication/authorization enforcement on {len(routes)} OpenAPI route(s)", priority=20)
+        return [f"Extracted {len(routes)} API route(s) from OpenAPI spec {spec_url}."]
+
+    def ingest_urls_and_js(
+        self, url_intel: dict | None, js_res: dict | None, graph: AttackSurfaceGraph,
+        memory: mem_mod.AssessmentMemory, scope: ScopeGuard,
+    ) -> list[str]:
+        obs = []
+        ui = url_intel or {}
+        for js_u in (ui.get("js_files") or [])[:100]:
+            if scope.is_host_in_scope(js_u)[0]:
+                graph.add_node("js_file", js_u, evidence="url_intel")
+        cats = ui.get("categories") or {}
+        for bucket, items in cats.items():
+            for it in items[:40]:
+                u = it.get("url") if isinstance(it, dict) else it
+                if not u or not scope.is_host_in_scope(u)[0]:
+                    continue
+                uid = graph.add_node("url", u, evidence=f"url_intel:{bucket}")
+                for pname in parse_qs(urlparse(u).query, keep_blank_values=True).keys():
+                    pnid = graph.add_node("parameter", f"{u}#{pname}", label=pname, evidence=f"url_intel:{bucket}")
+                    graph.add_edge(uid, "accepts_param", pnid, evidence=f"url_intel:{bucket}")
+                if bucket in ("sqli", "xss", "lfi", "ssrf", "redirect"):
+                    cid = self._cid(f"candidate:{bucket}", u, bucket)
+                    memory.upsert_candidate({
+                        "id": cid,
+                        "category": {"sqli": "SQL injection", "xss": "Cross-site scripting",
+                                     "lfi": "Path traversal / LFI", "ssrf": "SSRF",
+                                     "redirect": "Open redirect"}.get(bucket, bucket),
+                        "title": f"Potential {bucket.upper()} surface on parameterised endpoint",
+                        "severity": "medium" if bucket == "redirect" else "high",
+                        "confidence": "needs-validation",
+                        "state": "candidate",
+                        "asset": urlparse(u).hostname or "",
+                        "endpoint": u,
+                        "why_suspicious": f"Parameter name matches {bucket} heuristic bucket.",
+                        "validation_method": {"sqli": "sqli_validate", "xss": "xss_validate",
+                                              "lfi": "traversal_check", "ssrf": "interactsh_oob"}.get(bucket, "manual"),
+                        "evidence": f"Parameterised URL categorized under {bucket}",
+                        "source": "url_intel",
+                    })
+                    cnid = graph.add_node("vuln_candidate", cid, label=f"{bucket} candidate", evidence="url_intel")
+                    graph.add_edge(uid, "has_candidate", cnid, evidence="url_intel")
+
+        ja = js_res or {}
+        for ep in (ja.get("endpoints") or [])[:100]:
+            if ep.startswith("http") and scope.is_host_in_scope(ep)[0]:
+                graph.add_node("api_endpoint", ep, evidence="js_analyze")
+        for s in (ja.get("secrets") or [])[:40]:
+            src_u = s.get("url") or ""
+            if src_u and not scope.is_host_in_scope(src_u)[0]:
+                continue
+            cid = self._cid("Exposed secret", src_u, s.get("type", ""))
+            memory.upsert_candidate({
+                "id": cid,
+                "category": "Exposed secret",
+                "title": f"Potential {s.get('type', 'secret')} in JavaScript",
+                "severity": s.get("severity") or "medium",
+                "confidence": "high" if s.get("confidence") == "high" else "needs-validation",
+                "state": "needs_manual_verification",
+                "asset": urlparse(src_u).hostname or "",
+                "endpoint": src_u,
+                "why_suspicious": f"Secret pattern '{s.get('type')}' matched in JS bundle.",
+                "validation_method": "Out-of-band token verification (value redacted)",
+                "evidence": f"{s.get('type')} pattern matched (preview: {ai_mod.redact_secret(s.get('match', ''))})",
+                "remediation": "Remove secrets from client-side code and rotate affected credentials.",
+                "source": "js_analyze",
+            })
+        if ui.get("total") or ja.get("files_scanned"):
+            obs.append(f"URL/JS intelligence: {ui.get('total', 0)} URL(s), {ja.get('files_scanned', 0)} JS file(s), {len(ja.get('endpoints') or [])} JS endpoint(s).")
+        return obs
+
+    def ai_analyze_context(
+        self, memory: mem_mod.AssessmentMemory, graph: AttackSurfaceGraph, results: dict,
+    ) -> dict[str, Any]:
+        """Run modular AI interpretation over compact redacted context."""
+        summary = {
+            "memory": memory.summary_for_ai(),
+            "graph_summary": graph.summary(),
+            "http_count": len(results.get("http") or []),
+            "open_ports": {ip: len(ps) for ip, ps in (results.get("ports") or {}).items()},
+            "techs": dedupe([t for h in (results.get("http") or []) for t in (h.get("technologies") or [])])[:15],
+        }
+        res = ai_mod.structured_chat(
+            ANALYST_SYSTEM,
+            summary,
+            role="analysis",
+            provider=self.ai_cfg["provider"],
+            model=self.ai_cfg["model"],
+            api_key=self.ai_cfg["api_key"],
+            base_url=self.ai_cfg["base_url"],
+            verify_tls=self.verify_tls,
+            timeout=20.0,
+            max_tokens=450,
+        )
+        memory.record_usage(res.get("usage"))
+        memory.model_metadata["analysis"] = {
+            "provider": res.get("provider"),
+            "model": res.get("model"),
+            "prompt_version": res.get("prompt_version"),
+            "error": res.get("error"),
+        }
+        return res
+
+
+# --------------------------------------------------------------------------- #
+# D. Decision Engine & Main Autonomous Orchestrator
+# --------------------------------------------------------------------------- #
+class AutonomousEngine:
+    """Orchestrates the 15-phase evidence-driven autonomous pentester lifecycle."""
+
+    def __init__(
+        self,
+        target: Target | list[Target],
+        *,
+        project_id: int = 0,
+        scan_id: int | None = None,
+        assessment_id: int | None = None,
+        profile: str = "active_controlled",
+        allow_private: bool = False,
+        excluded_assets: list[str] | None = None,
+        test_identities: list[dict[str, Any]] | None = None,
+        require_approval: bool = True,
+        program_scope: dict[str, Any] | None = None,
+        ai_provider: str = ai_mod.DEFAULT_PROVIDER,
+        ai_model: str | None = None,
+        ai_key: str | None = None,
+        ai_base_url: str | None = None,
+        ai_verify_tls: bool = True,
+        role_configs: dict[str, dict[str, Any]] | None = None,
+        rate_limit: int = 2,
+        timeout: float = 8.0,
+        verify_ssl: bool = False,
+        ports: list[int] | None = None,
+        recorder: TrafficRecorder | None = None,
+        transport_send: Callable | None = None,
+        client_org: str = "",
+        classification: str = "CONFIDENTIAL",
+    ):
+        self.targets = target if isinstance(target, list) else [target]
+        self.target = self.targets[0]
+        self.project_id = project_id
+        self.scan_id = scan_id
+        self.profile = profile if profile in EXECUTION_MODES else "active_controlled"
+        self.ports = ports
+        self.rate_limit = max(1, min(20, int(rate_limit)))
+        self.timeout = float(timeout)
+        self.verify_ssl = bool(verify_ssl)
+        self.ai_verify_tls = bool(ai_verify_tls)
+        self.client_org = client_org
+        self.classification = classification
+
+        # Resolve role configs (Planner, Analysis, Classifier)
+        self.planner_cfg = ai_mod.resolve_role_config(
+            "planner", default_provider=ai_provider, default_model=ai_model,
+            default_key=ai_key, default_base_url=ai_base_url, role_configs=role_configs,
+        )
+        self.analysis_cfg = ai_mod.resolve_role_config(
+            "analysis", default_provider=ai_provider, default_model=ai_model,
+            default_key=ai_key, default_base_url=ai_base_url, role_configs=role_configs,
+        )
+        self.classifier_cfg = ai_mod.resolve_role_config(
+            "classifier", default_provider=ai_provider, default_model=ai_model,
+            default_key=ai_key, default_base_url=ai_base_url, role_configs=role_configs,
+        )
+        self.ai_provider = self.analysis_cfg["provider"]
+        self.ai_model = self.analysis_cfg["model"]
+        self.ai_key = self.analysis_cfg["api_key"]
+        self.ai_base_url = self.analysis_cfg["base_url"]
+
+        self.scope = ScopeGuard(
+            self.targets,
+            profile=self.profile,
+            allow_private=allow_private,
+            excluded_assets=excluded_assets,
+            test_identities=test_identities,
+            require_approval=require_approval,
+            program_scope=program_scope,
+        )
+        self.recorder = recorder or TrafficRecorder()
+        self._toolrec = tools_mod.ToolRunRecorder()
+        self._lock = threading.RLock()
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # set = running, clear = paused
+        self._approval_event = threading.Event()
+        self._approval_decision: bool | None = None
+        self._pending_approval: dict[str, Any] = {}
+        self._cancel_flag = False
+        self._ext_cancel: Callable[[], bool] = lambda: False
+        self._start_ts = 0.0
+
+        self.agent_state = AgentState.IDLE
+        self.phase = AssessmentPhase.SCOPE_VALIDATION
+        self.status = "queued"
+        self.progress = "Queued"
+        self.steps: list[dict[str, Any]] = []
+        self.log: list[dict[str, str]] = []
+        self.events: list[dict[str, Any]] = []
+        self.graph = AttackSurfaceGraph()
+        self.plan = AssessmentPlan()
+        self.memory = mem_mod.AssessmentMemory(
+            target=self.target.value,
+            kind=self.target.kind,
+            project_id=project_id,
+            scan_id=scan_id,
+            profile=self.profile,
+        )
+        self.results: dict[str, Any] = {
+            "target": self.target.value,
+            "targets": [t.value for t in self.targets],
+            "kind": self.target.kind,
+            "registered_domain": self.target.registered_domain,
+            "active": self.profile != "passive",
+            "workflow": f"autonomous:{self.profile}",
+            "assessment_mode": "autonomous",
+            "profile": self.profile,
+            "scope": self.scope.to_dict(),
+            "client_org": self.client_org,
+            "classification": self.classification,
+            "tools": {},
+            "traffic": [],
+        }
+
+        if assessment_id:
+            self.assessment_id = assessment_id
+            self.memory.assessment_id = assessment_id
+        elif project_id:
+            self.assessment_id = mem_mod.create_assessment(
+                project_id, scan_id, self.target.value, self.profile, self.scope.to_dict(),
+            )
+            self.memory.assessment_id = self.assessment_id
+        else:
+            self.assessment_id = None
+
+        self.planner = AutonomousPlanner(self.planner_cfg, verify_tls=ai_verify_tls)
+        self.executor = AutonomousExecutor(
+            self.scope, self.recorder, self._toolrec,
+            rate_limit=self.rate_limit, timeout=self.timeout,
+            verify_ssl=self.verify_ssl, cancel_fn=self._is_cancelled,
+            transport_send=transport_send,
+        )
+        self.analyst = AutonomousAnalyst(self.analysis_cfg, verify_tls=ai_verify_tls)
+
+    # ----------------------------------------------------------------- Resume
+    @classmethod
+    def from_assessment_id(
+        cls,
+        assessment_id: int,
+        *,
+        ai_key: str | None = None,
+        ai_provider: str = ai_mod.DEFAULT_PROVIDER,
+        ai_model: str | None = None,
+        ai_base_url: str | None = None,
+        ai_verify_tls: bool = True,
+        role_configs: dict[str, dict[str, Any]] | None = None,
+        verify_ssl: bool = False,
+        transport_send: Callable | None = None,
+    ) -> "AutonomousEngine | None":
+        row = mem_mod.get_assessment(assessment_id)
+        if not row:
+            return None
+        scope_d = row.get("scope") or {}
+        t_strs = scope_d.get("targets") or [row["target"]]
+        parsed = parse_targets(" ".join(t_strs), allow_private=bool(scope_d.get("allow_private")), resolve=False)
+        targets = parsed["targets"] or [Target(raw=row["target"], value=row["target"], kind="domain")]
+        eng = cls(
+            targets,
+            project_id=row["project_id"],
+            scan_id=row.get("scan_id"),
+            assessment_id=assessment_id,
+            profile=row.get("profile", "active_controlled"),
+            allow_private=bool(scope_d.get("allow_private")),
+            excluded_assets=scope_d.get("excluded_assets"),
+            require_approval=bool(scope_d.get("require_approval", True)),
+            program_scope=scope_d.get("program_scope"),
+            ai_provider=ai_provider,
+            ai_model=ai_model,
+            ai_key=ai_key,
+            ai_base_url=ai_base_url,
+            ai_verify_tls=ai_verify_tls,
+            role_configs=role_configs,
+            verify_ssl=verify_ssl,
+            transport_send=transport_send,
+        )
+        eng.plan = AssessmentPlan.from_dict(row.get("plan"))
+        eng.memory = mem_mod.AssessmentMemory.from_dict(row.get("memory"))
+        eng.memory.assessment_id = assessment_id
+        eng.graph = AttackSurfaceGraph.from_dict(row.get("graph"))
+        eng.events = list(row.get("events") or [])
+        # Restore results from stored scan if present
+        if eng.scan_id:
+            sc = store.get_scan(eng.scan_id)
+            if sc and isinstance(sc.get("results"), dict):
+                eng.results.update(sc["results"])
+        try:
+            eng.phase = AssessmentPhase(row.get("phase", "scope_validation"))
+        except ValueError:
+            eng.phase = AssessmentPhase.SCOPE_VALIDATION
+        return eng
+
+    # ----------------------------------------------------------------- Controls
+    def _is_cancelled(self) -> bool:
+        return bool(self._cancel_flag or self._ext_cancel())
+
+    def pause(self) -> None:
+        with self._lock:
+            self._pause_event.clear()
+            self.agent_state = AgentState.PAUSED
+            self.status = "paused"
+            self.progress = f"Paused at {self.phase.value}"
+        self._emit("DECISION", self.phase.value, "Assessment paused by operator.",
+                   rationale="State persisted for later resumption.")
+        self._save_state()
+
+    def resume(self) -> None:
+        with self._lock:
+            self._pause_event.set()
+            if self.agent_state == AgentState.PAUSED:
+                self.agent_state = AgentState.RECON_RUNNING
+                self.status = "running"
+                self.progress = f"Resuming {self.phase.value}"
+        self._emit("DECISION", self.phase.value, "Assessment resumed from persisted state.")
+
+    def stop(self) -> None:
+        with self._lock:
+            self._cancel_flag = True
+            self._pause_event.set()
+            self._approval_decision = False
+            self._approval_event.set()
+            self.agent_state = AgentState.CANCELLED
+            self.status = "stopped"
+            self.progress = "Stopped"
+        self._save_state(finished=True)
+
+    def approve(self, approved: bool = True) -> None:
+        with self._lock:
+            self._approval_decision = bool(approved)
+            self._approval_event.set()
+            self._pending_approval = {}
+            if self.agent_state == AgentState.AWAITING_APPROVAL:
+                self.agent_state = AgentState.TESTING
+                self.status = "running"
+        self._emit(
+            "APPROVAL", self.phase.value,
+            f"Operator {'approved' if approved else 'declined'} intrusive validation stage.",
+        )
+
+    def update_candidate_state(self, candidate_id: str, new_state: str, note: str = "") -> dict[str, Any] | None:
+        if new_state not in mem_mod.FINDING_STATES:
+            raise ValueError(f"Invalid finding state: {new_state}")
+        with self._lock:
+            cand = self.memory.candidates.get(candidate_id)
+            if not cand:
+                return None
+            cand["state"] = new_state
+            if note:
+                cand["false_positive_notes" if new_state == "false_positive" else "evidence"] = note
+            if new_state == "false_positive":
+                self.memory._record_fp(cand)
+            self._sync_findings_into_results()
+            self._save_state()
+            return dict(cand)
+
+    # ----------------------------------------------------------------- Events / Snapshot
+    def _log(self, msg: str, level: str = "info") -> None:
+        with self._lock:
+            self.log.append({"t": datetime.now().strftime("%H:%M:%S"), "level": level, "msg": msg})
+
+    def _emit(
+        self, kind: str, phase: str, summary: str, *,
+        rationale: str = "", tool: str = "", evidence_ref: str = "",
+    ) -> None:
+        ev = mem_mod.log_event(
+            self.assessment_id, kind, phase, summary,
+            rationale=rationale, tool=tool, evidence_ref=evidence_ref,
+        )
+        with self._lock:
+            self.events.append(ev)
+        self._log(f"[{ev['kind']}] {summary}")
+
+    def _step(self, name: str) -> dict[str, Any]:
+        with self._lock:
+            entry = {"name": name, "status": "running", "detail": ""}
+            self.steps.append(entry)
+            self.progress = name
+        return entry
+
+    def _done(self, entry: dict[str, Any], status: str = "done", detail: str = "") -> None:
+        with self._lock:
+            entry["status"] = status
+            entry["detail"] = detail
+
+    def _save_state(self, finished: bool = False) -> None:
+        if not self.assessment_id:
+            return
+        with self._lock:
+            mem_mod.save_assessment(
+                self.assessment_id,
+                state=self.agent_state.value,
+                phase=self.phase.value,
+                plan=self.plan.to_dict(),
+                memory=self.memory,
+                graph=self.graph.to_dict(),
+                approval=self._pending_approval,
+                finished=finished,
+            )
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            res = dict(self.results)
+            res["traffic"] = self.recorder.entries
+            res["tool_runs"] = self._toolrec.export()
+            res["attack_graph"] = self.graph.to_dict()
+            res["agent_events"] = list(self.events)
+            res["autonomous_plan"] = self.plan.to_dict()
+            res["candidates"] = list(self.memory.candidates.values())
+            return {
+                "scan_id": self.scan_id,
+                "assessment_id": self.assessment_id,
+                "project_id": self.project_id,
+                "status": self.status,
+                "state": self.agent_state.value,
+                "phase": self.phase.value,
+                "profile": self.profile,
+                "progress": self.progress,
+                "steps": list(self.steps),
+                "log": list(self.log),
+                "events": list(self.events),
+                "plan": self.plan.to_dict(),
+                "completed_phases": list(self.memory.completed_phases),
+                "pending_tasks": list(self.memory.unresolved_tasks),
+                "graph": self.graph.to_dict(),
+                "candidates": list(self.memory.candidates.values()),
+                "false_positives": list(self.memory.false_positives),
+                "pending_approval": dict(self._pending_approval),
+                "ai_usage": dict(self.memory.token_usage),
+                "model_metadata": dict(self.memory.model_metadata),
+                "traffic_count": self.recorder.count(),
+                "results": res,
+            }
+
+    # ----------------------------------------------------------------- Main Loop
+    def run(self, cancel: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        self._ext_cancel = cancel
+        self._start_ts = time.time()
+        with self._lock:
+            self.status = "running"
+            self.results.setdefault("started", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        tools_mod.set_context(self._toolrec, self._is_cancelled)
+        try:
+            # Planning (skip if resuming and plan already populated)
+            if not self.plan.selected_tools:
+                self.agent_state = AgentState.PLANNING
+                self.progress = "Planning assessment"
+                prior = mem_mod.load_project_prior_memory(
+                    self.project_id, self.scope.authorized_domains | self.scope.authorized_hosts,
+                )
+                docker_ready = bool(tools_mod.container_running())
+                self.plan, _ = self.planner.create_plan(
+                    self.target, self.scope, self.memory, prior, docker_ready,
+                )
+                self._emit(
+                    "ANALYSIS", "planning",
+                    f"Target '{self.target.value}' ({self.target.kind}) under '{self.profile}' profile; planner={self.plan.planner_source}.",
+                    rationale="; ".join(self.plan.priorities[:3]),
+                )
+                self._save_state()
+
+            for phase in LIFECYCLE_ORDER:
+                # Wait if paused
+                while not self._pause_event.is_set():
+                    if self._is_cancelled():
+                        break
+                    time.sleep(0.15)
+                if self._is_cancelled():
+                    self.agent_state = AgentState.CANCELLED
+                    self.status = "stopped"
+                    self.progress = "Stopped"
+                    self._emit("DECISION", phase.value, "Assessment cancelled by operator.")
+                    break
+
+                if phase.value in self.memory.completed_phases:
+                    continue
+
+                self.phase = phase
+                self._update_state_for_phase(phase)
+                step = self._step(f"Phase: {phase.value}")
+                try:
+                    self._run_phase(phase)
+                    self.memory.completed_phases.append(phase.value)
+                    self._done(step, "done", phase.value)
+                except Exception as exc:  # noqa: BLE001
+                    self._done(step, "error", str(exc)[:180])
+                    self.memory.record_failure(phase.value, self.target.value, str(exc))
+                    self._emit("OBSERVATION", phase.value, f"Phase failed safely: {exc}",
+                               rationale="Continuing lifecycle without aborting assessment.")
+                self._save_state()
+
+            if not self._is_cancelled() and self.agent_state != AgentState.PAUSED:
+                self.agent_state = AgentState.COMPLETED
+                self.status = "done"
+                self.progress = "Complete"
+                self._emit("RESULT", "report_generation", "Autonomous assessment completed.")
+        except Exception as exc:  # noqa: BLE001
+            self.agent_state = AgentState.ERROR
+            self.status = "error"
+            self.progress = f"Failed: {exc}"
+            self.results["error"] = str(exc)
+            self._emit("OBSERVATION", self.phase.value, f"Fatal engine error: {exc}")
+        finally:
+            tools_mod.clear_context()
+            with self._lock:
+                self.results["duration"] = round(time.time() - self._start_ts, 1)
+                self.results["finished"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self.results["traffic"] = self.recorder.entries
+                self.results["log"] = list(self.log)
+                self.results["tool_runs"] = self._toolrec.export()
+                self.results["attack_graph"] = self.graph.to_dict()
+                self.results["agent_events"] = list(self.events)
+                self.results["autonomous_plan"] = self.plan.to_dict()
+                self.results["ai_usage"] = dict(self.memory.token_usage)
+                self.results["model_metadata"] = dict(self.memory.model_metadata)
+            self._save_state(finished=(self.status in ("done", "stopped", "error")))
+            self._persist_scan()
+        return self.results
+
+    def _update_state_for_phase(self, phase: AssessmentPhase) -> None:
+        if phase == AssessmentPhase.SCOPE_VALIDATION:
+            self.agent_state = AgentState.SCOPE_VALIDATING
+        elif phase in (AssessmentPhase.VULN_CANDIDATE_IDENT, AssessmentPhase.EVIDENCE_VALIDATION,
+                       AssessmentPhase.FINDING_DEDUPLICATION, AssessmentPhase.RISK_ASSESSMENT):
+            self.agent_state = AgentState.ANALYZING
+        elif phase == AssessmentPhase.TARGETED_VULN_TESTING:
+            self.agent_state = AgentState.TESTING
+        elif phase == AssessmentPhase.REPORT_GENERATION:
+            self.agent_state = AgentState.REPORTING
+        else:
+            self.agent_state = AgentState.RECON_RUNNING
+
+    def _run_once(self, test_key: str, action: ToolAction) -> dict[str, Any] | None:
+        """Execute a ToolAction only if not already completed in memory."""
+        if self.memory.is_test_completed(test_key):
+            return None
+        action.test_key = test_key
+        self._emit("ACTION", self.phase.value, f"Executing {action.tool_name}",
+                   rationale=action.rationale, tool=action.tool_name)
+        res = self.executor.execute(action)
+        if res.get("skipped"):
+            self.memory.mark_test_completed(test_key, tool=action.tool_name, status="skipped",
+                                            summary=res.get("reason", "skipped"))
+            self.memory.skipped_reasons[test_key] = res.get("reason", "skipped")
+        elif res.get("ok"):
+            self.memory.mark_test_completed(test_key, tool=action.tool_name, status="done",
+                                            summary=f"completed in {res.get('duration')}s")
+        else:
+            self.memory.record_failure(action.tool_name, test_key, res.get("error", "failed"))
+        return res
+
+    # ----------------------------------------------------------------- Phase Handlers
+    def _run_phase(self, phase: AssessmentPhase) -> None:
+        p = phase.value
+
+        if phase == AssessmentPhase.SCOPE_VALIDATION:
+            for t in self.targets:
+                ok, reason = self.scope.is_host_in_scope(t.url or t.value)
+                if not ok and not t.url and self.scope.is_wildcard_seed_host(t.value):
+                    ok, reason = True, "passive discovery seed for wildcard scope"
+                if not ok:
+                    raise ValueError(f"Scope validation failed for {t.value}: {reason}")
+            self._emit("OBSERVATION", p, f"Validated {len(self.targets)} authorized target(s) in '{self.profile}' mode.",
+                       evidence_ref="scope_guard")
+            return
+
+        if phase == AssessmentPhase.INITIAL_RECON:
+            ips_all: list[str] = []
+            for t in self.targets:
+                if t.is_ip:
+                    ips = [t.value]
+                else:
+                    ips = passive_mod.resolve_ips(t.value)
+                self.scope.register_resolved_ips(ips, source_host=t.value)
+                ips_all.extend(ips)
+            ips_all = dedupe(ips_all)
+            self.results["resolution"] = {"ips": ips_all, "ptr": {}}
+            obs = self.analyst.ingest_dns_and_resolution(self.target, ips_all, None, self.graph, self.memory, self.scope)
+            if self.target.kind == "domain":
+                w = self._run_once(f"whois:{self.target.registered_domain or self.target.value}",
+                                   ToolAction("whois_lookup", {"domain": self.target.registered_domain or self.target.value},
+                                              rationale="Collect registrar and ownership metadata"))
+                if w and w.get("ok"):
+                    self.results["whois"] = w["data"]
+            for o in obs:
+                self._emit("OBSERVATION", p, o, evidence_ref="resolution")
+            return
+
+        if phase == AssessmentPhase.ASSET_DISCOVERY:
+            if self.target.kind != "domain":
+                self._emit("DECISION", p, "Target is IP/CIDR; skipping domain subdomain enumeration.",
+                           rationale="Subdomain OSINT only applies to domain targets.")
+                return
+            dom = self.target.registered_domain or self.target.value
+            subs_all: list[str] = []
+            prov: dict[str, list[str]] = {}
+            r1 = self._run_once(f"subdomains_osint:{dom}",
+                                ToolAction("subdomains_osint", {"domain": dom},
+                                           rationale="Gather passive subdomains from CT logs and OSINT aggregators"))
+            if r1 and r1.get("ok"):
+                d1 = r1["data"] or {}
+                subs_all.extend(d1.get("subdomains") or [])
+                for k, vs in (d1.get("provenance") or {}).items():
+                    prov.setdefault(k, []).extend(vs)
+            if tools_mod.container_running():
+                r2 = self._run_once(f"subfinder:{dom}",
+                                    ToolAction("subfinder", {"domain": dom},
+                                               rationale="Docker subfinder passive subdomain discovery"))
+                if r2 and r2.get("ok") and r2["data"].get("available"):
+                    sf = r2["data"].get("subdomains") or []
+                    subs_all.extend(sf)
+                    for s in sf:
+                        prov.setdefault(s, []).append("subfinder")
+            # Keep only in-scope subdomains
+            in_scope_subs = sorted({s for s in subs_all if self.scope.is_host_in_scope(s)[0]})
+            self.results["subdomains"] = {"subdomains": in_scope_subs, "provenance": prov}
+            self.memory.discovered_assets["subdomains"] = in_scope_subs
+            obs = self.analyst.ingest_subdomains(self.target, in_scope_subs, prov, self.graph)
+            for o in obs:
+                self._emit("RESULT", p, o, evidence_ref="subdomains")
+            return
+
+        if phase == AssessmentPhase.DNS_INTELLIGENCE:
+            if self.target.kind == "domain":
+                res = self._run_once(f"dns_records:{self.target.value}",
+                                     ToolAction("dns_records", {"host": self.target.value},
+                                                rationale="Inspect A/AAAA/MX/NS/TXT/DMARC/SPF posture"))
+                if res and res.get("ok"):
+                    self.results["dns"] = res["data"]
+                    obs = self.analyst.ingest_dns_and_resolution(
+                        self.target, self.results.get("resolution", {}).get("ips", []),
+                        res["data"], self.graph, self.memory, self.scope,
+                    )
+                    for o in obs:
+                        self._emit("OBSERVATION", p, o, evidence_ref="dns")
+            ips = (self.results.get("resolution", {}) or {}).get("ips", [])
+            if ips:
+                geo = self._run_once(f"asn_geo:{','.join(ips[:3])}",
+                                     ToolAction("asn_geo", {"ips": ips[:3]},
+                                                rationale="Enrich resolved IPs with ASN/hosting metadata"))
+                if geo and geo.get("ok"):
+                    self.results["asn_geo"] = geo["data"]
+            self._run_once(f"dorks:{self.target.value}",
+                           ToolAction("dorks_build", {"scope": self.target.registered_domain or self.target.value,
+                                                      "is_ip": self.target.is_ip},
+                                      rationale="Build targeted Google dork catalogue"))
+            return
+
+        if phase == AssessmentPhase.PORT_SERVICE_DISCOV:
+            if self.profile == "passive":
+                self._emit("DECISION", p, "Skipping active port scanning in passive mode.",
+                           rationale="Passive profile prohibits packets to target.")
+                return
+            ips = (self.results.get("resolution", {}) or {}).get("ips", [])
+            if not ips and self.target.is_ip:
+                ips = [self.target.value]
+            if not ips:
+                self._emit("DECISION", p, "No routable IP resolved; skipping port scan.",
+                           rationale="Target host did not resolve to an in-scope IP.")
+                return
+            portmap: dict[str, list[dict]] = dict(self.results.get("ports") or {})
+            for ip in ips[:3]:
+                if self._is_cancelled():
+                    break
+                r = self._run_once(f"port_scan:{ip}",
+                                   ToolAction("port_scan", {"ip": ip, "ports": self.ports},
+                                              rationale=f"Discover open TCP ports and banners on {ip}"))
+                if r and r.get("ok"):
+                    portmap[ip] = (r["data"] or {}).get("ports") or []
+            if tools_mod.container_running() and ips:
+                nm = self._run_once(f"nmap_safe:{ips[0]}",
+                                    ToolAction("nmap_safe", {"target": ips[0], "profile": "service"},
+                                               rationale="Service/version detection via Docker nmap"))
+                if nm and nm.get("ok") and nm["data"].get("available"):
+                    self.results.setdefault("tools", {})["nmap"] = nm["data"]
+                    for host in nm["data"].get("hosts") or []:
+                        hip = host.get("ip") or ips[0]
+                        merged = portmap.get(hip, [])
+                        seen_p = {x["port"] for x in merged}
+                        for hp in host.get("ports") or []:
+                            if hp.get("state") == "open" and hp.get("port") not in seen_p:
+                                merged.append({
+                                    "port": hp["port"],
+                                    "service": hp.get("service", "unknown"),
+                                    "banner": f"{hp.get('product', '')} {hp.get('version', '')}".strip(),
+                                })
+                        portmap[hip] = merged
+            self.results["ports"] = portmap
+            obs = self.analyst.ingest_ports(portmap, self.graph, self.memory)
+            for o in obs:
+                self._emit("RESULT", p, o, evidence_ref="ports")
+            return
+
+        if phase == AssessmentPhase.HTTP_PROBING:
+            if self.profile == "passive":
+                self._emit("DECISION", p, "Skipping HTTP probing in passive mode.")
+                return
+            http_all = list(self.results.get("http") or [])
+            # Probe explicit target URL or host
+            targets_to_probe = []
+            for t in self.targets:
+                if t.url:
+                    targets_to_probe.append({"url": t.url, "host": t.value})
+                else:
+                    targets_to_probe.append({"host": t.value})
+            # Adaptive: also probe any unprobed HTTP ports discovered in port scan
+            for pnode in self.graph.unprobed_http_ports()[:5]:
+                meta = pnode.get("meta") or {}
+                targets_to_probe.append({"host": meta.get("ip"), "port": meta.get("port")})
+
+            for item in targets_to_probe:
+                if self._is_cancelled():
+                    break
+                key = f"http_probe:{item.get('url') or item.get('host')}:{item.get('port', '')}"
+                r = self._run_once(key, ToolAction("http_probe", item,
+                                                   rationale="Fingerprint live HTTP service, headers, cookies, CORS, and forms"))
+                if r and r.get("ok"):
+                    http_all.extend((r["data"] or {}).get("http") or [])
+
+            if tools_mod.container_running():
+                subs = (self.results.get("subdomains") or {}).get("subdomains") or []
+                hx_targets = subs[:40] or [self.target.value]
+                hx = self._run_once(f"httpx:{self.target.value}",
+                                    ToolAction("httpx", {"targets": hx_targets},
+                                               rationale="Probe discovered subdomains with Docker httpx"))
+                if hx and hx.get("ok") and hx["data"].get("available"):
+                    self.results.setdefault("tools", {})["httpx"] = hx["data"].get("live") or []
+
+            self.results["http"] = http_all
+            obs = self.analyst.ingest_http(http_all, self.target, self.graph, self.memory, self.scope)
+            # TLS + robots/wellknown if live HTTP or HTTPS exists
+            live_ok = [h for h in http_all if not h.get("error") and h.get("status")]
+            if not live_ok:
+                self._emit("DECISION", p, "No live HTTP service responded; prioritizing DNS & network findings.",
+                           rationale="Adaptive skip of web-only phases when no HTTP service is reachable.")
+                return
+            tls_r = self._run_once(f"tls:{self.target.value}",
+                                   ToolAction("tls_inspect", {"host": self.target.value},
+                                              rationale="Inspect TLS certificate, protocol version, and cipher"))
+            if tls_r and tls_r.get("ok"):
+                self.results["tls"] = tls_r["data"]
+            rb_r = self._run_once(f"robots:{self.target.value}",
+                                  ToolAction("robots_wellknown", {"host": self.target.value},
+                                             rationale="Fetch robots.txt, sitemap, and security.txt"))
+            if rb_r and rb_r.get("ok"):
+                self.results["robots"] = rb_r["data"].get("robots", {})
+                self.results["wellknown"] = rb_r["data"].get("wellknown", {})
+            for o in obs:
+                self._emit("RESULT", p, o, evidence_ref="http")
+            return
+
+        if phase == AssessmentPhase.TECHNOLOGY_IDENTIFICATION:
+            live_ok = [h for h in (self.results.get("http") or []) if not h.get("error") and h.get("status")]
+            if not live_ok:
+                self._emit("DECISION", p, "No live HTTP service; skipping web technology identification.")
+                return
+            techs = dedupe([t for h in live_ok for t in (h.get("technologies") or [])])
+            if techs:
+                self._emit("OBSERVATION", p, f"Identified web technologies: {', '.join(techs[:12])}.",
+                           rationale="Technology stack guides content discovery and JS analysis.",
+                           evidence_ref="http_technologies")
+            # Execute AI analyst contextual check if available
+            ai_ctx = self.analyst.ai_analyze_context(self.memory, self.graph, self.results)
+            if ai_ctx.get("data") and not ai_ctx.get("error"):
+                for obs_text in (ai_ctx["data"].get("observations") or [])[:3]:
+                    self._emit("ANALYSIS", p, str(obs_text))
+                for rec in (ai_ctx["data"].get("recommended_tasks") or [])[:4]:
+                    if isinstance(rec, dict) and rec.get("action") in APPROVED_CAPABILITIES:
+                        self.memory.add_task(
+                            f"ai_rec:{rec['action']}:{self.target.value}",
+                            rec["action"], self.target.value,
+                            str(rec.get("reason", "AI analyst recommendation")),
+                            priority=int(rec.get("priority", 30)),
+                        )
+            return
+
+        if phase == AssessmentPhase.URL_ENDPOINT_DISCOV:
+            live_ok = [h for h in (self.results.get("http") or []) if not h.get("error") and h.get("status")]
+            if self.profile == "passive":
+                if self.target.kind == "domain":
+                    ui = self._run_once(f"url_intel_passive:{self.target.value}",
+                                        ToolAction("url_intel_passive",
+                                                   {"domain": self.target.registered_domain or self.target.value},
+                                                   rationale="Gather historical URLs passively without contacting target"))
+                    if ui and ui.get("ok"):
+                        self.results["url_intel"] = ui["data"]
+                return
+            if not live_ok:
+                self._emit("DECISION", p, "Skipping URL/content discovery because no live HTTP service exists.")
+                return
+
+            # Content discovery + OpenAPI inspection
+            cd = self._run_once(f"content:{self.target.value}",
+                                ToolAction("content_discovery", {"host": self.target.value},
+                                           rationale="Check curated sensitive files, configs, and API documentation"))
+            if cd and cd.get("ok"):
+                self.results["content"] = cd["data"]
+                for o in self.analyst.ingest_content(cd["data"], self.graph, self.memory, self.scope):
+                    self._emit("OBSERVATION", p, o, evidence_ref="content")
+
+            # Execute any newly queued OpenAPI inspections!
+            for task in list(self.memory.unresolved_tasks):
+                if task["action"] == "openapi_inspect":
+                    self.memory.pop_task(task["id"])
+                    oa = self._run_once(task["id"], ToolAction("openapi_inspect", {"url": task["target"]},
+                                                               rationale=task["reason"]))
+                    if oa and oa.get("ok"):
+                        self.results.setdefault("openapi", []).append(oa["data"])
+                        for o in self.analyst.ingest_openapi(oa["data"], self.graph, self.memory):
+                            self._emit("RESULT", p, o, evidence_ref="openapi")
+
+            # Katana + URL intel
+            crawl_urls = []
+            if tools_mod.container_running():
+                base_u = self.target.url or live_ok[0].get("final_url") or live_ok[0].get("url")
+                kat = self._run_once(f"katana:{base_u}",
+                                     ToolAction("katana", {"url": base_u},
+                                                rationale="Crawl live application and extract JS routes"))
+                if kat and kat.get("ok") and kat["data"].get("available"):
+                    self.results.setdefault("tools", {})["katana"] = kat["data"]
+                    crawl_urls = kat["data"].get("urls") or []
+            dom = self.target.registered_domain or self.target.value
+            ui = self._run_once(f"url_intel_active:{dom}",
+                                ToolAction("url_intel_active", {"domain": dom, "crawl_urls": crawl_urls},
+                                           rationale="Categorize discovered URLs into vulnerability test buckets"))
+            if ui and ui.get("ok"):
+                self.results["url_intel"] = ui["data"]
+            return
+
+        if phase == AssessmentPhase.JS_ANALYSIS:
+            if self.profile == "passive":
+                self._emit("DECISION", p, "Skipping live JS bundle download in passive mode.")
+                return
+            js_urls = list((self.results.get("url_intel") or {}).get("js_files") or [])
+            kat_js = ((self.results.get("tools") or {}).get("katana") or {}).get("js_files") or []
+            all_js = dedupe([u for u in js_urls + kat_js if self.scope.is_host_in_scope(u)[0]])
+            if not all_js:
+                self._emit("DECISION", p, "No JavaScript files discovered; skipping JS analysis.")
+                return
+            jr = self._run_once(f"js_analyze:{self.target.value}",
+                                ToolAction("js_analyze", {"js_urls": all_js[:40]},
+                                           rationale=f"Analyze {len(all_js)} JS file(s) for endpoints, outdated libs, and redacted secrets"))
+            if jr and jr.get("ok"):
+                ja = jr["data"]
+                self.results["jsanalyze"] = ja
+                if ja.get("secrets"):
+                    ja["nuclei_templates"] = nucleigen_mod.generate(ja["secrets"])
+                obs = self.analyst.ingest_urls_and_js(self.results.get("url_intel"), ja, self.graph, self.memory, self.scope)
+                for o in obs:
+                    self._emit("RESULT", p, o, evidence_ref="jsanalyze")
+            return
+
+        if phase == AssessmentPhase.VULN_CANDIDATE_IDENT:
+            # Parameter inventory + ingest url_intel if JS phase skipped
+            pm = self._run_once(f"param_inventory:{self.target.value}",
+                                ToolAction("param_inventory", {"results": self.results},
+                                           rationale="Consolidate discovered endpoints and input parameters"))
+            if pm and pm.get("ok"):
+                self.results["params"] = pm["data"]
+            if not self.results.get("jsanalyze") and self.results.get("url_intel"):
+                self.analyst.ingest_urls_and_js(self.results.get("url_intel"), None, self.graph, self.memory, self.scope)
+            # Also correlate versioned CVEs
+            cve_res = self._run_once(f"cve_correlate:{self.target.value}",
+                                     ToolAction("cve_correlate", {"results": self.results},
+                                                rationale="Correlate observed software/library versions with known CVEs"))
+            if cve_res and cve_res.get("ok"):
+                for f in (cve_res["data"] or {}).get("findings") or []:
+                    cid = "cand-" + f["fingerprint"]
+                    state = "confirmed" if f.get("confidence") == "confirmed" else (
+                        "needs_manual_verification" if f.get("confidence") == "needs-validation" else "candidate"
+                    )
+                    self.memory.upsert_candidate({**f, "id": cid, "state": state,
+                                                  "why_suspicious": f.get("evidence", "")})
+            # Queue validation tasks for actionable candidates
+            for cid, c in list(self.memory.candidates.items()):
+                if c["state"] == "candidate" and c.get("validation_method") in APPROVED_CAPABILITIES:
+                    self.memory.add_task(
+                        f"validate:{c['validation_method']}:{c['endpoint']}",
+                        c["validation_method"], c["endpoint"],
+                        f"Validate candidate: {c['title']}", priority=10,
+                    )
+            self._emit("ANALYSIS", p, f"Consolidated {len(self.memory.candidates)} vulnerability candidate(s)/observation(s) across attack graph.",
+                       evidence_ref="candidates")
+            return
+
+        if phase == AssessmentPhase.TARGETED_VULN_TESTING:
+            if self.profile == "passive":
+                self._emit("DECISION", p, "Passive mode: no active vulnerability testing executed.")
+                return
+
+            # Safe CORS verification runs in active_controlled or advanced_authorized
+            for task in list(self.memory.unresolved_tasks):
+                if task["action"] == "cors_validate":
+                    self.memory.pop_task(task["id"])
+                    cr = self._run_once(task["id"], ToolAction("cors_validate", {"url": task["target"]},
+                                                               rationale="Verify CORS origin reflection with controlled probe"))
+                    if cr and cr.get("ok"):
+                        cinfo = (cr["data"] or {}).get("cors") or {}
+                        cid = self.analyst._cid("CORS", task["target"], "cors")
+                        if cinfo.get("risk") in ("high", "medium"):
+                            self.memory.upsert_candidate({
+                                "id": cid,
+                                "state": "confirmed",
+                                "confidence": "confirmed",
+                                "evidence": cinfo.get("note", "CORS origin reflection confirmed"),
+                                "reproduction_steps": [f"Send GET {task['target']} with Origin: https://untrusted.example",
+                                                       f"Observe {cinfo.get('note', 'reflected origin')}"],
+                            })
+                        else:
+                            self.memory.upsert_candidate({
+                                "id": cid,
+                                "state": "false_positive",
+                                "false_positive_notes": "CORS re-verification did not reflect untrusted origin.",
+                            })
+
+            # Safe authz boundary check on OpenAPI routes
+            for task in list(self.memory.unresolved_tasks):
+                if task["action"] == "authz_boundary_check" and self.profile == "advanced_authorized":
+                    self.memory.pop_task(task["id"])
+                    routes = [rt for doc in (self.results.get("openapi") or []) for rt in (doc.get("routes") or [])]
+                    az = self._run_once(task["id"], ToolAction("authz_boundary_check",
+                                                               {"url": task["target"], "routes": routes,
+                                                                "identities": self.scope.test_identities},
+                                                               rationale="Check authentication & authorization boundaries on OpenAPI routes"))
+                    if az and az.get("ok"):
+                        for hit in (az["data"] or {}).get("findings") or []:
+                            cid = self.analyst._cid("API authorization", hit["url"], hit["title"])
+                            self.memory.upsert_candidate({
+                                "id": cid,
+                                "category": "API security",
+                                "title": hit["title"],
+                                "severity": hit["severity"],
+                                "confidence": "confirmed" if hit["confidence"] == "high" else "needs-validation",
+                                "state": "confirmed" if hit["confidence"] == "high" else "needs_manual_verification",
+                                "endpoint": hit["url"],
+                                "evidence": hit["evidence"],
+                                "remediation": "Enforce server-side authentication and role-based authorization on all sensitive routes.",
+                                "source": "authz_boundary_check",
+                            })
+
+            if self.profile != "advanced_authorized":
+                self._emit("DECISION", p,
+                           "Active controlled mode: skipping intrusive SQLi/XSS/traversal validation.",
+                           rationale="Switch to 'advanced_authorized' profile to run controlled validation probes.")
+                return
+
+            # Human approval gate for intrusive testing if configured
+            has_intrusive_work = bool(
+                (self.results.get("params") or {}).get("endpoints")
+                or any(c["state"] == "candidate" for c in self.memory.candidates.values())
+            )
+            if has_intrusive_work and self.scope.require_approval:
+                self._request_approval(
+                    action="controlled_vulnerability_validation",
+                    summary="Targeted non-destructive validation (SQLi, reflected XSS, path-traversal indicators)",
+                    targets=[self.target.value],
+                )
+                if not self._wait_for_approval():
+                    self._emit("DECISION", p, "Intrusive validation skipped (approval declined or cancelled).")
+                    return
+
+            # 1. SQLi validation via native recon/sqli.py
+            eps = (self.results.get("params") or {}).get("endpoints") or []
+            sqli_cands = sqli_mod.candidates(eps, max_params=12)
+            if sqli_cands:
+                sr = self._run_once(f"sqli_validate:{self.target.value}",
+                                    ToolAction("sqli_validate", {"targets": sqli_cands, "url": sqli_cands[0].url},
+                                               rationale=f"Run non-destructive SQLi differential validation on {len(sqli_cands)} parameter(s)"))
+                if sr and sr.get("ok"):
+                    for f in (sr["data"] or {}).get("findings") or []:
+                        cid = self.analyst._cid("SQL injection", f["url"], f["parameter"])
+                        self.memory.upsert_candidate({
+                            "id": cid,
+                            "category": "SQL injection",
+                            "title": f["title"],
+                            "severity": f["severity"],
+                            "confidence": f["confidence"],
+                            "state": "confirmed" if f["confidence"] == "confirmed" else "needs_manual_verification",
+                            "endpoint": f["url"],
+                            "parameter": f["parameter"],
+                            "method": f["method"],
+                            "validation_method": f["technique"],
+                            "evidence": f["evidence"],
+                            "request_evidence": f"{f['method']} {f['url']} param={f['parameter']} probe={f['payload']}",
+                            "response_evidence": f["evidence"],
+                            "reproduction_steps": [
+                                f"Send {f['method']} request to {f['url']} with baseline parameter '{f['parameter']}'",
+                                f"Compare response with differential probe '{f['payload']}' ({f['technique']})",
+                                f"Observe: {f['evidence']}",
+                            ],
+                            "description": f["description"],
+                            "remediation": f["remediation"],
+                            "source": "native-sqli",
+                        })
+
+            # 2. XSS validation
+            cats = (self.results.get("url_intel") or {}).get("categories") or {}
+            xss_urls = dedupe([x.get("url") if isinstance(x, dict) else x for x in (cats.get("xss") or [])])
+            xss_urls = [u for u in xss_urls if u]
+            if xss_urls:
+                xr = self._run_once(f"xss_validate:{self.target.value}",
+                                    ToolAction("xss_validate", {"urls": xss_urls},
+                                               rationale=f"Verify benign reflection behavior across {len(xss_urls)} XSS-bucket URL(s)"))
+                if xr and xr.get("ok"):
+                    for hit in (xr["data"] or {}).get("findings") or []:
+                        cid = self.analyst._cid("Cross-site scripting", hit["url"], hit["parameter"])
+                        if hit["confidence"] == "false_positive":
+                            self.memory.upsert_candidate({
+                                "id": cid, "state": "false_positive",
+                                "false_positive_notes": hit["evidence"],
+                            })
+                        else:
+                            self.memory.upsert_candidate({
+                                "id": cid,
+                                "category": "Cross-site scripting",
+                                "title": f"Unencoded HTML reflection in '{hit['parameter']}'",
+                                "severity": "high",
+                                "confidence": "high",
+                                "state": "confirmed",
+                                "endpoint": hit["url"],
+                                "parameter": hit["parameter"],
+                                "validation_method": "xss_validate",
+                                "evidence": hit["evidence"],
+                                "request_evidence": f"GET {hit['test_url']}",
+                                "response_evidence": hit["evidence"],
+                                "reproduction_steps": [f"Request {hit['test_url']}", f"Observe unencoded reflection in HTML ({hit['content_type']})"],
+                                "remediation": "Apply context-aware HTML output encoding and enforce Content-Security-Policy.",
+                                "source": "xss_validate",
+                            })
+
+            # 3. Path traversal / LFI indicator check
+            lfi_urls = dedupe([x.get("url") if isinstance(x, dict) else x for x in (cats.get("lfi") or [])])
+            lfi_urls = [u for u in lfi_urls if u]
+            if lfi_urls:
+                tr = self._run_once(f"traversal_check:{self.target.value}",
+                                    ToolAction("traversal_check", {"urls": lfi_urls},
+                                               rationale="Check LFI-bucket parameters for filesystem error indicators"))
+                if tr and tr.get("ok"):
+                    for hit in (tr["data"] or {}).get("findings") or []:
+                        cid = self.analyst._cid("Path traversal", hit["url"], hit["parameter"])
+                        self.memory.upsert_candidate({
+                            "id": cid,
+                            "category": "Path traversal",
+                            "title": f"Path traversal / file-include error indicator in '{hit['parameter']}'",
+                            "severity": "high",
+                            "confidence": "high",
+                            "state": "needs_manual_verification",
+                            "endpoint": hit["url"],
+                            "parameter": hit["parameter"],
+                            "validation_method": "traversal_check",
+                            "evidence": hit["evidence"],
+                            "request_evidence": f"GET {hit['test_url']}",
+                            "response_evidence": hit["evidence"],
+                            "remediation": "Validate file identifiers against an allow-list and avoid passing user input to filesystem APIs.",
+                            "source": "traversal_check",
+                        })
+
+            # 4. Docker nuclei / dalfox if available
+            if tools_mod.container_running():
+                base_u = self.target.url or f"https://{self.target.value}"
+                nr = self._run_once(f"nuclei:{base_u}",
+                                    ToolAction("nuclei_scan", {"url": base_u},
+                                               rationale="Run Docker nuclei template verification"))
+                if nr and nr.get("ok") and nr["data"].get("available"):
+                    self.results.setdefault("tools", {})["nuclei"] = nr["data"].get("findings") or []
+            return
+
+        if phase == AssessmentPhase.EVIDENCE_VALIDATION:
+            # Guardrail: no finding may remain 'confirmed' without non-empty evidence!
+            for cid, cand in self.memory.candidates.items():
+                if cand["state"] == "confirmed" and not (cand.get("evidence") or "").strip():
+                    cand["state"] = "needs_manual_verification"
+                    cand["confidence"] = "needs-validation"
+            self._emit("ANALYSIS", p, "Verified all confirmed findings carry supporting evidence.")
+            return
+
+        if phase == AssessmentPhase.FINDING_DEDUPLICATION:
+            self._sync_findings_into_results()
+            total = (self.results.get("assessment") or {}).get("total", 0)
+            self._emit("RESULT", p, f"Deduplicated and reconciled {total} finding(s) against project history.")
+            return
+
+        if phase == AssessmentPhase.RISK_ASSESSMENT:
+            assessment = self.results.get("assessment") or {}
+            for f in assessment.get("findings") or []:
+                f["cvss"] = cvss_mod.score_finding(f)
+            self._emit("ANALYSIS", p,
+                       "Generated CVSS 4.0 baseline scores from category profiles; review metric choices against evidence.")
+            return
+
+        if phase == AssessmentPhase.REPORT_GENERATION:
+            self.results["params"] = self.results.get("params") or params_mod.inventory(self.results)
+            self.results["inventory"] = inventory_mod.summary(self.results)
+            self.results["checklist"] = checklist_mod.coverage(self.results)
+            self._emit("RESULT", p, "Assessment deliverables prepared (HTML, PDF, JSON, CSV, Markdown).")
+            return
+
+    def _request_approval(self, action: str, summary: str, targets: list[str]) -> None:
+        with self._lock:
+            self._approval_event.clear()
+            self._approval_decision = None
+            self._pending_approval = {
+                "action": action,
+                "summary": summary,
+                "targets": targets,
+                "requested_at": datetime.now().strftime("%H:%M:%S"),
+            }
+            self.agent_state = AgentState.AWAITING_APPROVAL
+            self.status = "awaiting_approval"
+            self.progress = f"Awaiting approval: {action}"
+        self._emit("APPROVAL", self.phase.value, f"Approval requested: {summary}",
+                   rationale="Execution mode policy requires operator sign-off before intrusive testing.")
+        self._save_state()
+
+    def _wait_for_approval(self, timeout_s: float = 1800.0) -> bool:
+        deadline = time.time() + timeout_s
+        while not self._approval_event.is_set():
+            if self._is_cancelled() or time.time() > deadline:
+                return False
+            time.sleep(0.2)
+        return bool(self._approval_decision)
+
+    def _sync_findings_into_results(self) -> None:
+        base_assessment = findings_mod.build(self.results)
+        merged: dict[str, dict[str, Any]] = {f["fingerprint"]: f for f in base_assessment["findings"]}
+
+        for cid, cand in self.memory.candidates.items():
+            if cand["state"] == "false_positive":
+                # Suppress matching base finding if operator/validator marked false positive
+                fp_cand = findings_mod._fp(cand["category"], cand.get("asset", self.target.value), cand.get("endpoint", ""), cand.get("title", ""))
+                merged.pop(fp_cand, None)
+                continue
+            fp = findings_mod._fp(cand["category"], cand.get("asset", self.target.value), cand.get("endpoint", ""), cand.get("title", ""))
+            entry = {
+                "fingerprint": fp,
+                "candidate_id": cid,
+                "category": cand["category"],
+                "title": cand["title"],
+                "severity": cand["severity"],
+                "confidence": cand["confidence"],
+                "validation_status": cand["state"],
+                "asset": cand.get("asset") or self.target.value,
+                "endpoint": cand.get("endpoint") or "",
+                "evidence": cand.get("evidence") or "",
+                "request_evidence": cand.get("request_evidence") or "",
+                "response_evidence": cand.get("response_evidence") or "",
+                "reproduction_steps": cand.get("reproduction_steps") or [],
+                "description": cand.get("description") or cand.get("why_suspicious") or "",
+                "remediation": cand.get("remediation") or "",
+                "references": cand.get("references") or [],
+                "cve": cand.get("cve"),
+                "source": cand.get("source") or "autonomous",
+            }
+            entry["cvss"] = cvss_mod.score_finding(entry)
+            existing = merged.get(fp)
+            if not existing or findings_mod._stronger(entry, existing):
+                merged[fp] = entry
+
+        findings_list = sorted(
+            merged.values(),
+            key=lambda f: (-findings_mod.SEV_RANK.get(f["severity"], 0),
+                           -findings_mod.CONF_RANK.get(f.get("confidence", "needs-validation"), 0)),
+        )
+        for f in findings_list:
+            f.setdefault("cvss", cvss_mod.score_finding(f))
+            f.setdefault("validation_status", "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification")
+
+        counts = {s: 0 for s in findings_mod.SEV_RANK}
+        conf = {c: 0 for c in findings_mod.CONF_RANK}
+        for f in findings_list:
+            counts[f["severity"]] = counts.get(f["severity"], 0) + 1
+            conf[f.get("confidence", "needs-validation")] = conf.get(f.get("confidence", "needs-validation"), 0) + 1
+
+        hist = findings_store.reconcile(self.project_id, self.scan_id, findings_list)
+        self.results["assessment"] = {
+            "findings": findings_list,
+            "counts": counts,
+            "confidence_counts": conf,
+            "total": len(findings_list),
+            "status_counts": hist["status_counts"],
+            "resolved": hist["resolved"],
+        }
+
+    def _persist_scan(self) -> None:
+        if self.scan_id is None:
+            return
+        try:
+            a = self.results.get("assessment") or {}
+            summary = f"autonomous:{self.profile} · {a.get('total', 0)} findings · {self.recorder.count()} reqs"
+            store.finish_scan(self.scan_id, self.status, self.results, summary)
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"Could not persist autonomous scan: {exc}", "warn")

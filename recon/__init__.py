@@ -1,4 +1,4 @@
-"""ReconMaster — AI-assisted reconnaissance engine.
+"""Bountrex — AI-assisted security testing engine.
 
 A modular recon toolkit: passive OSINT (DNS, WHOIS, certificate transparency,
 ASN/GeoIP), light non-destructive active probing (ports, HTTP, TLS, security

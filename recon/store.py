@@ -61,6 +61,36 @@ def init_db():
                 results_json TEXT DEFAULT '{}'
             );
             CREATE INDEX IF NOT EXISTS idx_scans_project ON scans(project_id);
+            CREATE TABLE IF NOT EXISTS autonomous_assessments (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                scan_id          INTEGER REFERENCES scans(id) ON DELETE SET NULL,
+                target           TEXT NOT NULL,
+                profile          TEXT NOT NULL DEFAULT 'active_controlled',
+                state            TEXT NOT NULL DEFAULT 'idle',
+                phase            TEXT NOT NULL DEFAULT 'scope_validation',
+                scope_json       TEXT DEFAULT '{}',
+                plan_json        TEXT DEFAULT '{}',
+                memory_json      TEXT DEFAULT '{}',
+                graph_json       TEXT DEFAULT '{}',
+                approval_json    TEXT DEFAULT '{}',
+                created          TEXT NOT NULL,
+                updated          TEXT NOT NULL,
+                finished         TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_auto_project ON autonomous_assessments(project_id);
+            CREATE TABLE IF NOT EXISTS autonomous_events (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                assessment_id  INTEGER NOT NULL REFERENCES autonomous_assessments(id) ON DELETE CASCADE,
+                ts             TEXT NOT NULL,
+                kind           TEXT NOT NULL,
+                phase          TEXT NOT NULL,
+                summary        TEXT NOT NULL,
+                rationale      TEXT DEFAULT '',
+                tool           TEXT DEFAULT '',
+                evidence_ref   TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_auto_events ON autonomous_events(assessment_id);
             """
         )
 

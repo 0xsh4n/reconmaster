@@ -78,8 +78,32 @@ PROVIDERS = {
         "timeout": 180.0,
         "max_tokens": 1100,
     },
+    "token_router": {
+        "label": "Token Router (free models)",
+        "base_url": "https://api.tokenrouter.ai/v1",
+        "default_model": "anthropic/claude-3.5-haiku",
+        "models": ["anthropic/claude-3.5-haiku", "openai/gpt-4o-mini", "google/gemini-flash"],
+        "needs_key": True,
+        "key_env": "TOKEN_ROUTER_API_KEY",
+        "timeout": 120.0,
+        "max_tokens": 1100,
+    },
 }
 DEFAULT_PROVIDER = "deepseek"
+# Kept for backwards compatibility with earlier callers.
+DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
+PROMPT_VERSION = "2026.12.1"
+
+PROVIDERS["openai"] = {
+    "label": "OpenAI-compatible",
+    "base_url": "https://api.openai.com/v1",
+    "default_model": "gpt-4o-mini",
+    "models": ["gpt-4o-mini", "gpt-4o", "o3-mini"],
+    "needs_key": True,
+    "key_env": "OPENAI_API_KEY",
+    "timeout": 120.0,
+    "max_tokens": 1200,
+}
 # Kept for backwards compatibility with earlier callers.
 DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
 
@@ -213,6 +237,9 @@ def _redact(s: str) -> str:
     if len(s) <= 10:
         return s[:2] + "…"
     return f"{s[:4]}…{s[-4:]} ({len(s)} chars)"
+
+
+redact_secret = _redact
 
 
 # DeepSeek list prices, USD per 1M tokens (standard rate). These are published
@@ -630,3 +657,153 @@ def triage_js_secrets(
     triaged.extend(secrets[len(sample):])  # anything past the cap, unchanged
     result["triaged"] = triaged
     return result
+
+
+
+extract_json = _extract_json
+
+
+def _resolve_provider_cfg(provider: str, base_url: str | None) -> dict:
+    """Return provider config, supporting custom OpenAI-compatible endpoints."""
+    if provider in PROVIDERS:
+        return PROVIDERS[provider]
+    if base_url:
+        return {
+            "label": provider or "OpenAI-compatible",
+            "base_url": base_url,
+            "default_model": "gpt-4o-mini",
+            "models": [],
+            "needs_key": False,
+            "key_env": None,
+            "timeout": 120.0,
+            "max_tokens": 1100,
+        }
+    return PROVIDERS[DEFAULT_PROVIDER]
+
+
+def resolve_role_config(
+    role: str,
+    *,
+    default_provider: str = DEFAULT_PROVIDER,
+    default_model: str | None = None,
+    default_key: str | None = None,
+    default_base_url: str | None = None,
+    role_configs: dict | None = None,
+) -> dict:
+    """Resolve provider/model/key/base_url for a specific agent role.
+
+    Roles: 'planner', 'analysis', 'classifier'. Falls back to the primary
+    configured provider/model when a role override is empty.
+    """
+    ov = (role_configs or {}).get(role) or {}
+    provider = (ov.get("provider") or default_provider or DEFAULT_PROVIDER).strip()
+    cfg = _resolve_provider_cfg(provider, ov.get("base_url") or default_base_url)
+    model = (ov.get("model") or default_model or cfg["default_model"]).strip()
+    key = ov.get("api_key") if ov.get("api_key") is not None else default_key
+    base_url = (ov.get("base_url") or default_base_url or cfg["base_url"] or "").strip() or None
+    return {
+        "role": role,
+        "provider": provider,
+        "model": model,
+        "api_key": key,
+        "base_url": base_url,
+        "needs_key": bool(cfg.get("needs_key", True)),
+    }
+
+
+def structured_chat(
+    system: str,
+    user_payload: dict | str,
+    *,
+    role: str = "analysis",
+    provider: str = DEFAULT_PROVIDER,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    verify_tls: bool = True,
+    timeout: float | None = None,
+    max_tokens: int = 900,
+    required_keys: tuple[str, ...] = (),
+) -> dict:
+    """Execute a modular structured-JSON AI call for the autonomous agent.
+
+    Returns {'data': dict|list|None, 'raw': str, 'usage': dict|None,
+             'error': str|None, 'provider': str, 'model': str,
+             'role': str, 'prompt_version': str}.
+    """
+    cfg = _resolve_provider_cfg(provider, base_url)
+    resolved_model = (model or cfg["default_model"]).strip()
+    resolved_base = (base_url or cfg["base_url"]).rstrip("/")
+    out = {
+        "data": None,
+        "raw": "",
+        "usage": None,
+        "error": None,
+        "provider": provider,
+        "model": resolved_model,
+        "role": role,
+        "prompt_version": PROMPT_VERSION,
+    }
+    if cfg.get("needs_key") and not api_key:
+        out["error"] = f"No {cfg.get('label', provider)} API key provided."
+        return out
+    if not resolved_base:
+        out["error"] = f"No endpoint base URL configured for {provider}."
+        return out
+
+    if isinstance(user_payload, (dict, list)):
+        user_str = json.dumps(_prune(user_payload), separators=(",", ":"), default=str)
+    else:
+        user_str = str(user_payload or "")
+
+    if provider in PROVIDERS:
+        chat = _chat(
+            system, user_str, provider=provider, model=resolved_model,
+            api_key=api_key, base_url=resolved_base, verify_tls=verify_tls,
+            timeout=timeout or cfg.get("timeout", 60.0), max_tokens=max_tokens,
+        )
+    else:
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        payload = {
+            "model": resolved_model,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user_str}],
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        chat = {"content": "", "usage": None, "error": None}
+        try:
+            resp = requests.post(
+                resolved_base + "/chat/completions",
+                headers=headers, json=payload,
+                timeout=timeout or 60.0, verify=verify_tls,
+            )
+            if resp.status_code != 200:
+                chat["error"] = f"{provider} HTTP {resp.status_code}: {resp.text[:200]}"
+            else:
+                data = resp.json()
+                chat["content"] = _strip_reasoning(data["choices"][0]["message"]["content"])
+                chat["usage"] = _usage_summary(provider, resolved_model, data.get("usage"))
+        except Exception as exc:  # noqa: BLE001
+            chat["error"] = f"Request to {provider} failed: {exc}"
+
+    out["raw"] = chat.get("content", "")
+    out["usage"] = chat.get("usage")
+    if chat.get("error"):
+        out["error"] = chat["error"]
+        return out
+
+    parsed = _extract_json(out["raw"])
+    if parsed is None:
+        out["error"] = "AI returned non-JSON output."
+        return out
+    if required_keys and isinstance(parsed, dict):
+        missing = [k for k in required_keys if k not in parsed]
+        if missing:
+            out["error"] = f"AI JSON missing required keys: {', '.join(missing)}"
+            return out
+    out["data"] = parsed
+    return out

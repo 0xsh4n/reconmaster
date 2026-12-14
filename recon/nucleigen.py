@@ -66,12 +66,12 @@ def template_yaml(url: str, secrets: list[dict]) -> str | None:
     sev = _max_severity(secrets)
     h = hashlib.sha1(url.encode("utf-8")).hexdigest()[:10]
     lines = [
-        f"id: reconmaster-js-secret-{h}",
+        f"id: bountrex-js-secret-{h}",
         "info:",
         "  name: Secret material exposed in JavaScript",
-        "  author: reconmaster",
+        "  author: bountrex",
         f"  severity: {sev}",
-        "  tags: exposure,secret,js,reconmaster",
+        "  tags: exposure,secret,js,bountrex",
         f"  description: {_dq('Re-validates secret types exposed in a JS file: ' + ', '.join(types))}",
         "  metadata:",
         f"    source-url: {_dq(url)}",
@@ -111,7 +111,7 @@ def generate(secrets: list[dict]) -> list[dict]:
             continue
         types = _types_at(group)
         out.append({
-            "id": f"reconmaster-js-secret-{hashlib.sha1(url.encode()).hexdigest()[:10]}",
+            "id": f"bountrex-js-secret-{hashlib.sha1(url.encode()).hexdigest()[:10]}",
             "target": url,
             "severity": _max_severity(group),
             "types": types,

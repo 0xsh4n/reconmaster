@@ -1,4 +1,4 @@
-"""ReconMaster — AI-assisted recon platform (projects, workflows, traffic, logs).
+"""Bountrex — AI-assisted security testing platform (projects, workflows, traffic, logs).
 
 A project-based scanner with a tabbed web console:
   * Projects group scans (one engagement / client each), persisted in SQLite.
@@ -47,6 +47,7 @@ from recon import (__version__, accounts, appsettings, findings_store, methodolo
                    pwhash, secretbox, store, tools)
 from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
+from recon.autonomous_routes import register_autonomous_routes
 from recon import assets as assets_mod
 from recon import nmap as nmap_mod
 from recon import nse as nse_mod
@@ -54,6 +55,7 @@ from recon import localnet as localnet_mod
 from recon import netinventory
 from recon import exports
 from recon.report import build_html_report, build_markdown_report
+from recon.pdf_report import build_pdf_report
 from recon.traffic import TrafficRecorder
 from recon.utils import parse_targets
 from recon.workflows import meta as workflow_meta
@@ -297,6 +299,8 @@ def create_app():
                        targets=[t.value for t in targets],
                        warnings=parsed["warnings"], skipped=parsed["skipped"])
 
+    register_autonomous_routes(app, lock, state)
+
     @app.post("/api/stop")
     def stop():
         with lock:
@@ -518,10 +522,21 @@ def create_app():
         if not sc:
             abort(404)
         html_doc = build_html_report(sc["results"])
-        name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.html"
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}.html"
         # ?inline=1 opens it in a tab (for Print → Save as PDF); default downloads.
         inline = request.args.get("inline") == "1"
         return send_file(io.BytesIO(html_doc.encode("utf-8")), mimetype="text/html",
+                         as_attachment=not inline, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/report.pdf")
+    def report_pdf(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        pdf_bytes = build_pdf_report(sc["results"])
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}.pdf"
+        inline = request.args.get("inline") == "1"
+        return send_file(io.BytesIO(pdf_bytes), mimetype="application/pdf",
                          as_attachment=not inline, download_name=name)
 
     @app.get("/api/scans/<int:sid>/report.json")
@@ -530,7 +545,7 @@ def create_app():
         if not sc:
             abort(404)
         body = json.dumps(sc["results"], indent=2, default=str)
-        name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.json"
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}.json"
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
                          as_attachment=True, download_name=name)
 
@@ -554,7 +569,7 @@ def create_app():
         if not sc:
             abort(404)
         body = build_markdown_report(sc["results"])
-        name = f"reconmaster_{_safe(sc['results'].get('target', 'target'))}_{sid}.md"
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}.md"
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="text/markdown",
                          as_attachment=True, download_name=name)
 
@@ -573,7 +588,7 @@ def create_app():
         data = exports.bundle(sc["results"])
         tgt = _safe(sc["results"].get("target", "target"))
         return send_file(io.BytesIO(data), mimetype="application/zip",
-                         as_attachment=True, download_name=f"reconmaster_{tgt}_{sid}.zip")
+                         as_attachment=True, download_name=f"bountrex_{tgt}_{sid}.zip")
 
     @app.get("/api/scans/<int:sid>/inventory/<name>.csv")
     def inventory_csv(sid, name):
@@ -779,12 +794,12 @@ def _safe(s: str) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="ReconMaster recon platform")
+    ap = argparse.ArgumentParser(description="Bountrex autonomous security testing platform")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=7878)
     args = ap.parse_args()
     app = create_app()
-    print(f"\n  ReconMaster v{__version__}  →  http://{args.host}:{args.port}\n")
+    print(f"\n  Bountrex v{__version__}  →  http://{args.host}:{args.port}\n")
     print("  For AUTHORIZED security testing only.\n")
     app.run(host=args.host, port=args.port, threaded=True, debug=False)
 

@@ -14,7 +14,7 @@ import io
 import json
 import zipfile
 
-from . import inventory, report
+from . import inventory, pdf_report, report
 
 
 def findings_csv(results: dict) -> str:
@@ -51,6 +51,9 @@ def collect(results: dict) -> list[tuple[str, str, bytes]]:
             items.append((path, mime, text.encode("utf-8")))
 
     add("report.html", report.build_html_report(results), "text/html")
+    pdf_bytes = pdf_report.build_pdf_report(results)
+    if pdf_bytes:
+        items.append(("report.pdf", "application/pdf", pdf_bytes))
     add("report.md", report.build_markdown_report(results), "text/markdown")
     add("results.json", json.dumps(results, indent=2, default=str), "application/json")
 

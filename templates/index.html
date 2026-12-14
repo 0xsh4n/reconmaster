@@ -1,148 +1,266 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ReconMaster // recon platform</title>
+<html lang="en" data-theme="backtrack">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#080a0d">
+<meta name="description" content="Bountrex autonomous security testing workspace for authorized assessments.">
+<title>Bountrex | Autonomous Security Testing</title>
+<script>
+  (function () {
+    try {
+      var theme = localStorage.getItem("rm-theme");
+      if (theme === "light" || theme === "dark" || theme === "backtrack") {
+        document.documentElement.dataset.theme = theme;
+      }
+      var accent = localStorage.getItem("rm-accent");
+      if (accent) document.documentElement.style.setProperty("--accent", accent);
+    } catch (err) {
+      console.warn("Theme preference could not be read.", err);
+    }
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<a class="skip-link" href="#panels">Skip to workspace</a>
+
+<svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21h-4v-.08A1.7 1.7 0 0 0 9 19.36a1.7 1.7 0 0 0-1.87.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.04H3v-4h.08A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.64 1.7 1.7 0 0 0 10.04 3H14v.08A1.7 1.7 0 0 0 15 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.36 9 1.7 1.7 0 0 0 21 10.04V14h-.08A1.7 1.7 0 0 0 19.4 15Z"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4"/><path d="M8 12h10"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7.5 11 4.5 4.5L16.5 11"/><path d="M5 20h14"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5Z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3"/><path d="M12 6v3M12 15v3M6 12h3M15 12h3"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-assets" viewBox="0 0 24 24"><path d="m12 3 8 4.5-8 4.5-8-4.5Z"/><path d="m4 12 8 4.5 8-4.5"/><path d="m4 16.5 8 4.5 8-4.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.7 3 8 7 10 4-2 7-5.3 7-10V6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 7.5v4M6.8 15.8 10 12M17.2 15.8 14 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13.5 4-4"/><path d="M8.5 15.5 6 18a3.5 3.5 0 0 0 5 5l2.5-2.5"/><path d="M15.5 8.5 18 6a3.5 3.5 0 0 0-5-5l-2.5 2.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 3.5 5.5 3.5 8.5S14.5 18.5 12 20.5C9.5 18.5 8.5 15.5 8.5 12S9.5 6 12 3.5Z"/></symbol>
+  <symbol id="i-traffic" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M6 4h12a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6Z"/><path d="m18.5 15 .7 2.3 2.3.7-2.3.7-.7 2.3-.7-2.3-2.3-.7 2.3-.7Z"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4.5 4.5 0 0 0-6 5.8L3 17.8V21h3.2l5.5-5.5a4.5 4.5 0 0 0 5.8-6l-3 3-2.8-2.8Z"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></symbol>
+  <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M4 9h5V4M20 9h-5V4M15 20v-5h5M9 20v-5H4"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 5v6h-6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19Z"/><path d="M12 9v5M12 17.5v.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z"/></symbol>
+</svg>
+
 <div id="app" class="hidden">
-  <!-- ----------------------------------------------------------- sidebar -->
-  <aside class="sidebar">
-    <div class="brand">RECON<span>MASTER</span><small>v{{version}}</small></div>
-
-    <div class="side-sec">
-      <div class="shead">Projects <button class="mini" id="newproj">+ new</button></div>
-      <ul class="plist" id="projlist"><li class="muted small">loading…</li></ul>
+  <aside class="sidebar" id="sidebar" aria-label="Projects and scan history">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">B</span>
+      <span class="brand-name">BOUN<span>TREX</span></span>
+      <small class="brand-ver">v{{version}}</small>
     </div>
 
-    <div class="side-sec grow">
-      <div class="shead">Scan history <span id="scanhint" class="muted small"></span></div>
-      <ul class="slist" id="scanlist"><li class="muted small">Select a project.</li></ul>
+    <button class="cmd-trigger" id="cmdopen" type="button" aria-keyshortcuts="Control+K Meta+K">
+      <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
+      <span>Search workspace</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+
+    <div class="side-scroll">
+      <label class="side-filter" for="sidefilter">
+        <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
+        <input id="sidefilter" type="search" placeholder="Filter projects and scans" autocomplete="off">
+      </label>
+      <section class="side-sec" id="sec-projects">
+        <div class="shead">
+          <button class="sheadd" data-collapse="sec-projects" aria-expanded="true" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg> Projects
+          </button>
+          <button class="mini" id="newproj" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg> New
+          </button>
+        </div>
+        <ul class="plist" id="projlist"><li class="muted small">Loading projects...</li></ul>
+      </section>
+
+      <section class="side-sec grow" id="sec-scans">
+        <div class="shead">
+          <button class="sheadd" data-collapse="sec-scans" aria-expanded="true" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg> Scan history
+          </button>
+          <span id="scanhint" class="count" aria-live="polite"></span>
+        </div>
+        <ul class="slist" id="scanlist"><li class="muted small">Choose a project.</li></ul>
+      </section>
     </div>
 
-    <div class="side-foot">⚠ Authorized targets only.</div>
+    <div class="side-mobile" id="side-mobile">
+      <span class="side-who" id="side-who"></span>
+      <button class="mini" id="mob-settings" type="button" aria-label="Open settings">
+        <svg class="ico" aria-hidden="true"><use href="#i-settings"></use></svg> Settings
+      </button>
+      <button class="mini" id="mob-logout" type="button" aria-label="Sign out">
+        <svg class="ico" aria-hidden="true"><use href="#i-logout"></use></svg> Sign out
+      </button>
+    </div>
+
+    <div class="side-foot">
+      <svg class="ico" aria-hidden="true"><use href="#i-lock"></use></svg>
+      Authorized targets only
+    </div>
   </aside>
 
-  <!-- -------------------------------------------------------------- main -->
+  <div id="nav-scrim" class="nav-scrim" hidden></div>
+
   <main class="main">
-    <div class="topbar">
-      <div class="crumbs">
-        <span id="curproj" class="muted">No project selected</span>
-        <span id="curtarget" class="target"></span>
+    <h1 class="sr-only" id="page-h1">New scan</h1>
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn nav-toggle" id="navtoggle" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+          <svg class="ico" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+        <nav class="crumbs" aria-label="Breadcrumb">
+          <span class="crumb-root">Workspace</span>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span id="curproj" class="crumb-strong">No project selected</span>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span id="curtabcrumb" class="crumb-current">New scan</span>
+          <span id="curtarget" class="target"></span>
+        </nav>
       </div>
       <div class="topctl">
         <span id="userbar" class="userbar"></span>
-        <button class="btn ghost small" id="themebtn" title="Cycle theme (light / dark / backtrack)">◐ Theme</button>
-        <span id="statuspill" class="pill">idle</span>
-        <button class="btn ghost small" id="dlhtml" disabled>⬇ HTML</button>
-        <button class="btn ghost small" id="dljson" disabled>⬇ JSON</button>
-        <button class="btn stop small" id="stopbtn" disabled>■ Stop</button>
+        <span id="statuspill" class="pill status-idle"><span class="status-dot" aria-hidden="true"></span><span id="statuslabel">Idle</span></span>
+        <div class="top-actions">
+          <button class="icon-btn" id="themebtn" type="button" title="Cycle theme" aria-label="Cycle theme">
+            <svg class="ico" aria-hidden="true"><use href="#i-sun"></use></svg>
+          </button>
+          <button class="icon-btn" id="dlhtml" type="button" title="Download HTML report" aria-label="Download HTML report" disabled>
+            <svg class="ico" aria-hidden="true"><use href="#i-file"></use></svg>
+          </button>
+          <button class="icon-btn" id="dljson" type="button" title="Download JSON report" aria-label="Download JSON report" disabled>
+            <svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>
+          </button>
+          <button class="btn stop small" id="stopbtn" type="button" disabled>
+            <svg class="ico" aria-hidden="true"><use href="#i-stop"></use></svg> Stop
+          </button>
+        </div>
       </div>
-    </div>
+    </header>
 
-    <nav class="tabs" id="tabs">
-      <button data-tab="scan" class="active">New Scan</button>
-      <button data-tab="overview">Overview</button>
-      <button data-tab="assets">Assets <span class="badge" id="b-assets">0</span></button>
-      <button data-tab="vulns">Vulnerabilities <span class="badge" id="b-vulns">0</span></button>
-      <button data-tab="network">Network</button>
-      <button data-tab="checklist">Checklist <span class="badge" id="b-checklist">0</span></button>
-      <button data-tab="urls">URLs <span class="badge" id="b-urls">0</span></button>
-      <button data-tab="dorks">Dorks</button>
-      <button data-tab="traffic">Traffic <span class="badge" id="b-traffic">0</span></button>
-      <button data-tab="exec">Exec <span class="badge" id="b-exec">0</span></button>
-      <button data-tab="logs">Logs</button>
-      <button data-tab="ai">AI</button>
-      <button data-tab="tools">Tools</button>
-      <button data-tab="export">Export</button>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Workspace sections">
+      <button data-tab="scan" role="tab" aria-selected="true">New scan</button>
+      <button data-tab="autonomous" role="tab" aria-selected="false">Autonomous</button>
+      <button data-tab="overview" role="tab" aria-selected="false">Overview</button>
+      <button data-tab="assets" role="tab" aria-selected="false">Assets <span class="badge" id="b-assets">0</span></button>
+      <button data-tab="vulns" role="tab" aria-selected="false">Vulnerabilities <span class="badge" id="b-vulns">0</span></button>
+      <button data-tab="network" role="tab" aria-selected="false">Network</button>
+      <button data-tab="checklist" role="tab" aria-selected="false">Checklist <span class="badge" id="b-checklist">0</span></button>
+      <button data-tab="urls" role="tab" aria-selected="false">URLs <span class="badge" id="b-urls">0</span></button>
+      <button data-tab="dorks" role="tab" aria-selected="false">Dorks</button>
+      <button data-tab="traffic" role="tab" aria-selected="false">Traffic <span class="badge" id="b-traffic">0</span></button>
+      <button data-tab="exec" role="tab" aria-selected="false">Terminal <span class="badge" id="b-exec">0</span></button>
+      <button data-tab="logs" role="tab" aria-selected="false">Logs</button>
+      <button data-tab="ai" role="tab" aria-selected="false">AI</button>
+      <button data-tab="tools" role="tab" aria-selected="false">Toolbox</button>
+      <button data-tab="export" role="tab" aria-selected="false">Reports</button>
     </nav>
 
-    <section class="panels">
-      <!-- NEW SCAN -->
-      <div class="tabpanel" id="tab-scan">
+    <section class="panels" id="panels" tabindex="-1">
+      <div class="tabpanel" id="tab-scan" role="tabpanel" aria-label="New scan">
         <div class="scan-grid">
           <div class="card">
-            <h3>Target & workflow</h3>
-            <label>Authorized targets <span class="muted small">— domain, IP, CIDR or URL; one per line or comma-separated</span></label>
-            <textarea id="f-target" rows="2" placeholder="example.com&#10;192.0.2.10&#10;203.0.113.0/28&#10;https://app.example.com/login" autocomplete="off" spellcheck="false"></textarea>
-            <label class="chk" style="margin-top:8px"><input type="checkbox" id="f-allowpriv"> Include private / internal ranges <span class="muted small">— authorized labs only</span></label>
-            <label style="margin-top:12px">Workflow</label>
+            <h2>Target and workflow</h2>
+            <label for="f-target">Authorized targets <span class="muted small">Domain, host, IP, CIDR or URL. One per line.</span></label>
+            <textarea id="f-target" rows="4" placeholder="example.com&#10;192.0.2.10&#10;203.0.113.0/28&#10;https://app.example.com/login" autocomplete="off" spellcheck="false"></textarea>
+            <label class="chk" style="margin-top:8px"><input type="checkbox" id="f-allowpriv"> Include private and internal ranges <span class="muted small">only if you are authorized to test them</span></label>
+            <label for="f-workflow" style="margin-top:12px">Workflow</label>
             <select id="f-workflow"></select>
             <div id="wf-desc" class="muted small" style="margin:6px 0 2px"></div>
-            <label style="margin-top:14px">Modules <span class="muted small">— full control</span></label>
+            <label style="margin-top:14px">Modules</label>
+            <div class="muted small" style="margin:0 0 6px">Unchecked modules are skipped.</div>
             <div id="modgrid" class="modgrid"></div>
             <div class="row" style="margin-top:12px">
-              <div><label>Ports (active)</label><input id="f-ports" placeholder="default common set" autocomplete="off"></div>
+              <div><label for="f-ports">Ports (active)</label><input id="f-ports" placeholder="Common port set" autocomplete="off"></div>
               <div class="chkwrap"><label>&nbsp;</label>
-                <label class="chk"><input type="checkbox" id="f-verify"> Verify TLS certs</label></div>
+                <label class="chk"><input type="checkbox" id="f-verify"> Verify TLS certificates</label></div>
             </div>
-            <label for="f-rate">Target request rate (requests/sec)</label>
+            <label for="f-rate">Target request rate (requests per second)</label>
             <input id="f-rate" type="number" min="1" max="20" step="1" value="2">
-            <div class="muted small">Limits URL checks, Subfinder, httpx, and katana; lowers gau workers too. Reduce it if a target returns 429.</div>
+            <div class="muted small">Applies to URL checks, Subfinder, httpx and katana. Lower it if a target returns 429.</div>
           </div>
 
           <div class="card">
-            <h3>AI analyst</h3>
-            <label>Provider</label>
+            <h2>AI analysis</h2>
+            <label for="f-provider">Provider</label>
             <select id="f-provider"></select>
-            <div id="keyrow"><label id="keylabel">API key</label>
+            <div id="keyrow"><label id="keylabel" for="f-key">API key</label>
               <input type="password" id="f-key" placeholder="sk-..." autocomplete="off"></div>
-            <label>Model</label>
+            <label for="f-model">Model</label>
             <input id="f-model" list="model-options" autocomplete="off">
             <datalist id="model-options"></datalist>
             <div id="modelhint" class="muted small" style="margin-top:4px"></div>
-            <details class="adv"><summary>Endpoint & TLS</summary>
-              <label>Endpoint base URL (override)</label>
-              <input id="f-baseurl" placeholder="provider default" autocomplete="off">
+            <details class="adv"><summary>Endpoint and TLS</summary>
+              <label for="f-baseurl">Endpoint base URL (override)</label>
+              <input id="f-baseurl" placeholder="Provider default" autocomplete="off">
               <label class="chk" style="margin-top:10px"><input type="checkbox" id="f-insecure"> Allow insecure TLS for AI calls</label>
             </details>
             <div id="aihint" class="muted small" style="margin-top:9px"></div>
 
             <div class="runbar">
-              <button class="btn run" id="runbtn">▶ Run recon</button>
+              <button class="btn run" id="runbtn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg> Start scan</button>
             </div>
-            <div id="scanmsg" class="warn small"></div>
+            <div id="scanmsg" class="warn small" role="status"></div>
           </div>
         </div>
-        <p class="disc">Passive-first &amp; non-destructive. Active modules send requests to the target — only run against assets you are authorized to test.</p>
+        <p class="disc">Passive modules run first. Active modules send requests to the target. Only scan assets you are authorized to test.</p>
       </div>
 
-      <!-- OVERVIEW -->
-      <div class="tabpanel hidden" id="tab-overview"><div class="empty">No scan loaded. Start one, or pick a scan from history.</div></div>
-
-      <div class="tabpanel hidden" id="tab-assets"><div class="empty">Open a scan to browse its assets.</div></div>
-      <!-- VULNERABILITIES -->
-      <div class="tabpanel hidden" id="tab-vulns"><div class="empty">Run a scan to see the evidence-driven vulnerability assessment.</div></div>
-
-      <div class="tabpanel hidden" id="tab-network"><div class="empty">Select a project to run network scans.</div></div>
-      <!-- CHECKLIST -->
-      <div class="tabpanel hidden" id="tab-checklist"><div class="empty">Run a scan to see 94-item recon-checklist coverage + deliverable inventories.</div></div>
-      <!-- URLS -->
-      <div class="tabpanel hidden" id="tab-urls"><div class="empty">No URL intel yet (enable URL intel + Search).</div></div>
-      <!-- DORKS -->
-      <div class="tabpanel hidden" id="tab-dorks"><div class="empty">No dorks yet.</div></div>
-      <!-- TRAFFIC -->
-      <div class="tabpanel hidden" id="tab-traffic"><div class="empty">No traffic captured yet.</div></div>
-      <!-- LOGS -->
-      <!-- EXEC (live Docker command execution) -->
-      <div class="tabpanel hidden" id="tab-exec"><div class="empty">External tool commands (Docker toolbox) appear here live as they run.</div></div>
-      <div class="tabpanel hidden" id="tab-logs"><div class="empty">No log output yet.</div></div>
-      <!-- AI -->
-      <div class="tabpanel hidden" id="tab-ai"><div class="empty">AI analysis will appear here.</div></div>
-      <!-- TOOLS -->
-      <div class="tabpanel hidden" id="tab-tools"><div class="empty">Loading toolbox…</div></div>
-      <!-- EXPORT -->
-      <div class="tabpanel hidden" id="tab-export"><div class="empty">Finish a scan to export its report and data.</div></div>
+      <div class="tabpanel hidden" id="tab-autonomous" role="tabpanel" aria-label="Autonomous Pentester"><div class="empty"><strong>Autonomous Pentester</strong><p>Select a project to configure and run an autonomous assessment.</p></div></div>
+      <div class="tabpanel hidden" id="tab-overview" role="tabpanel" aria-label="Overview"><div class="empty"><strong>No scan loaded</strong><p>Start a scan or open one from scan history.</p></div></div>
+      <div class="tabpanel hidden" id="tab-assets" role="tabpanel" aria-label="Assets"><div class="empty"><strong>No scan loaded</strong><p>Open a scan to browse its assets.</p></div></div>
+      <div class="tabpanel hidden" id="tab-vulns" role="tabpanel" aria-label="Vulnerabilities"><div class="empty"><strong>No scan loaded</strong><p>Run a scan to build the evidence-based vulnerability assessment.</p></div></div>
+      <div class="tabpanel hidden" id="tab-network" role="tabpanel" aria-label="Network"><div class="empty"><strong>No project selected</strong><p>Choose a project to run network scans.</p></div></div>
+      <div class="tabpanel hidden" id="tab-checklist" role="tabpanel" aria-label="Checklist"><div class="empty"><strong>No scan loaded</strong><p>Run a scan to see checklist coverage and deliverable inventories.</p></div></div>
+      <div class="tabpanel hidden" id="tab-urls" role="tabpanel" aria-label="URLs"><div class="empty"><strong>No URL intel collected</strong><p>Enable URL intel, JavaScript analysis, content discovery or search modules.</p></div></div>
+      <div class="tabpanel hidden" id="tab-dorks" role="tabpanel" aria-label="Dorks"><div class="empty"><strong>No dorks collected</strong><p>Enable the Dorks module in a new scan.</p></div></div>
+      <div class="tabpanel hidden" id="tab-traffic" role="tabpanel" aria-label="Traffic"><div class="empty"><strong>No HTTP traffic captured</strong><p>Traffic appears here as the scan makes requests.</p></div></div>
+      <div class="tabpanel hidden" id="tab-exec" role="tabpanel" aria-label="Terminal"><div class="empty"><strong>No commands recorded</strong><p>Docker toolbox commands appear here as they run.</p></div></div>
+      <div class="tabpanel hidden" id="tab-logs" role="tabpanel" aria-label="Logs"><div class="empty"><strong>No log output</strong><p>Phase and event logs appear here during a scan.</p></div></div>
+      <div class="tabpanel hidden" id="tab-ai" role="tabpanel" aria-label="AI analysis"><div class="empty"><strong>No AI analysis</strong><p>Enable the AI analysis module and configure a provider.</p></div></div>
+      <div class="tabpanel hidden" id="tab-tools" role="tabpanel" aria-label="Toolbox"><div class="empty"><strong>Loading toolbox</strong><p>Checking Docker and installed tools.</p></div></div>
+      <div class="tabpanel hidden" id="tab-export" role="tabpanel" aria-label="Reports"><div class="empty"><strong>No report available</strong><p>Finish a scan to export its report and data.</p></div></div>
     </section>
   </main>
 </div>
 
-<!-- auth gate: first-run admin setup / login -->
-<div id="authwrap" class="overlay hidden">
+<div id="authwrap" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
   <form id="auth-form" class="authcard">
-    <div class="authbrand">RECON<span>MASTER</span></div>
+    <div class="authbrand">BOUN<span>TREX</span></div>
     <h2 id="auth-title">Sign in</h2>
     <p id="auth-sub" class="muted small"></p>
     <label for="auth-user">Username</label>
@@ -154,21 +272,19 @@
       <input id="auth-confirm" type="password" autocomplete="new-password">
     </div>
     <button type="submit" id="auth-submit" class="btn primary authsubmit">Sign in</button>
-    <div id="auth-msg" class="warn small authmsg"></div>
-    <p class="muted small authfoot">⚠ For authorized security testing only.</p>
+    <div id="auth-msg" class="warn small authmsg" role="alert"></div>
+    <p class="muted small authfoot">Authorized security testing only.</p>
   </form>
 </div>
 
-<!-- settings overlay (built by settings.js) -->
-<div id="settingswrap" class="overlay hidden"></div>
+<div id="settingswrap" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Settings"></div>
 
-<!-- new-project modal (native dialog: focus-trapped, Esc to close) -->
-<dialog id="newproj-dialog" class="modal">
+<dialog id="newproj-dialog" class="modal" aria-labelledby="newproj-title">
   <form id="newproj-form">
-    <h3>New project</h3>
+    <h2 id="newproj-title">New project</h2>
     <label for="newproj-name">Project name</label>
-    <input id="newproj-name" name="name" placeholder="acme-bugbounty" autocomplete="off" required>
-    <p class="muted small" style="margin:6px 0 0">Groups scans under one target engagement.</p>
+    <input id="newproj-name" name="name" placeholder="acme-bug-bounty" autocomplete="off" required>
+    <p class="muted small" style="margin:6px 0 0">Projects group scans under one engagement.</p>
     <div class="modal-actions">
       <button type="button" class="btn ghost" id="newproj-cancel">Cancel</button>
       <button type="submit" class="btn primary" id="newproj-create">Create project</button>
@@ -176,6 +292,25 @@
   </form>
 </dialog>
 
+<dialog id="cmdk" class="cmdk" aria-label="Search workspace">
+  <div class="cmdk-box">
+    <div class="cmdk-input">
+      <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input id="cmdk-input" type="text" placeholder="Search projects, scans, assets, findings and pages" autocomplete="off" spellcheck="false" aria-controls="cmdk-results" aria-autocomplete="list">
+      <kbd>Esc</kbd>
+    </div>
+    <div id="cmdk-results" class="cmdk-results" role="listbox" aria-label="Search results"></div>
+    <div class="cmdk-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+      <span><kbd>Enter</kbd> open</span>
+      <span><kbd>Ctrl K</kbd> close</span>
+    </div>
+  </div>
+</dialog>
+
+<div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
 <script src="/static/app.js"></script>
 <script src="/static/settings.js"></script>
-</body></html>
+</body>
+</html>

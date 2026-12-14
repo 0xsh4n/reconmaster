@@ -117,7 +117,22 @@ def gather(domain: str, cap: int = 6000, timeout: float = 30.0, session=None,
         domain, cap=cap, timeout=timeout, session=session)
     otx = otx_urls(domain, cap=min(cap, 2000), timeout=timeout, session=session)
     katana = crawl_urls or []
-    allu = dedupe([u for u in (wb + otx + katana) if u.lower().startswith("http")])
+    expected_host = (urlparse(domain if "://" in domain else "//" + domain).hostname or "").lower().rstrip(".")
+
+    def in_domain(url: str) -> bool:
+        try:
+            parsed = urlparse(url)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            return bool(host and expected_host and
+                        (host == expected_host or host.endswith("." + expected_host)))
+        except (TypeError, ValueError):
+            return False
+
+    # Historical feeds and crawlers can include third-party links. Keep them
+    # out of active probes and downstream endpoint testing.
+    allu = dedupe([u for u in (wb + otx + katana)
+                   if isinstance(u, str) and u.lower().startswith(("http://", "https://"))
+                   and in_domain(u)])
     source_key = historical_source if historical_urls else "wayback"
     return {"urls": allu[:cap], "sources": {
         source_key: len(wb), "otx": len(otx), "katana": len(katana)}}

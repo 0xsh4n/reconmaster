@@ -1,4 +1,4 @@
-# ReconMaster
+# Bountrex
 
 **An AI-assisted recon platform with a web console.** Organise work into
 **projects**, drive each scan with a **workflow** (full control over which
@@ -124,6 +124,18 @@ and every API route and report download is protected. Passwords are hashed with
 Set `RECONMASTER_SECRET_KEY` to supply the encryption key via the environment
 instead of the key file, and `RECONMASTER_DB` to point at a different database.
 
+### Autonomous engagement scope
+
+The Autonomous tab accepts HackerOne program URLs and Bugcrowd engagement URLs.
+Add the corresponding read-only platform API credentials under **Settings → API
+Integrations**. The app fetches and displays the published in-scope assets,
+out-of-scope assets, and available exclusions, then fetches scope again when the
+assessment starts. The platform scope is stored with the assessment so a resume
+keeps the same boundaries. Unsupported asset types are shown for review and are
+not automatically scanned. Docker-backed registered tools are used when Docker
+is available; the autonomous workflow defaults to active controlled checks and
+requires operator approval before intrusive validation.
+
 ---
 
 ## What it does
@@ -216,7 +228,7 @@ three back-ends — pick one in the **AI provider** dropdown:
 
 DeepSeek's current catalogue is `deepseek-flash` (V4.1-Flash — fast + cheap,
 the default here) and `deepseek-v4-pro`; the model field offers these as a
-picklist. These models default to *thinking* mode, which ReconMaster disables so
+picklist. These models default to *thinking* mode, which Bountrex disables so
 the report stays tight and inexpensive.
 
 For the cloud providers, supply the key any of three ways (checked in order):
@@ -244,7 +256,7 @@ Pick **Ollama — local** in the dropdown and run a scan. Any Ollama model works
 just type its name in the **Model** field. A remote Ollama host? Put its URL in
 **Endpoint & TLS → Endpoint base URL** (e.g. `http://192.168.1.50:11434/v1`).
 
-ReconMaster calls Ollama's **native** API with reasoning disabled (`think:false`)
+Bountrex calls Ollama's **native** API with reasoning disabled (`think:false`)
 and keeps the model loaded for 30 min, so later scans skip the load.
 
 **Model choice depends on your hardware:**
@@ -378,7 +390,7 @@ authorized assets:
 
 ## Self-training methodology
 
-When a scan finishes — and when the program stops — ReconMaster folds the result
+When a scan finishes — and when the program stops — Bountrex folds the result
 into **`methodology.json`**: it tracks, per module, how often it actually
 produced something (its *yield rate*), aggregates recurring signals (common open
 ports, technologies, which vuln-param classes show up), and rebuilds a
@@ -390,7 +402,7 @@ target. Think of it as the tool learning from your engagements. See it on the
 
 If HTTPS on your machine is intercepted by AV or a corporate proxy, Python's
 default CA bundle doesn't trust the interception root and cloud API calls fail
-with `CERTIFICATE_VERIFY_FAILED`. ReconMaster uses **`truststore`** to trust the
+with `CERTIFICATE_VERIFY_FAILED`. Bountrex uses **`truststore`** to trust the
 **OS certificate store** (where that root is installed), which fixes it with no
 loss of security. If it still fails, tick **AI endpoint & TLS → Allow insecure
 TLS for AI calls** as a fallback.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ReconMaster launcher for Linux / macOS (Kali-friendly) — mirrors run.bat.
+# Bountrex launcher for Linux / macOS (Kali-friendly) — mirrors run.bat.
 # Always runs from this script's own directory, so the `recon` package is on the
 # import path and you never hit "ModuleNotFoundError: No module named 'recon'",
 # no matter where you call it from.

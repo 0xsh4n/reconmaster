@@ -1,4 +1,4 @@
-# Optional DEVELOPER tooling — NOT needed to run ReconMaster.
+# Optional developer tooling — not needed to run Bountrex.
 # The app and the built-in pre-commit secret guard (scripts/secret_scan.py,
 # installed via scripts/install-hooks.*) need nothing beyond requirements.txt;
 # the scanner is pure standard library.

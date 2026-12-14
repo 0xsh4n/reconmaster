@@ -274,6 +274,6 @@ def dedupe(seq):
 
 
 DEFAULT_UA = (
-    "ReconMaster/1.0 (+authorized security testing; "
-    "https://github.com/local/reconmaster)"
+    "Bountrex/1.0 (+authorized security testing; "
+    "https://github.com/0xsh4n/reconmaster)"
 )

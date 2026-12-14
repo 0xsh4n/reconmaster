@@ -1,4 +1,9 @@
-"""Report rendering — a minimal Markdown converter plus a standalone HTML report."""
+"""Consultancy-grade security assessment report engine (HTML, Markdown, shared model).
+
+Produces white-background, print-ready penetration testing deliverables modeled
+after enterprise security consulting reports. All claims are strictly backed by
+collected assessment evidence; secrets are never echoed in the clear.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +11,20 @@ import html
 import json
 import re
 from datetime import datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+from . import cvss as cvss_mod
+from . import toolregistry
+from .ai import redact_secret
+
+
+_SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+_VULN_SEVS = ("critical", "high", "medium", "low")
 
 
 # --------------------------------------------------------------------------- #
-# Tiny, safe Markdown -> HTML  (escapes first, then adds a small tag subset)
+# Minimal safe Markdown -> HTML helper
 # --------------------------------------------------------------------------- #
 def md_to_html(text: str) -> str:
     if not text:
@@ -85,7 +100,6 @@ def _inline(text: str) -> str:
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
-    # [label](http...) — only http/https links survive.
     text = re.sub(
         r"\[([^\]]+)\]\((https?://[^\s)]+)\)",
         r'<a href="\2" target="_blank" rel="noopener">\1</a>',
@@ -95,46 +109,244 @@ def _inline(text: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Standalone HTML report
+# Shared evidence-driven report data model (used by HTML, PDF, and Markdown)
 # --------------------------------------------------------------------------- #
-def build_html_report(results: dict) -> str:
-    t = results.get("target", "target")
-    generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    ai = results.get("ai", {}) or {}
-    ai_html = md_to_html(ai.get("markdown", "")) if ai.get("markdown") else (
-        f'<p class="muted">AI analysis unavailable: {html.escape(str(ai.get("error") or "not run"))}</p>'
+def _posture_line(counts: dict, total: int) -> str:
+    """One factual sentence derived from counts — never a fabricated verdict."""
+    crit, high = counts.get("critical", 0), counts.get("high", 0)
+    med = counts.get("medium", 0)
+    if crit:
+        return (
+            f"{crit} critical and {high} high-severity finding(s) require prompt remediation."
+        )
+    if high:
+        return f"{high} high-severity finding(s) should be prioritized for remediation."
+    if med:
+        return f"No critical or high-severity issues were identified; {med} medium-severity item(s) warrant attention."
+    if total:
+        return "Only low-severity or informational observations were identified."
+    return "No security findings were produced from the collected assessment evidence."
+
+
+def _derive_impact(f: dict) -> str:
+    """Concise, non-exaggerated technical security impact derived from category & evidence."""
+    cat = (f.get("category") or "").lower()
+    if "sql" in cat:
+        return "Unsanitized input reaches database query execution, creating risk of unauthorized data disclosure or query manipulation."
+    if "cross-site" in cat or "xss" in cat:
+        return "Unencoded user input rendered in an HTML response can allow arbitrary client-side script execution in victim browsers."
+    if "cors" in cat:
+        return "Arbitrary origin reflection with credentials permits untrusted third-party origins to issue authenticated cross-origin reads."
+    if "sensitive file" in cat or "environment" in cat or "secret" in cat:
+        return "Publicly accessible configuration files or client-side credentials expose internal secrets or service parameters."
+    if "api" in cat:
+        return "Missing authentication or overly permissive API exposure increases unauthorized access to application operations."
+    if "tls" in cat:
+        return "Weak or expired TLS configuration reduces transport confidentiality and integrity guarantees."
+    if "exposed service" in cat:
+        return "Network-accessible management or datastore services increase attack surface if not restricted by network ACLs and authentication."
+    if "cookie" in cat:
+        return "Cookies missing Secure, HttpOnly, or SameSite attributes increase exposure to interception or cross-site attacks."
+    if "security headers" in cat:
+        return "Absence of defense-in-depth HTTP headers reduces browser-side mitigation against framing, MIME sniffing, or script injection."
+    return "Observed behavior deviates from standard security hardening baselines and warrants review against application requirements."
+
+
+def _derive_repro(f: dict) -> list[str]:
+    if f.get("reproduction_steps"):
+        return [str(x) for x in f["reproduction_steps"]]
+    if f.get("request_evidence"):
+        steps = [str(f["request_evidence"])]
+        if f.get("response_evidence"):
+            steps.append(f"Observed response: {f['response_evidence']}")
+        return steps
+    ep = f.get("endpoint") or f.get("asset") or ""
+    ev = f.get("evidence") or ""
+    if ep and ev:
+        return [f"Inspect target endpoint/service: {ep}", f"Observed evidence: {ev}"]
+    return []
+
+
+def _enrich_finding(f: dict, idx: int) -> dict[str, Any]:
+    sev = (f.get("severity") or "info").lower()
+    if sev not in _SEV_ORDER:
+        sev = "info"
+    cvss = f.get("cvss") or cvss_mod.score_finding(f)
+    val_status = f.get("validation_status") or (
+        "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification"
+    )
+    fid = f"RM-{idx:03d}"
+    return {
+        "id": fid,
+        "title": f.get("title") or "Security observation",
+        "category": f.get("category") or "General",
+        "severity": sev,
+        "confidence": f.get("confidence") or "needs-validation",
+        "validation_status": val_status,
+        "history_status": f.get("status") or "new",
+        "cvss_version": cvss.get("version", "4.0"),
+        "cvss_score": cvss.get("score"),
+        "cvss_vector": cvss.get("vector") or "",
+        "asset": f.get("asset") or "",
+        "endpoint": f.get("endpoint") or f.get("asset") or "",
+        "description": f.get("description") or f"Observed {f.get('category', 'issue')} on target asset.",
+        "technical_details": f.get("technical_details") or f.get("why_suspicious") or f.get("evidence") or "",
+        "evidence": f.get("evidence") or "",
+        "request_evidence": f.get("request_evidence") or "",
+        "response_evidence": f.get("response_evidence") or "",
+        "reproduction_steps": _derive_repro(f),
+        "security_impact": f.get("security_impact") or _derive_impact(f),
+        "remediation": f.get("remediation") or "Apply vendor/framework hardening guidance and validate remediation.",
+        "references": list(f.get("references") or []),
+        "cve": f.get("cve"),
+        "first_seen": f.get("first_seen") or "",
+    }
+
+
+def _build_roadmap(vulns: list[dict[str, Any]]) -> list[dict[str, str]]:
+    if not vulns:
+        return []
+    priority_map = {
+        "critical": ("P1 — Immediate (24–72 hours)", "Direct exposure / high-impact compromise potential"),
+        "high": ("P2 — Short Term (1–2 weeks)", "Significant security weakness on reachable surface"),
+        "medium": ("P3 — Planned (30 days)", "Moderate weakness or configuration gap"),
+        "low": ("P4 — Hardening (Next release)", "Defense-in-depth and baseline hygiene"),
+    }
+    rows = []
+    for v in vulns:
+        prio, rationale = priority_map.get(v["severity"], ("P4 — Hardening", "Defense-in-depth"))
+        rows.append({
+            "priority": prio,
+            "finding_id": v["id"],
+            "title": v["title"],
+            "severity": v["severity"].upper(),
+            "endpoint": v["endpoint"],
+            "action": v["remediation"],
+            "rationale": rationale,
+        })
+    return rows
+
+
+def build_report_context(results: dict) -> dict[str, Any]:
+    """Build normalized, evidence-only consultancy report data from scan results."""
+    r = results or {}
+    target = r.get("target") or "target"
+    targets = r.get("targets") or [target]
+    profile = r.get("profile") or r.get("workflow") or "standard"
+    mode_label = "Autonomous Penetration Test" if r.get("assessment_mode") == "autonomous" else "Security Reconnaissance Assessment"
+    started = r.get("started") or "Not recorded"
+    finished = r.get("finished") or "Not recorded"
+    duration = r.get("duration") or 0
+    report_date = datetime.now().strftime("%Y-%m-%d")
+    generated_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    a = r.get("assessment") or {}
+    raw_findings = list(a.get("findings") or [])
+    raw_findings.sort(
+        key=lambda x: _SEV_ORDER.index((x.get("severity") or "info").lower())
+        if (x.get("severity") or "info").lower() in _SEV_ORDER else 99
     )
 
-    sections = [
-        _exec_summary_section(results),
-        _findings_section(results),
-        _overview_section(results),
-        _ai_section(ai_html, ai.get("provider"), ai.get("model")),
-        _dns_section(results),
-        _subdomains_section(results),
-        _network_section(results),
-        _http_section(results),
-        _tls_section(results),
-        _dorks_section(results),
-    ]
-    body = "\n".join(s for s in sections if s)
+    enriched = [_enrich_finding(f, i + 1) for i, f in enumerate(raw_findings)]
+    vulns = [f for f in enriched if f["severity"] in _VULN_SEVS]
+    infos = [f for f in enriched if f["severity"] == "info"]
 
-    raw = html.escape(json.dumps(results, indent=2, default=str))
-    return _REPORT_TMPL.format(
-        target=html.escape(t), generated=generated, body=body, raw_json=raw
-    )
+    counts = dict(a.get("counts") or {s: 0 for s in _SEV_ORDER})
+    for s in _SEV_ORDER:
+        counts.setdefault(s, sum(1 for f in enriched if f["severity"] == s))
+    total = len(enriched)
+
+    res = r.get("resolution") or {}
+    ips = list(res.get("ips") or [])
+    subs = list((r.get("subdomains") or {}).get("subdomains") or [])
+    ports_map = r.get("ports") or {}
+    http_list = [h for h in (r.get("http") or []) if not h.get("error")]
+    techs = sorted({t for h in http_list for t in (h.get("technologies") or [])})
+    openapi_docs = r.get("openapi") or []
+    scope = r.get("scope") or {}
+
+    # Tool inventory from actual tool_runs + registered capabilities
+    tool_runs = list(r.get("tool_runs") or [])
+    used_tools: list[dict[str, str]] = []
+    seen_t = set()
+    for tr in tool_runs:
+        tn = tr.get("tool") or "unknown"
+        if tn not in seen_t:
+            seen_t.add(tn)
+            reg = toolregistry.get(tn)
+            used_tools.append({
+                "name": tn,
+                "category": reg["category"] if reg else "native",
+                "status": tr.get("status", "done"),
+                "duration": f"{tr.get('duration', 0)}s" if tr.get("duration") is not None else "—",
+            })
+
+    limitations: list[str] = []
+    if not r.get("active"):
+        limitations.append("Assessment ran in passive mode; no active probing or validation requests were sent to the target.")
+    if r.get("profile") == "active_controlled":
+        limitations.append("Active controlled mode excluded intrusive injection and exploitation checks.")
+    if not any(tr.get("tool") in ("nuclei", "nmap", "katana") for tr in tool_runs):
+        limitations.append("Docker-backed scanners were either not triggered or unavailable during this run; native modules were used.")
+    if not openapi_docs:
+        limitations.append("No authenticated multi-role API session testing was executed unless explicit test identities were configured.")
+
+    return {
+        "project_name": r.get("project_name") or f"Engagement — {target}",
+        "assessment_title": f"{mode_label}: {target}",
+        "client_org": r.get("client_org") or "Authorized Engagement Client",
+        "target": target,
+        "targets": targets,
+        "kind": r.get("kind") or "domain",
+        "registered_domain": r.get("registered_domain") or "",
+        "profile": profile,
+        "started": started,
+        "finished": finished,
+        "duration": duration,
+        "report_date": report_date,
+        "generated_ts": generated_ts,
+        "author": "0xsh4n",
+        "classification": r.get("classification") or "CONFIDENTIAL",
+        "version": "1.0",
+        "posture": _posture_line(counts, total),
+        "counts": counts,
+        "confidence_counts": a.get("confidence_counts") or {},
+        "status_counts": a.get("status_counts") or {},
+        "total_findings": total,
+        "vulns": vulns,
+        "infos": infos,
+        "roadmap": _build_roadmap(vulns),
+        "ips": ips,
+        "subdomains": subs,
+        "ports_map": ports_map,
+        "http_list": http_list,
+        "techs": techs,
+        "openapi_docs": openapi_docs,
+        "dns": r.get("dns") or {},
+        "whois": (r.get("whois") or {}).get("data") or {},
+        "tls": r.get("tls") or {},
+        "asn_geo": r.get("asn_geo") or {},
+        "scope": scope,
+        "tool_runs": tool_runs,
+        "used_tools": used_tools,
+        "limitations": limitations,
+        "agent_events": list(r.get("agent_events") or []),
+        "attack_graph": r.get("attack_graph") or {},
+        "ai": r.get("ai") or {},
+        "dorks": r.get("dorks") or [],
+        "checklist": r.get("checklist") or {},
+    }
 
 
-def _card(title: str, inner: str) -> str:
-    return f'<section class="card"><h2>{html.escape(title)}</h2>{inner}</section>'
-
-
+# --------------------------------------------------------------------------- #
+# HTML Report (White-background Consultancy Deliverable)
+# --------------------------------------------------------------------------- #
 def _kv(pairs) -> str:
     rows = "".join(
         f"<tr><th>{html.escape(str(k))}</th><td>{_fmt(v)}</td></tr>"
         for k, v in pairs if v not in (None, "", [], {})
     )
-    return f"<table class='kv'>{rows}</table>" if rows else "<p class='muted'>No data.</p>"
+    return f"<table class='kv'>{rows}</table>" if rows else ""
 
 
 def _fmt(v) -> str:
@@ -145,352 +357,523 @@ def _fmt(v) -> str:
     return html.escape(str(v))
 
 
-_SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+def _report_safe_results(value: Any, key: str = "") -> Any:
+    """Copy raw results while masking fields that can contain credential values."""
+    sensitive = {"match", "secret", "secret_value", "api_key", "client_secret",
+                 "access_token", "refresh_token", "password", "passwd",
+                 "authorization", "private_key"}
+    if isinstance(value, dict):
+        return {k: _report_safe_results(v, str(k).lower()) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_report_safe_results(item, key) for item in value]
+    if key in sensitive and isinstance(value, str) and value:
+        return redact_secret(value)
+    return value
 
 
-def _posture_line(counts: dict, total: int) -> str:
-    """One factual sentence derived from the counts — never a fabricated verdict."""
-    crit, high = counts.get("critical", 0), counts.get("high", 0)
-    med = counts.get("medium", 0)
-    if crit:
-        return (f"{crit} critical and {high} high-severity finding(s) require prompt "
-                f"remediation.")
-    if high:
-        return f"{high} high-severity finding(s) should be prioritised for remediation."
-    if med:
-        return f"No critical/high issues; {med} medium-severity item(s) warrant attention."
-    if total:
-        return "Only low-severity or informational hardening items were identified."
-    return "No findings were produced from the evidence collected in this scan."
+def _safe_reference(value: Any) -> str | None:
+    url = str(value or "")
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parsed.scheme.lower() in ("http", "https") and parsed.netloc else None
 
 
-def _exec_summary_section(r: dict) -> str:
-    a = r.get("assessment") or {}
-    counts = a.get("counts") or {}
-    conf = a.get("confidence_counts") or {}
-    status = a.get("status_counts") or {}
-    total = a.get("total", 0)
-    res = r.get("resolution", {}) or {}
+def _render_finding_html(f: dict[str, Any]) -> str:
+    sev = f["severity"]
+    cvss_txt = f"CVSS {f['cvss_version']}: {f['cvss_score']}" if f.get("cvss_score") is not None else "Informational"
+    vec = f.get("cvss_vector") or ""
+    repro_html = ""
+    if f["reproduction_steps"]:
+        repro_html = "<ol class='repro'>" + "".join(
+            f"<li>{html.escape(s)}</li>" for s in f["reproduction_steps"]
+        ) + "</ol>"
+    refs_html = ""
+    if f["references"]:
+        refs_html = "<br>".join(
+            f'<a href="{html.escape(safe_url, quote=True)}" target="_blank" rel="noopener">{html.escape(str(u))}</a>'
+            if (safe_url := _safe_reference(u)) else html.escape(str(u))
+            for u in f["references"]
+        )
+    ev_parts = [f["evidence"]]
+    if f["request_evidence"]:
+        ev_parts.append(f"Request: {f['request_evidence']}")
+    if f["response_evidence"] and f["response_evidence"] != f["evidence"]:
+        ev_parts.append(f"Response: {f['response_evidence']}")
+    ev_block = "<pre class='evpre'>" + html.escape("\n".join(p for p in ev_parts if p)) + "</pre>" if any(ev_parts) else ""
 
-    chips = "".join(
-        f'<span class="sevchip sev-{s}">{counts.get(s, 0)} {s}</span>'
+    rows = [
+        ("Finding ID", f["id"]),
+        ("Category", f["category"]),
+        ("Severity / CVSS", f"{sev.upper()} ({cvss_txt})"),
+        ("CVSS Vector (category baseline; validate against evidence)", f"<code>{html.escape(vec)}</code>" if vec else ""),
+        ("Validation Status", f"{f['validation_status']} (confidence: {f['confidence']})"),
+        ("Affected Asset", f["asset"]),
+        ("Affected Endpoint", f["endpoint"]),
+        ("CVE", f["cve"] if f.get("cve") and f["cve"] not in ("multiple", "EOL") else ""),
+        ("Description", f["description"]),
+        ("Technical Details", f["technical_details"] if f["technical_details"] != f["evidence"] else ""),
+        ("Security Impact", f["security_impact"]),
+        ("Remediation", f["remediation"]),
+    ]
+    tbl_rows = ""
+    for k, val in rows:
+        if val not in (None, "", []):
+            cell = val if k.startswith("CVSS Vector") else html.escape(str(val))
+            tbl_rows += f"<tr><th>{html.escape(k)}</th><td>{cell}</td></tr>"
+    if ev_block:
+        tbl_rows += f"<tr><th>Evidence</th><td>{ev_block}</td></tr>"
+    if repro_html:
+        tbl_rows += f"<tr><th>Reproduction Steps</th><td>{repro_html}</td></tr>"
+    if refs_html:
+        tbl_rows += f"<tr><th>References</th><td>{refs_html}</td></tr>"
+
+    return (
+        f"<div class='finding'>"
+        f"<h3 class='fhead'>"
+        f"<span class='sevtag sev-{html.escape(sev)}'>{html.escape(sev.upper())}</span> "
+        f"<span class='fid'>{html.escape(f['id'])}</span> "
+        f"{html.escape(f['title'])}"
+        f"<span class='confpill'>{html.escape(f['confidence'])}</span>"
+        f"</h3>"
+        f"<table class='kv ftable'>{tbl_rows}</table>"
+        f"</div>"
+    )
+
+
+def build_html_report(results: dict) -> str:
+    ctx = build_report_context(results)
+    counts = ctx["counts"]
+
+    # Cover Page
+    cover = f"""
+    <section class="cover page-break">
+      <div class="cover-bar"></div>
+      <div class="cover-kicker">{html.escape(ctx['classification'])} · SECURITY ASSESSMENT DELIVERABLE</div>
+      <h1 class="cover-title">{html.escape(ctx['assessment_title'])}</h1>
+      <p class="cover-sub">Technical Penetration Testing &amp; Attack-Surface Assessment Report</p>
+      <table class="kv cover-meta">
+        <tr><th>Project Name</th><td>{html.escape(ctx['project_name'])}</td></tr>
+        <tr><th>Client / Organization</th><td>{html.escape(ctx['client_org'])}</td></tr>
+        <tr><th>Primary Target</th><td><code>{html.escape(ctx['target'])}</code> ({html.escape(ctx['kind'])})</td></tr>
+        <tr><th>Assessment Profile</th><td>{html.escape(ctx['profile'])}</td></tr>
+        <tr><th>Assessment Period</th><td>{html.escape(str(ctx['started']))} to {html.escape(str(ctx['finished']))}</td></tr>
+        <tr><th>Report Date</th><td>{html.escape(ctx['report_date'])}</td></tr>
+        <tr><th>Author</th><td>{html.escape(ctx['author'])}</td></tr>
+        <tr><th>Classification</th><td>{html.escape(ctx['classification'])}</td></tr>
+        <tr><th>Report Version</th><td>{html.escape(ctx['version'])}</td></tr>
+      </table>
+    </section>
+    """
+
+    # Document Control
+    doc_ctrl = f"""
+    <section class="sec page-break">
+      <h2>Document Control</h2>
+      <table class="data">
+        <thead><tr><th>Field</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Document Version</td><td>{html.escape(ctx['version'])}</td></tr>
+          <tr><td>Prepared By</td><td>{html.escape(ctx['author'])}</td></tr>
+          <tr><td>Review Status</td><td>Final Technical Assessment Deliverable</td></tr>
+          <tr><td>Distribution Classification</td><td>{html.escape(ctx['classification'])} — Authorized Recipients Only</td></tr>
+          <tr><td>Generated</td><td>{html.escape(ctx['generated_ts'])}</td></tr>
+        </tbody>
+      </table>
+      <h3>Revision History</h3>
+      <table class="data">
+        <thead><tr><th>Version</th><th>Date</th><th>Author</th><th>Summary</th></tr></thead>
+        <tbody>
+          <tr><td>{html.escape(ctx['version'])}</td><td>{html.escape(ctx['report_date'])}</td><td>{html.escape(ctx['author'])}</td><td>Initial evidence-backed assessment report</td></tr>
+        </tbody>
+      </table>
+    </section>
+    """
+
+    # 1. Executive Summary
+    sev_chips = "".join(
+        f"<span class='sevchip sev-{s}'>{counts.get(s, 0)} {s}</span>"
         for s in _SEV_ORDER
     )
-    bar = f'<div class="sevbar">{chips}</div>'
-    posture = f'<p class="posture">{html.escape(_posture_line(counts, total))}</p>'
+    exec_sum = f"""
+    <section class="sec">
+      <h2>1. Executive summary</h2>
+      <p class="posture">{html.escape(ctx['posture'])}</p>
+      <div class="sevbar">{sev_chips}</div>
+      {_kv([
+          ("Assessment Objective", "Evaluate exposed network services, web applications, APIs, and configurations within authorized scope."),
+          ("Primary Target", ctx['target']),
+          ("Authorized Targets", ", ".join(ctx['targets'])),
+          ("Resolved IPs", ctx['ips']),
+          ("Assessment Window", f"{ctx['started']} -> {ctx['finished']} ({ctx['duration']}s)"),
+          ("Total Findings", ctx['total_findings']),
+      ])}
+    </section>
+    """
 
-    conf_bits = ", ".join(f"{conf.get(k, 0)} {k.replace('-', ' ')}"
-                          for k in ("confirmed", "high", "needs-validation", "informational")
-                          if conf.get(k))
-    hist_bits = ", ".join(f"{status.get(k, 0)} {k}" for k in ("new", "recurring", "changed", "resolved")
-                          if status.get(k))
-    meta = _kv([
-        ("Target", r.get("target")),
-        ("Type", r.get("kind")),
-        ("Resolved IPs", res.get("ips")),
-        ("Scan window", f"{r.get('started', '?')} → {r.get('finished', '?')} "
-                        f"({r.get('duration', 0)}s)"),
-        ("Total findings", total),
-        ("Confidence", conf_bits or "—"),
-        ("History", hist_bits or "first scan of this target"),
-    ])
-    return _card("Executive summary", posture + bar + meta)
-
-
-def _finding_block(f: dict) -> str:
-    sev = f.get("severity", "info")
-    cve = f.get("cve")
-    head = (f'<h3 class="fhead"><span class="sevtag sev-{html.escape(sev)}">'
-            f'{html.escape(sev.upper())}</span> {html.escape(f.get("title", "Finding"))}'
-            f'<span class="confpill">{html.escape(f.get("confidence", ""))}</span>')
-    if f.get("status") and f["status"] != "new":
-        head += f'<span class="statpill">{html.escape(f["status"])}</span>'
-    if cve and cve not in ("multiple", "EOL"):
-        head += f'<span class="cvepill">{html.escape(str(cve))}</span>'
-    head += "</h3>"
-    refs = f.get("references") or []
-    ref_html = "<br>".join(
-        f'<a href="{html.escape(u)}" target="_blank" rel="noopener">{html.escape(u)}</a>'
-        for u in refs) if refs else None
-    body = _kv([
-        ("Category", f.get("category")),
-        ("Affected", f.get("endpoint") or f.get("asset")),
-        ("Evidence", f.get("evidence")),
-        ("Description", f.get("description")),
-        ("Remediation", f.get("remediation")),
-        ("First seen", f.get("first_seen")),
-        ("References", ref_html),
-    ])
-    return f'<div class="finding">{head}{body}</div>'
-
-
-def _findings_section(r: dict) -> str:
-    a = r.get("assessment") or {}
-    fs = a.get("findings") or []
-    if not fs:
-        return ""
-    fs = sorted(fs, key=lambda f: _SEV_ORDER.index(f.get("severity", "info"))
-                if f.get("severity") in _SEV_ORDER else 99)
-    inner = "".join(_finding_block(f) for f in fs)
-    return _card(f"Findings ({len(fs)})", inner)
-
-
-def _overview_section(r: dict) -> str:
-    res = r.get("resolution", {})
-    return _card("Target overview", _kv([
-        ("Target", r.get("target")),
-        ("Type", r.get("kind")),
-        ("Registered domain", r.get("registered_domain")),
-        ("Resolved IPs", res.get("ips")),
-        ("Scan started", r.get("started")),
-        ("Duration", f"{r.get('duration', 0)}s"),
-        ("Mode", "Passive + Active" if r.get("active") else "Passive only"),
-    ]))
-
-
-def _ai_section(ai_html: str, provider=None, model=None) -> str:
-    who = (str(provider).title() if provider else "AI")
-    if model:
-        who += f" · {html.escape(str(model))}"
-    return f'<section class="card ai"><h2>🧠 AI Analyst ({who})</h2><div class="md">{ai_html}</div></section>'
-
-
-def _dns_section(r: dict) -> str:
-    dns = r.get("dns", {})
-    recs = dns.get("records", {})
-    email = dns.get("email_security", {})
-    whois = r.get("whois", {}).get("data", {})
-    inner = "<h3>DNS records</h3>" + _kv(sorted(recs.items()))
-    inner += "<h3>Email security</h3>" + _kv([
-        ("SPF", email.get("spf") or ("present" if email.get("has_spf") else "MISSING")),
-        ("DMARC", email.get("dmarc") or "MISSING"),
-    ])
-    if whois:
-        inner += "<h3>WHOIS</h3>" + _kv(whois.items())
-    return _card("DNS & WHOIS", inner)
-
-
-def _subdomains_section(r: dict) -> str:
-    sub = r.get("subdomains", {})
-    names = sub.get("subdomains", [])
-    if not names:
-        return ""
-    prov = sub.get("provenance", {})
-    rows = "".join(
-        f"<tr><td>{html.escape(n)}</td><td class='muted'>{html.escape(', '.join(prov.get(n, [])))}</td></tr>"
-        for n in names
+    # 2. Scope and Methodology
+    excluded = (ctx["scope"] or {}).get("excluded_assets") or []
+    tools_rows = "".join(
+        f"<tr><td>{html.escape(t['name'])}</td><td>{html.escape(t['category'])}</td><td>{html.escape(t['status'])}</td><td>{html.escape(t['duration'])}</td></tr>"
+        for t in ctx["used_tools"]
     )
-    return _card(
-        f"Subdomains ({len(names)})",
-        f"<table class='list'><thead><tr><th>Host</th><th>Source</th></tr></thead><tbody>{rows}</tbody></table>",
+    tools_tbl = (
+        f"<h3>Tools Executed</h3><table class='data'><thead><tr><th>Tool</th><th>Category</th><th>Status</th><th>Duration</th></tr></thead><tbody>{tools_rows}</tbody></table>"
+        if tools_rows else ""
     )
+    lim_html = (
+        "<h3>Testing Limitations</h3><ul>" + "".join(f"<li>{html.escape(l)}</li>" for l in ctx["limitations"]) + "</ul>"
+        if ctx["limitations"] else ""
+    )
+    scope_sec = f"""
+    <section class="sec">
+      <h2>2. Scope and Methodology</h2>
+      {_kv([
+          ("Authorized Targets", ", ".join(ctx['targets'])),
+          ("Excluded Assets", ", ".join(excluded) if excluded else "None specified"),
+          ("Assessment Type", ctx['profile']),
+          ("Referenced Methodologies", "OWASP Web Security Testing Guide (WSTG), OWASP API Security Top 10, OWASP ASVS, PTES, NIST SP 800-115, CVSS 4.0"),
+      ])}
+      <p class="note">References to industry frameworks describe testing alignment and scoring conventions only and do not constitute formal compliance certification.</p>
+      {tools_tbl}
+      {lim_html}
+    </section>
+    """
 
-
-def _network_section(r: dict) -> str:
-    geo = r.get("asn_geo", {})
-    ports = r.get("ports", {})
-    if not geo and not ports:
-        return ""
-    inner = ""
-    for ip, info in geo.items():
-        inner += f"<h3>{html.escape(ip)}</h3>" + _kv([
-            ("Reverse DNS", info.get("reverse_dns") or info.get("reverse")),
-            ("ASN", info.get("asn")),
-            ("Org", info.get("org")),
-            ("ISP", info.get("isp")),
-            ("Location", ", ".join(filter(None, [info.get("city"), info.get("region"), info.get("country")]))),
-            ("Hosting", info.get("hosting")),
-        ])
-        plist = ports.get(ip, [])
-        if plist:
-            prows = "".join(
-                f"<tr><td>{p['port']}</td><td>{html.escape(p['service'])}</td><td class='muted'>{html.escape(p.get('banner',''))}</td></tr>"
-                for p in plist
-            )
-            inner += f"<table class='list'><thead><tr><th>Port</th><th>Service</th><th>Banner</th></tr></thead><tbody>{prows}</tbody></table>"
-    return _card("Network / hosting", inner)
-
-
-def _http_section(r: dict) -> str:
-    http = r.get("http", [])
-    if not http:
-        return ""
-    inner = ""
-    for h in http:
-        if h.get("error"):
-            inner += f"<h3>{html.escape(h.get('url',''))}</h3><p class='bad'>{html.escape(h['error'])}</p>"
-            continue
-        inner += f"<h3>{html.escape(h.get('url',''))} → {h.get('status')}</h3>"
-        inner += _kv([
-            ("Final URL", h.get("final_url")),
-            ("Server", h.get("server")),
-            ("Title", h.get("title")),
-            ("Technologies", h.get("technologies")),
-            ("CORS", h.get("interesting_headers", {}).get("access-control-allow-origin")),
-        ])
-        missing = h.get("security_headers", {}).get("missing", [])
-        if missing:
-            inner += "<p class='bad'>Missing security headers: " + html.escape(", ".join(missing)) + "</p>"
-        cookies = h.get("set_cookie_flags", [])
-        if cookies:
-            inner += "<p class='warn'>Cookie issues: " + html.escape("; ".join(cookies)) + "</p>"
-    return _card("HTTP fingerprint", inner)
-
-
-def _tls_section(r: dict) -> str:
-    tls = r.get("tls", {})
-    if not tls:
-        return ""
-    if tls.get("error"):
-        return _card("TLS certificate", f"<p class='bad'>{html.escape(tls['error'])}</p>")
-    pairs = [
-        ("Subject", tls.get("subject")),
-        ("Issuer", tls.get("issuer")),
-        ("Valid from", tls.get("not_before")),
-        ("Valid until", tls.get("not_after")),
-        ("Days until expiry", tls.get("days_until_expiry")),
-        ("Expired", "YES" if tls.get("expired") else "no"),
-        ("TLS version", tls.get("tls_version")),
-        ("Cipher", tls.get("cipher")),
-        ("SAN", tls.get("san")),
-    ]
-    return _card("TLS certificate", _kv(pairs))
-
-
-def _dorks_section(r: dict) -> str:
-    dorks = r.get("dorks", [])
-    if not dorks:
-        return ""
-    inner = ""
-    for cat in dorks:
-        rows = "".join(
-            f'<tr><td>{html.escape(d["label"])}</td>'
-            f'<td><code>{html.escape(d["query"])}</code></td>'
-            f'<td><a href="{html.escape(d["url"])}" target="_blank" rel="noopener">search ↗</a></td></tr>'
-            for d in cat["dorks"]
+    # 3. Attack-Surface Overview
+    as_blocks = []
+    if ctx["ips"] or ctx["subdomains"]:
+        as_blocks.append(_kv([
+            ("Resolved IP Addresses", ctx["ips"]),
+            ("Subdomains Discovered", len(ctx["subdomains"])),
+            ("Technologies Identified", ", ".join(ctx["techs"]) if ctx["techs"] else None),
+        ]))
+    if ctx["subdomains"]:
+        prov = (results.get("subdomains") or {}).get("provenance") or {}
+        srows = "".join(
+            f"<tr><td><code>{html.escape(s)}</code></td><td>{html.escape(', '.join(prov.get(s, [])) or 'osint')}</td></tr>"
+            for s in ctx["subdomains"][:100]
         )
-        inner += f"<h3>{html.escape(cat['category'])}</h3><table class='list'><tbody>{rows}</tbody></table>"
-    return _card("Google dorks", inner)
+        as_blocks.append(f"<h3>Subdomains ({len(ctx['subdomains'])})</h3><table class='data'><thead><tr><th>Subdomain</th><th>Source</th></tr></thead><tbody>{srows}</tbody></table>")
+    if ctx["ports_map"]:
+        prows = ""
+        for ip, plist in ctx["ports_map"].items():
+            for p in plist or []:
+                prows += f"<tr><td>{html.escape(ip)}</td><td>{p.get('port')}</td><td>{html.escape(str(p.get('service', '')))}</td><td>{html.escape(str(p.get('banner', '')))}</td></tr>"
+        if prows:
+            as_blocks.append(f"<h3>Open Ports &amp; Services</h3><table class='data'><thead><tr><th>IP</th><th>Port</th><th>Service</th><th>Banner</th></tr></thead><tbody>{prows}</tbody></table>")
+    if ctx["http_list"]:
+        hrows = "".join(
+            f"<tr><td><code>{html.escape(h.get('final_url') or h.get('url') or '')}</code></td>"
+            f"<td>{html.escape(str(h.get('status', '')))}</td>"
+            f"<td>{html.escape(str(h.get('server') or ''))}</td>"
+            f"<td>{html.escape(', '.join(h.get('technologies') or []))}</td></tr>"
+            for h in ctx["http_list"][:50]
+        )
+        as_blocks.append(f"<h3>HTTP Applications</h3><table class='data'><thead><tr><th>URL</th><th>Status</th><th>Server</th><th>Technologies</th></tr></thead><tbody>{hrows}</tbody></table>")
+    attack_sec = f"<section class='sec'><h2>3. Attack-Surface Overview</h2>{''.join(as_blocks)}</section>" if as_blocks else ""
+
+    # 4. Vulnerability Summary
+    dist_rows = "".join(
+        f"<tr><td><span class='sevtag sev-{s}'>{s.upper()}</span></td><td>{counts.get(s, 0)}</td></tr>"
+        for s in _SEV_ORDER
+    )
+    vuln_sum_sec = f"""
+    <section class="sec">
+      <h2>4. Vulnerability Summary</h2>
+      <table class="data">
+        <thead><tr><th>Severity</th><th>Count</th></tr></thead>
+        <tbody>{dist_rows}</tbody>
+      </table>
+    </section>
+    """
+
+    # 5. Detailed Findings (Critical..Low)
+    if ctx["vulns"]:
+        vulns_html = "".join(_render_finding_html(f) for f in ctx["vulns"])
+        findings_sec = f"<section class='sec'><h2>5. Findings ({len(ctx['vulns'])})</h2>{vulns_html}</section>"
+    else:
+        findings_sec = "<section class='sec'><h2>5. Findings (0)</h2><p>No confirmed or candidate vulnerabilities above informational severity were identified.</p></section>"
+
+    # 6. Informational Observations
+    info_sec = ""
+    if ctx["infos"]:
+        info_html = "".join(_render_finding_html(f) for f in ctx["infos"])
+        info_sec = f"<section class='sec'><h2>6. Informational Observations ({len(ctx['infos'])})</h2>{info_html}</section>"
+
+    # 7. Remediation Roadmap
+    roadmap_sec = ""
+    if ctx["roadmap"]:
+        rrows = "".join(
+            f"<tr><td>{html.escape(r['priority'])}</td><td>{html.escape(r['finding_id'])}</td>"
+            f"<td>{html.escape(r['severity'])}</td><td>{html.escape(r['title'])}</td>"
+            f"<td>{html.escape(r['action'])}</td></tr>"
+            for r in ctx["roadmap"]
+        )
+        roadmap_sec = f"""
+        <section class="sec">
+          <h2>7. Remediation Roadmap</h2>
+          <table class="data">
+            <thead><tr><th>Priority</th><th>ID</th><th>Severity</th><th>Finding</th><th>Recommended Action</th></tr></thead>
+            <tbody>{rrows}</tbody>
+          </table>
+        </section>
+        """
+
+    # 8. Appendix
+    app_parts = []
+    if ctx["dns"] and ctx["dns"].get("records"):
+        app_parts.append("<h3>DNS &amp; Email Security</h3>" + _kv(sorted(ctx["dns"]["records"].items())))
+    if ctx["tls"] and not ctx["tls"].get("error"):
+        app_parts.append("<h3>TLS Certificate Details</h3>" + _kv([
+            ("Subject", ctx["tls"].get("subject")),
+            ("Issuer", ctx["tls"].get("issuer")),
+            ("Valid Until", ctx["tls"].get("not_after")),
+            ("Protocol / Cipher", f"{ctx['tls'].get('tls_version', '')} / {ctx['tls'].get('cipher', '')}"),
+        ]))
+    if ctx["agent_events"]:
+        ev_rows = "".join(
+            f"<tr><td>{html.escape(e.get('ts', ''))}</td><td>{html.escape(e.get('kind', ''))}</td>"
+            f"<td>{html.escape(e.get('phase', ''))}</td><td>{html.escape(e.get('summary', ''))}</td></tr>"
+            for e in ctx["agent_events"][:100]
+        )
+        app_parts.append(f"<h3>Autonomous Decision &amp; Testing Log</h3><table class='data'><thead><tr><th>Time</th><th>Event</th><th>Phase</th><th>Summary</th></tr></thead><tbody>{ev_rows}</tbody></table>")
+    app_parts.append("""
+      <h3>Glossary</h3>
+      <table class="data">
+        <tbody>
+          <tr><td>Confirmed</td><td>Reproduced and verified with direct, non-destructive response evidence.</td></tr>
+          <tr><td>Needs Manual Verification</td><td>Suspicious indicator or banner observation requiring human validation.</td></tr>
+          <tr><td>CVSS 4.0</td><td>Common Vulnerability Scoring System version 4.0 base severity metric.</td></tr>
+        </tbody>
+      </table>
+    """)
+    appendix_sec = f"<section class='sec'><h2>8. Appendix</h2>{''.join(app_parts)}</section>"
+
+    ai = ctx["ai"]
+    ai_sec = ""
+    if ai.get("markdown"):
+        ai_sec = f"<section class='sec'><h2>Analyst Notes ({html.escape(str(ai.get('provider') or 'AI'))})</h2><div class='md'>{md_to_html(ai['markdown'])}</div></section>"
+
+    body = "\n".join(
+        s for s in (
+            cover, doc_ctrl, exec_sum, scope_sec, attack_sec,
+            vuln_sum_sec, findings_sec, info_sec, roadmap_sec, ai_sec, appendix_sec,
+        ) if s
+    )
+    safe_results = _report_safe_results(results)
+    raw = html.escape(json.dumps(safe_results, indent=2, default=str))
+    return _REPORT_TMPL.format(
+        target=html.escape(ctx["target"]),
+        generated=html.escape(ctx["generated_ts"]),
+        author=html.escape(ctx["author"]),
+        classification=html.escape(ctx["classification"]),
+        body=body,
+        raw_json=raw,
+    )
 
 
 _REPORT_TMPL = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ReconMaster report — {target}</title>
+<title>Security Assessment Report — {target}</title>
 <style>
-:root{{color-scheme:dark;--bg:#0a0e17;--panel:#121a28;--line:#243348;--cyan:#4fd1e5;--green:#5ef0a8;--amber:#f4c15d;--red:#ff6b6b;--muted:#8ba0b8;--text:#e6f0fb}}
-*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 ui-sans-serif,system-ui,Segoe UI,sans-serif}}
-main{{max-width:1040px;margin:auto;padding:36px 20px}}
-header{{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:24px}}
-h1{{margin:0;font:800 26px ui-monospace,monospace;letter-spacing:.04em}}h1 span{{color:var(--cyan)}}
-.sub{{color:var(--muted);font-size:13px;margin-top:6px}}
-.card{{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:18px}}
-.card h2{{margin:0 0 14px;font-size:15px;text-transform:uppercase;letter-spacing:.1em;color:var(--cyan)}}
-.card h3{{margin:18px 0 8px;font-size:13px;color:var(--green);letter-spacing:.04em}}
-table{{width:100%;border-collapse:collapse;font-size:13.5px}}
-table.kv th{{text-align:left;color:var(--muted);font-weight:600;width:200px;vertical-align:top;padding:5px 10px 5px 0}}
-table.kv td{{padding:5px 0;vertical-align:top}}
-table.list th{{text-align:left;color:var(--muted);border-bottom:1px solid var(--line);padding:7px 8px}}
-table.list td{{padding:7px 8px;border-bottom:1px solid #1a2534;vertical-align:top;font:13px ui-monospace,monospace}}
-code{{background:#0a1220;border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12.5px;color:var(--amber)}}
-a{{color:var(--cyan)}}.muted{{color:var(--muted)}}.bad{{color:var(--red)}}.warn{{color:var(--amber)}}
-.ai .md h2{{color:var(--green);text-transform:none;letter-spacing:0;font-size:18px;border-top:1px solid var(--line);padding-top:14px;margin-top:20px}}
-.ai .md h2:first-child{{border:0;padding:0;margin-top:0}}.ai .md li{{margin:4px 0}}.ai .md code{{color:var(--cyan)}}
-pre{{background:#0a1220;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}}
-details{{margin-top:8px}}summary{{cursor:pointer;color:var(--muted)}}
-.disc{{color:var(--amber);font-size:12px;margin-top:26px;border-top:1px solid var(--line);padding-top:14px}}
-.posture{{font-size:15px;margin:0 0 14px;color:var(--text)}}
-.sevbar{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}}
-.sevchip{{font:600 12px ui-monospace,monospace;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:capitalize}}
-.sevchip.sev-critical{{color:#ff7b7b;border-color:#ff7b7b}}
-.sevchip.sev-high{{color:var(--red);border-color:var(--red)}}
-.sevchip.sev-medium{{color:var(--amber);border-color:var(--amber)}}
-.sevchip.sev-low{{color:var(--green);border-color:var(--green)}}
-.finding{{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}}
-.fhead{{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 10px;color:var(--text);font-size:14px}}
-.sevtag{{font:700 10px ui-monospace,monospace;padding:2px 8px;border-radius:5px;letter-spacing:.05em}}
-.sevtag.sev-critical{{background:#ff7b7b;color:#160808}}.sevtag.sev-high{{background:var(--red);color:#160808}}
-.sevtag.sev-medium{{background:var(--amber);color:#1a1405}}.sevtag.sev-low{{background:var(--green);color:#06160e}}
-.sevtag.sev-info{{background:var(--line);color:var(--muted)}}
-.confpill,.statpill,.cvepill{{font:600 10px ui-monospace,monospace;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase}}
-.cvepill{{color:var(--cyan);border-color:var(--cyan)}}.statpill{{color:var(--amber);border-color:var(--amber)}}
-@media print{{
-  :root{{color-scheme:light}}
-  body{{background:#fff;color:#111}}
-  .card{{background:#fff;border:1px solid #ccc;break-inside:avoid;page-break-inside:avoid}}
-  .card h2{{color:#b02020}}.card h3{{color:#111}}
-  .finding{{break-inside:avoid;page-break-inside:avoid;border-color:#ccc}}
-  code,pre{{background:#f4f4f4;border-color:#ddd;color:#a0300a}}
-  a{{color:#1a4fb0}}.muted{{color:#555}}table.kv th{{color:#555}}
-  details{{display:none}}
-  header{{border-color:#ccc}}
-}}
-</style></head><body><main>
-<header><h1>RECON<span>MASTER</span> // report</h1>
-<div class="sub">Target: <b>{target}</b> · generated {generated}</div></header>
-{body}
-<section class="card"><h2>Raw JSON</h2><details><summary>Show full machine-readable results</summary>
-<pre>{raw_json}</pre></details></section>
-<p class="disc">⚠ For authorized security testing only. Verify you have explicit permission to test this target.</p>
-</main></body></html>"""
+  @page {{
+    size: A4;
+    margin: 20mm 18mm 20mm 18mm;
+    @top-left {{ content: "Bountrex Security Assessment — {target}"; font: 9pt "Segoe UI", Arial, sans-serif; color: #6b7280; }}
+    @top-right {{ content: "{classification}"; font: 700 8.5pt "Segoe UI", Arial, sans-serif; color: #991b1b; }}
+    @bottom-left {{ content: "Prepared by {author}"; font: 8.5pt "Segoe UI", Arial, sans-serif; color: #6b7280; }}
+    @bottom-right {{ content: "Page " counter(page) " of " counter(pages); font: 8.5pt "Segoe UI", Arial, sans-serif; color: #6b7280; }}
+  }}
+  :root {{
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --ink: #1f2937;
+    --muted: #4b5563;
+    --navy: #1e3a5f;
+    --accent: #991b1b;
+    --line: #d1d5db;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.6 "IBM Plex Sans", "Segoe UI", Arial, sans-serif;
+  }}
+  main {{ max-width: 960px; margin: 0 auto; padding: 36px 28px; background: #ffffff; }}
+  .doc-header {{
+    display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 2px solid var(--navy); padding-bottom: 10px; margin-bottom: 28px;
+    font-size: 12px; color: var(--muted);
+  }}
+  .cover {{
+    padding: 40px 0 32px; border-bottom: 2px solid var(--line); margin-bottom: 28px;
+  }}
+  .cover-bar {{ width: 72px; height: 5px; background: var(--accent); margin-bottom: 18px; }}
+  .cover-kicker {{ font: 700 11px/1.2 "Segoe UI", Arial, sans-serif; letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }}
+  .cover-title {{ margin: 10px 0 8px; font: 700 28px/1.2 Georgia, "Times New Roman", serif; color: var(--navy); }}
+  .cover-sub {{ margin: 0 0 26px; font-size: 15px; color: var(--muted); }}
+  .sec {{ margin: 28px 0; }}
+  h2 {{
+    margin: 0 0 14px; padding-bottom: 6px; border-bottom: 1.5px solid var(--navy);
+    font: 700 18px/1.3 "IBM Plex Sans", "Segoe UI", Arial, sans-serif; color: var(--navy);
+  }}
+  h3 {{ margin: 18px 0 8px; font: 700 14px/1.3 "IBM Plex Sans", "Segoe UI", Arial, sans-serif; color: var(--ink); }}
+  p {{ margin: 0 0 10px; }}
+  .posture {{ font-weight: 600; color: var(--ink); font-size: 15px; }}
+  .note {{ font-size: 12.5px; color: var(--muted); font-style: italic; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 13px; }}
+  table.kv th {{
+    text-align: left; width: 210px; padding: 7px 10px; background: var(--surface);
+    border: 1px solid var(--line); color: var(--navy); font-weight: 600; vertical-align: top;
+  }}
+  table.kv td {{ padding: 7px 10px; border: 1px solid var(--line); vertical-align: top; word-break: break-word; }}
+  table.data th {{
+    text-align: left; padding: 8px 10px; background: var(--navy); color: #ffffff;
+    border: 1px solid var(--navy); font-weight: 600;
+  }}
+  table.data td {{ padding: 7px 10px; border: 1px solid var(--line); vertical-align: top; word-break: break-word; }}
+  table.data tbody tr:nth-child(even) td {{ background: #f9fafb; }}
+  code, pre {{
+    font-family: "IBM Plex Mono", Consolas, monospace; font-size: 12px;
+    background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 3px;
+  }}
+  code {{ padding: 1px 5px; color: #7f1d1d; }}
+  pre {{ padding: 10px; overflow-x: auto; white-space: pre-wrap; margin: 0; }}
+  .sevbar {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }}
+  .sevchip {{
+    font: 700 12px "IBM Plex Mono", monospace; padding: 4px 10px; border: 1px solid var(--line);
+    border-radius: 4px; text-transform: uppercase; background: var(--surface);
+  }}
+  .sevchip.sev-critical {{ border-color: #991b1b; color: #991b1b; }}
+  .sevchip.sev-high {{ border-color: #b45309; color: #b45309; }}
+  .sevchip.sev-medium {{ border-color: #92400e; color: #92400e; }}
+  .sevchip.sev-low {{ border-color: #1e3a5f; color: #1e3a5f; }}
+  .sevchip.sev-info {{ border-color: #4b5563; color: #4b5563; }}
+  .finding {{
+    border: 1px solid var(--line); border-left: 4px solid var(--navy);
+    padding: 14px 16px; margin: 14px 0; background: #ffffff;
+    break-inside: avoid; page-break-inside: avoid;
+  }}
+  .fhead {{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; font-size: 15px; color: var(--navy); }}
+  .fid {{ font: 700 12px "IBM Plex Mono", monospace; color: var(--muted); }}
+  .sevtag {{
+    font: 700 10.5px "IBM Plex Mono", monospace; padding: 2px 8px; border-radius: 3px;
+    color: #ffffff; letter-spacing: .04em; text-transform: uppercase;
+  }}
+  .sevtag.sev-critical {{ background: #991b1b; }}
+  .sevtag.sev-high {{ background: #c2410c; }}
+  .sevtag.sev-medium {{ background: #b45309; }}
+  .sevtag.sev-low {{ background: #1e3a5f; }}
+  .sevtag.sev-info {{ background: #4b5563; }}
+  .confpill {{
+    margin-left: auto; font: 600 10.5px "IBM Plex Mono", monospace; padding: 2px 8px;
+    border: 1px solid var(--line); border-radius: 3px; color: var(--muted); text-transform: uppercase;
+  }}
+  .repro {{ margin: 0; padding-left: 18px; }}
+  .doc-footer {{
+    margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line);
+    font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between;
+  }}
+  @media print {{
+    body {{ background: #ffffff; }}
+    main {{ max-width: none; padding: 0; }}
+    .page-break {{ page-break-after: always; break-after: page; }}
+    details.raw-json {{ display: none; }}
+    a {{ color: #1e3a5f; text-decoration: none; }}
+  }}
+</style>
+</head>
+<body>
+<main>
+  <div class="doc-header">
+    <span>BOUNTREX // SECURITY ASSESSMENT REPORT</span>
+    <span>{classification} · {generated}</span>
+  </div>
+  {body}
+  <details class="raw-json" style="margin-top:24px">
+    <summary style="cursor:pointer;color:#4b5563;font-size:12px">Show Raw Machine-Readable Evidence (JSON)</summary>
+    <pre style="margin-top:8px">{raw_json}</pre>
+  </details>
+  <div class="doc-footer">
+    <span>Author: {author} · Authorized security testing only.</span>
+    <span>Generated {generated}</span>
+  </div>
+</main>
+</body>
+</html>"""
 
 
 # --------------------------------------------------------------------------- #
-# Markdown report — evidence-driven, portable, diff-friendly
+# Markdown Report
 # --------------------------------------------------------------------------- #
 def build_markdown_report(results: dict) -> str:
-    r = results
-    a = r.get("assessment") or {}
-    counts = a.get("counts") or {}
-    total = a.get("total", 0)
-    res = r.get("resolution", {}) or {}
+    ctx = build_report_context(results)
+    counts = ctx["counts"]
     out: list[str] = []
-    out.append(f"# ReconMaster report — {r.get('target', 'target')}\n")
-    out.append(f"_Generated {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · "
-               f"for authorized security testing only._\n")
+
+    out.append(f"# {ctx['assessment_title']}\n")
+    out.append(
+        f"_Prepared by {ctx['author']} · {ctx['report_date']} · "
+        f"{ctx['classification']} · For authorized security testing only._\n"
+    )
 
     out.append("## Executive summary\n")
-    out.append(_posture_line(counts, total) + "\n")
-    sev_line = " · ".join(f"**{counts.get(s, 0)}** {s}" for s in _SEV_ORDER)
-    out.append(sev_line + "\n")
-    out.append(f"- **Target:** {r.get('target')} ({r.get('kind')})")
-    if res.get("ips"):
-        out.append(f"- **Resolved IPs:** {', '.join(res['ips'])}")
-    out.append(f"- **Scan window:** {r.get('started', '?')} → {r.get('finished', '?')} "
-               f"({r.get('duration', 0)}s)")
-    out.append(f"- **Total findings:** {total}\n")
+    out.append(ctx["posture"] + "\n")
+    out.append(" · ".join(f"**{counts.get(s, 0)}** {s}" for s in _SEV_ORDER) + "\n")
+    out.append(f"- **Target:** {ctx['target']} ({ctx['kind']})")
+    if ctx["ips"]:
+        out.append(f"- **Resolved IPs:** {', '.join(ctx['ips'])}")
+    out.append(f"- **Assessment window:** {ctx['started']} -> {ctx['finished']} ({ctx['duration']}s)")
+    out.append(f"- **Total findings:** {ctx['total_findings']}\n")
 
-    fs = a.get("findings") or []
-    if fs:
-        fs = sorted(fs, key=lambda f: _SEV_ORDER.index(f.get("severity", "info"))
-                    if f.get("severity") in _SEV_ORDER else 99)
+    all_fs = ctx["vulns"] + ctx["infos"]
+    if all_fs:
         out.append("## Findings\n")
-        for f in fs:
-            cve = f.get("cve")
-            tag = f.get("severity", "info").upper()
-            out.append(f"### [{tag}] {f.get('title', 'Finding')}")
-            meta = [f"**Confidence:** {f.get('confidence', '')}",
-                    f"**Category:** {f.get('category', '')}"]
-            if f.get("status") and f["status"] != "new":
-                meta.append(f"**History:** {f['status']}")
-            if cve and cve not in ("multiple", "EOL"):
-                meta.append(f"**CVE:** {cve}")
+        for f in all_fs:
+            tag = f["severity"].upper()
+            out.append(f"### [{tag}] {f['title']}")
+            meta = [
+                f"**ID:** {f['id']}",
+                f"**Confidence:** {f['confidence']}",
+                f"**Category:** {f['category']}",
+            ]
+            if f.get("cvss_score") is not None:
+                meta.append(f"**CVSS {f['cvss_version']}:** {f['cvss_score']} (`{f['cvss_vector']}`)")
+            if f.get("history_status") and f["history_status"] != "new":
+                meta.append(f"**History:** {f['history_status']}")
+            if f.get("cve") and f["cve"] not in ("multiple", "EOL"):
+                meta.append(f"**CVE:** {f['cve']}")
             out.append(" · ".join(meta))
-            if f.get("endpoint") or f.get("asset"):
-                out.append(f"- **Affected:** {f.get('endpoint') or f.get('asset')}")
+            if f.get("endpoint"):
+                out.append(f"- **Affected:** {f['endpoint']}")
             if f.get("evidence"):
                 out.append(f"- **Evidence:** {f['evidence']}")
             if f.get("description"):
                 out.append(f"- **Description:** {f['description']}")
             if f.get("remediation"):
                 out.append(f"- **Remediation:** {f['remediation']}")
-            for u in (f.get("references") or []):
+            for u in f.get("references") or []:
                 out.append(f"- **Reference:** {u}")
             out.append("")
 
-    cl = (r.get("checklist") or {}).get("counts")
+    if ctx["roadmap"]:
+        out.append("## Remediation Roadmap\n")
+        for r in ctx["roadmap"]:
+            out.append(f"- **{r['priority']}** · {r['finding_id']} ({r['severity']}) — {r['title']}: {r['action']}")
+        out.append("")
+
+    cl = (ctx.get("checklist") or {}).get("counts")
     if cl:
         out.append("## Methodology coverage\n")
-        out.append(f"{cl.get('covered', 0)} covered · {cl.get('partial', 0)} partial · "
-                   f"{cl.get('manual', 0)} manual of {cl.get('total', 0)} checks.\n")
+        out.append(
+            f"{cl.get('covered', 0)} covered · {cl.get('partial', 0)} partial · "
+            f"{cl.get('manual', 0)} manual of {cl.get('total', 0)} checks.\n"
+        )
     return "\n".join(out)

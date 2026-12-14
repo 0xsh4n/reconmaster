@@ -1,6 +1,6 @@
 """Checklist coverage — map the 94-item recon checklist to each scan's results.
 
-ReconMaster "goes through the checklist" by scoring every item against what the
+Bountrex "goes through the checklist" by scoring every item against what the
 engine actually produced: covered (the engine ran it and has evidence), partial
 (some evidence), toolbox (needs the Docker tools), or manual (OSINT / analysis a
 human does). ~40% of the checklist is inherently manual, so full automation is
