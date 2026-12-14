@@ -413,3 +413,87 @@ hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 .kvtbl th{text-align:left;color:var(--muted);font-weight:600;padding:4px 16px 4px 0;
   vertical-align:top;white-space:nowrap}
 .kvtbl td{padding:4px 0;word-break:break-all}
+
+/* --------------------------------------------------------- network scans */
+.netform{display:flex;flex-direction:column;gap:12px}
+.netform > label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.netform input,.netform select{margin-top:2px}
+.netrow{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.netrow label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.netrow label.chk{flex-direction:row;align-items:center}
+.netfilter{width:100%;max-width:420px;margin-bottom:12px}
+.nethost{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;background:var(--panel2)}
+.nethost-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.nethost-h b{font:600 13.5px var(--mono)}
+@media (max-width:720px){.netrow{grid-template-columns:1fr}}
+
+/* NSE script picker */
+.nse-sel{margin:4px 0 2px;line-height:2}
+.nse-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);
+  border-radius:6px;padding:2px 6px;margin:0 4px 4px 0;font:600 12px var(--mono);background:var(--panel2)}
+.nse-chip.aggr{border-color:var(--accent);color:var(--accent)}
+.nse-chip button{border:0;background:none;color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0}
+.nse-cats{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.nse-cat{cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:4px 9px;
+  font:600 12px var(--mono);background:var(--panel2);color:var(--text)}
+.nse-cat.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.nse-cat.aggr{color:var(--accent)}
+.nse-results{display:flex;flex-direction:column;gap:3px;max-height:280px;overflow:auto;margin-top:8px}
+.nse-row{display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:5px}
+.nse-row.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.nse-row .nse-pick{flex:0 0 auto;min-width:220px;text-align:left;border:0;background:none;
+  cursor:pointer;color:var(--text);font:600 12.5px var(--mono)}
+.nse-tag{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;border:1px solid var(--line);
+  border-radius:4px;padding:1px 5px;color:var(--muted)}
+.nse-tag.aggr{color:var(--accent);border-color:var(--accent)}
+.nse-info{margin-left:auto;border:1px solid var(--line);border-radius:50%;width:20px;height:20px;
+  cursor:pointer;background:var(--panel2);color:var(--muted);font-weight:700;line-height:1}
+.nse-help{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel2)}
+.nse-help-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.nse-help pre,.nse-out pre{white-space:pre-wrap;word-break:break-word;font:12px var(--mono);
+  margin:4px 0 0;max-height:240px;overflow:auto;color:var(--text)}
+.nse-out{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+.nse-out-row{margin-bottom:8px}
+.nse-out-row b{font:600 12px var(--mono);color:var(--accent)}
+.aggr-confirm{margin-top:10px;color:var(--accent)}
+
+/* local-net / ARP capability report */
+.cap-tbl{margin:4px 0 10px}
+.cap-tbl th{width:220px}
+.limit{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:6px;
+  padding:9px 12px;margin:8px 0;background:var(--panel2);font-size:12.5px}
+.limit.ok{border-left-color:#3b9a5b}
+.limit b{display:block;margin-bottom:4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.limit ul{margin:0;padding-left:18px}
+.limit li{margin:3px 0;color:var(--text)}
+
+/* network overview visualization */
+.viz-tiles{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 14px}
+.viz-tile{flex:1 1 90px;min-width:90px;border:1px solid var(--line);border-radius:8px;
+  padding:10px 12px;background:var(--panel2)}
+.viz-n{font:700 22px var(--mono);color:var(--text);line-height:1.1}
+.viz-l{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-top:3px}
+.viz-split{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.viz-map{flex:1 1 380px;min-width:300px}
+.viz-svg{width:100%;height:auto;max-height:360px;display:block}
+.viz-edge{stroke:var(--line);stroke-width:1}
+.viz-hub{fill:var(--panel2);stroke:var(--accent);stroke-width:1.5}
+.viz-hub-t{fill:var(--text);font:700 14px var(--mono)}
+.viz-node{cursor:pointer}
+.viz-node text{fill:var(--muted);font:11px var(--mono)}
+.viz-node circle{stroke-width:1.5;transition:filter .12s}
+.viz-node:hover circle{filter:brightness(1.3)}
+.viz-node:hover text{fill:var(--text)}
+.viz-node.n0 circle{fill:var(--panel2);stroke:var(--line)}
+.viz-node.n1 circle{fill:color-mix(in srgb,var(--accent) 25%,var(--panel2));stroke:var(--accent)}
+.viz-node.n2 circle{fill:color-mix(in srgb,var(--accent) 55%,var(--panel2));stroke:var(--accent)}
+.viz-node.n3 circle{fill:var(--accent);stroke:var(--accent)}
+.viz-svc{flex:1 1 220px;min-width:200px;display:flex;flex-direction:column;gap:6px;padding-top:4px}
+.viz-bar{display:flex;align-items:center;gap:8px;font:12px var(--mono)}
+.viz-bar-l{flex:0 0 96px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viz-bar-track{flex:1;height:10px;background:var(--panel2);border-radius:5px;overflow:hidden}
+.viz-bar-fill{display:block;height:100%;background:var(--accent);border-radius:5px}
+.viz-bar-c{flex:0 0 auto;color:var(--muted);min-width:18px;text-align:right}
+@media (max-width:720px){.viz-split{flex-direction:column}}
+.exec-err{white-space:pre-wrap;word-break:break-word;font:12px var(--mono);color:var(--accent);
+  background:var(--panel2);border-radius:6px;padding:8px;margin-top:6px;max-height:160px;overflow:auto}

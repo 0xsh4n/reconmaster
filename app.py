@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 
 # Ensure this file's own directory (which contains the ``recon`` package) is on
@@ -47,6 +48,10 @@ from recon import (__version__, accounts, appsettings, findings_store, methodolo
 from recon.ai import DEFAULT_PROVIDER, PROVIDERS, provider_meta
 from recon.engine import ReconEngine
 from recon import assets as assets_mod
+from recon import nmap as nmap_mod
+from recon import nse as nse_mod
+from recon import localnet as localnet_mod
+from recon import netinventory
 from recon import exports
 from recon.report import build_html_report, build_markdown_report
 from recon.traffic import TrafficRecorder
@@ -77,6 +82,7 @@ def create_app():
     accounts.init_db()
     appsettings.init_db()
     findings_store.init_db()
+    netinventory.init_db()
     app.secret_key = secretbox.app_secret()
 
     # Bring the Docker toolbox up in the background (best-effort; the app works
@@ -87,6 +93,18 @@ def create_app():
 
     state = {"engine": None, "cancel": None, "batch_running": False}
     lock = threading.RLock()
+
+    # Network (nmap) scans run on their own lightweight track, independent of the
+    # recon engine: one at a time, live-visible via a ToolRunRecorder, cancellable.
+    netstate = {"running": False, "cancel": None, "recorder": None,
+                "result": None, "scan": None, "project_id": None}
+    netlock = threading.RLock()
+    _nse_cache = {}   # the installed NSE inventory rarely changes; read it once
+
+    def _nse_inventory(refresh=False):
+        if refresh or "inv" not in _nse_cache:
+            _nse_cache["inv"] = nse_mod.inventory()
+        return _nse_cache["inv"]
 
     # ----------------------------------------------------------------- auth
     COOKIE = accounts._COOKIE
@@ -162,6 +180,7 @@ def create_app():
             default_provider=appsettings.get_setting("default_provider") or DEFAULT_PROVIDER,
             default_model=appsettings.get_setting("default_model") or "",
             default_rate=appsettings.get_setting("default_rate") or 2,
+            nmap_profiles=nmap_mod.profile_list(),
             me={"username": g.user["username"], "role": g.user["role"]} if g.user else None,
             **wf,
         )
@@ -313,6 +332,167 @@ def create_app():
         data = request.get_json(force=True, silent=True) or {}
         # build=True can take many minutes the first time (go install + templates)
         return jsonify(tools.ensure_up(build=bool(data.get("build"))))
+
+    # --------------------------------------------------------- network scans
+    @app.post("/api/network/scan")
+    def network_scan():
+        data = request.get_json(force=True, silent=True) or {}
+        pid = data.get("project_id")
+        if not pid or not store.get_project(pid):
+            return jsonify(error="Select or create a project first."), 400
+        target = (data.get("target") or "").strip()
+        profile = (data.get("profile") or "standard").strip()
+        ports = (data.get("ports") or "").strip()
+        custom_args = (data.get("custom_args") or "").strip()
+        allow_private = bool(data.get("allow_private"))
+        skip_ping = bool(data.get("skip_ping"))
+        sel = data.get("scripts") or []
+        confirm_intrusive = bool(data.get("confirm_intrusive"))
+
+        # Validate up-front so the UI gets an immediate, clear error (authorized,
+        # in-scope targets only; private/internal refused unless explicitly allowed).
+        if profile not in nmap_mod.PROFILES:
+            return jsonify(error="Unknown scan profile."), 400
+        v = nmap_mod.validate_target(target, allow_private=allow_private)
+        if not v["ok"]:
+            return jsonify(error="; ".join(v["errors"])), 400
+
+        # NSE selection: allow-list against the installed inventory, and never run
+        # intrusive scripts without an explicit confirmation from the operator.
+        scripts_spec = ""
+        if sel:
+            inv = _nse_inventory()
+            vs = nse_mod.validate_selection(sel, inv.get("scripts", []))
+            if not vs["ok"]:
+                return jsonify(error="; ".join(vs["errors"]) or "Invalid script selection."), 400
+            if vs["intrusive"] and not confirm_intrusive:
+                return jsonify(error="This selection includes intrusive NSE scripts. Confirm to proceed.",
+                               needs_confirmation=True, intrusive_scripts=True), 400
+            scripts_spec = vs["spec"]
+
+        with netlock:
+            if netstate["running"]:
+                return jsonify(error="A network scan is already running. Stop it first."), 409
+            cancel = threading.Event()
+            recorder = tools.ToolRunRecorder()
+            netstate.update(running=True, cancel=cancel, recorder=recorder, result=None,
+                            project_id=pid,
+                            scan={"target": v["target"], "profile": profile, "kind": v["kind"],
+                                  "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+        def _run():
+            # Record the nmap command live (Exec-style) and honour the cancel flag.
+            tools.set_context(recorder, cancel.is_set)
+            try:
+                res = nmap_mod.scan(v["target"], profile, ports=ports,
+                                    allow_private=allow_private, skip_ping=skip_ping,
+                                    custom_args=custom_args, scripts=scripts_spec)
+                if res.get("available") and res.get("hosts"):
+                    res["inventory"] = netinventory.reconcile(pid, res["hosts"], source="nmap")
+                with netlock:
+                    netstate["result"] = res
+            except Exception as e:  # never leave the track stuck "running"
+                with netlock:
+                    netstate["result"] = {"error": str(e)[:300], "available": False,
+                                          "hosts": [], "findings": []}
+            finally:
+                tools.clear_context()
+                with netlock:
+                    netstate["running"] = False
+
+        threading.Thread(target=_run, daemon=True).start()
+        return jsonify(ok=True, target=v["target"], profile=profile, kind=v["kind"],
+                       intrusive=nmap_mod.PROFILES[profile]["intrusive"])
+
+    @app.get("/api/network/status")
+    def network_status():
+        with netlock:
+            rec = netstate["recorder"]
+            return jsonify(running=netstate["running"], scan=netstate["scan"],
+                           tool_runs=rec.export() if rec else [],
+                           result=netstate["result"])
+
+    @app.post("/api/network/stop")
+    def network_stop():
+        with netlock:
+            if not netstate["running"] or netstate["cancel"] is None:
+                return jsonify(error="No network scan is running."), 400
+            netstate["cancel"].set()
+        return jsonify(ok=True)
+
+    @app.get("/api/projects/<int:pid>/network")
+    def network_inventory(pid):
+        return jsonify(assets=netinventory.list_for_project(pid))
+
+    @app.get("/api/projects/<int:pid>/network.csv")
+    def network_inventory_csv(pid):
+        resp = make_response(netinventory.csv_for_project(pid))
+        resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+        resp.headers["Content-Disposition"] = f'attachment; filename="network-inventory-p{pid}.csv"'
+        return resp
+
+    @app.get("/api/network/scripts")
+    def network_scripts():
+        # The installed NSE inventory: categories, counts, per-script safety.
+        inv = _nse_inventory(refresh=request.args.get("refresh") == "1")
+        return jsonify(inv)
+
+    @app.get("/api/network/scripts/<name>")
+    def network_script_help(name):
+        return jsonify(nse_mod.script_help(name))
+
+    @app.get("/api/network/localnet")
+    def network_localnet():
+        # Honest report of what L2/ARP discovery the toolbox container can do.
+        return jsonify(localnet_mod.capabilities())
+
+    @app.post("/api/network/arp")
+    def network_arp():
+        data = request.get_json(force=True, silent=True) or {}
+        pid = data.get("project_id")
+        if not pid or not store.get_project(pid):
+            return jsonify(error="Select or create a project first."), 400
+        subnet = (data.get("subnet") or "").strip()
+
+        caps = localnet_mod.capabilities()
+        if not caps["available"]:
+            return jsonify(error=caps.get("error") or "Toolbox not running."), 400
+        if not caps["can_arp"]:
+            return jsonify(error="ARP discovery is not available (no CAP_NET_RAW).",
+                           limitations=caps["limitations"]), 400
+
+        with netlock:
+            if netstate["running"]:
+                return jsonify(error="A network scan is already running. Stop it first."), 409
+            cancel = threading.Event()
+            recorder = tools.ToolRunRecorder()
+            netstate.update(running=True, cancel=cancel, recorder=recorder, result=None,
+                            project_id=pid,
+                            scan={"target": subnet or caps["default_scan"], "profile": "arp",
+                                  "kind": "localnet",
+                                  "started": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+        def _run():
+            tools.set_context(recorder, cancel.is_set)
+            try:
+                res = localnet_mod.arp_scan(subnet)
+                res["mode"] = "arp"   # lets the UI route rendering
+                if res.get("hosts"):
+                    res["inventory"] = netinventory.reconcile(pid, res["hosts"], source="arp")
+                with netlock:
+                    netstate["result"] = res
+            except Exception as e:
+                with netlock:
+                    netstate["result"] = {"error": str(e)[:300], "available": False,
+                                          "hosts": [], "mode": "arp"}
+            finally:
+                tools.clear_context()
+                with netlock:
+                    netstate["running"] = False
+
+        threading.Thread(target=_run, daemon=True).start()
+        return jsonify(ok=True, scope=caps["scope"], scope_label=caps["scope_label"],
+                       subnet=subnet or caps["default_scan"])
 
     # -------------------------------------------------------------- methodology
     @app.get("/api/methodology")

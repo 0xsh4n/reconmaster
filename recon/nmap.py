@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 
 from . import tools as tools_mod
 from . import utils
+from . import nse as nse_mod
 from .findings import _CVE_RULES, _RISKY_PORTS, _lt
 
 # --------------------------------------------------------------------------- #
@@ -181,8 +182,11 @@ def _validate_ports(spec: str) -> str:
 # --------------------------------------------------------------------------- #
 def build_command(target: str, profile: str = "standard", *, ports: str = "",
                   privileged: bool = True, skip_ping: bool = False,
-                  custom_args: str = "", kind: str = "") -> tuple[list[str], list[str]]:
+                  custom_args: str = "", scripts: str = "", kind: str = "") -> tuple[list[str], list[str]]:
     """Build the nmap argv for a target + profile. Returns (argv, warnings).
+
+    ``scripts`` is a pre-validated ``--script`` spec (see recon/nse.validate_selection);
+    it is only ever a comma list of allow-listed category/script names.
 
     Raises ValueError on an unknown profile, a bad port spec or an unsafe custom arg.
     """
@@ -241,6 +245,16 @@ def build_command(target: str, profile: str = "standard", *, ports: str = "",
             cleaned.append(f)
         argv = cleaned + ["-p", pspec]
 
+    # NSE scripts (already validated/allow-listed by the caller). Running scripts
+    # needs a port scan; a host-discovery-only (-sn) run can't carry them.
+    if scripts:
+        if re.fullmatch(r"[A-Za-z0-9_.,\-]+", scripts) is None:
+            raise ValueError("Invalid --script specification.")
+        if "-sn" in argv:
+            warnings.append("NSE scripts need a port scan; ignoring them for host-discovery (-sn).")
+        else:
+            argv += ["--script", scripts]
+
     if skip_ping and "-sn" not in argv and "-Pn" not in argv:
         argv.append("-Pn")
     if kind == "ipv6" and "-6" not in argv:
@@ -269,7 +283,7 @@ def parse_xml(xml_text: str) -> dict:
     out["command"] = root.get("args", "")
     for host in root.findall("host"):
         h: dict = {"ip": "", "ipv6": "", "mac": "", "vendor": "",
-                   "hostnames": [], "state": "", "os": [], "ports": []}
+                   "hostnames": [], "state": "", "os": [], "ports": [], "hostscripts": []}
         status = host.find("status")
         if status is not None:
             h["state"] = status.get("state", "")
@@ -309,6 +323,10 @@ def parse_xml(xml_text: str) -> dict:
             }
             h["ports"].append(p)
         h["ports"].sort(key=lambda x: (x["proto"], x["port"]))
+        # host-level script results (<hostscript>), e.g. smb-os-discovery
+        for s in host.findall("./hostscript/script"):
+            h["hostscripts"].append({"id": s.get("id", ""),
+                                     "output": (s.get("output", "") or "").strip()})
         out["hosts"].append(h)
 
     rs = root.find("./runstats/hosts")
@@ -381,7 +399,7 @@ def correlate(hosts: list[dict], asset: str = "") -> list[dict]:
 # --------------------------------------------------------------------------- #
 def scan(target: str, profile: str = "standard", *, ports: str = "",
          allow_private: bool = False, privileged: bool = True, skip_ping: bool = False,
-         custom_args: str = "", timeout: int = 600) -> dict:
+         custom_args: str = "", scripts: str = "", timeout: int = 600) -> dict:
     """Validate, build and run an nmap scan in the toolbox; return parsed results.
 
     Never raises — a validation failure or an unavailable toolbox is reported in
@@ -397,7 +415,7 @@ def scan(target: str, profile: str = "standard", *, ports: str = "",
     try:
         argv, warns = build_command(v["target"], profile, ports=ports,
                                     privileged=privileged, skip_ping=skip_ping,
-                                    custom_args=custom_args, kind=v["kind"])
+                                    custom_args=custom_args, scripts=scripts, kind=v["kind"])
     except ValueError as e:
         result["error"] = str(e)
         return result
@@ -420,7 +438,10 @@ def scan(target: str, profile: str = "standard", *, ports: str = "",
     result["available"] = True
     result["hosts"] = parsed["hosts"]
     result["stats"] = parsed.get("stats", {})
-    result["findings"] = correlate(parsed["hosts"], asset=v["target"])
+    findings = correlate(parsed["hosts"], asset=v["target"])
+    if scripts:  # NSE script output -> evidence-driven findings (raw preserved)
+        findings += nse_mod.findings_from_hosts(parsed["hosts"], asset=v["target"])
+    result["findings"] = findings
     return result
 
 

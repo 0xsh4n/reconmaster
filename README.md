@@ -52,6 +52,24 @@ A tabbed single-page app, with a **projects** sidebar and **scan history**:
   one-line summary each; click any asset for a **detail page** that consolidates
   everything known about it — addresses, open ports, HTTP probes, TLS, endpoints &
   parameters, exposures and findings — in one place.
+- **Network** — dedicated **nmap** scanning (IP / IPv6 / CIDR / hostname) with
+  named scan profiles (Quick Discovery, Standard/Full TCP, UDP, Service Enum, OS
+  Detection, Comprehensive, Custom), a target/scope guard (private ranges refused
+  unless explicitly allowed), the live command, parsed hosts/ports/services/OS,
+  service→CVE correlation, and a persistent **network asset inventory** (filter +
+  CSV export). Browse the installed **NSE script** library by category (with
+  per-script safety + descriptions), select scripts or categories to run, and read
+  structured script output with raw text preserved and a separate export —
+  intrusive scripts require an explicit confirmation. **Local-network (ARP)
+  discovery** finds layer-2 hosts by MAC, with an honest capability report: it
+  detects the toolbox container's network mode, privileges and CAP_NET_RAW and
+  states plainly that a bridge-networked container only sees the Docker network,
+  not your physical LAN (and how to change that). A **network overview**
+  dashboard sits on top: summary tiles (hosts, open ports, services, subnets, OS,
+  exposed hosts), an SVG host map whose nodes are sized and shaded by open-port
+  count (attack surface) and click through to filter the inventory, and a
+  top-services breakdown — all theme-aware. Active scanning —
+  authorized targets only.
 - **Traffic** — every HTTP request the scanner made (method, URL, status, timing,
   size, type) — a live proxy-style history.
 - **Exec** — live visibility into every external (Docker) tool command: the exact

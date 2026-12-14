@@ -369,6 +369,7 @@ function showTab(name) {
   const panel = $("#tab-" + name);
   if (panel) panel.classList.remove("hidden");
   if (name === "tools") loadToolsTab();
+  else if (name === "network") loadNetworkTab();
 }
 
 // ----------------------------------------------------------- asset pages
@@ -1160,6 +1161,419 @@ async function runToolHealth() {
     <td class="muted small">${esc(t.purpose)}</td>
     <td class="muted small">${esc(t.install)}</td></tr>`).join("");
   box.innerHTML = `<table class="lst"><thead><tr><th>Tool</th><th>Category</th><th>Status</th><th>Purpose</th><th>Install</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// ---------------------------------------------------------- network scans
+let NET_POLL = null, NET_INV = [];
+let NET_NSE = null, NET_SEL = new Set();   // NSE inventory + current selection
+let NET_LAST_RES = null;                   // last scan result (for NSE export)
+let NET_CAPS = null;                        // local-net / ARP capability report
+function stopNetPoll() { if (NET_POLL) { clearInterval(NET_POLL); NET_POLL = null; } }
+async function loadNetworkTab() {
+  stopNetPoll();
+  const el = $("#tab-network");
+  if (!PROJECT) { el.innerHTML = '<div class="empty">Select a project to run network scans.</div>'; return; }
+  const profs = CFG.nmap_profiles || [];
+  const opts = profs.map((p) => `<option value="${esc(p.id)}"${p.id === "standard" ? " selected" : ""}>${esc(p.label)}${p.intrusive ? " ⚠" : ""}</option>`).join("");
+  el.innerHTML = `
+    <div id="net-viz"></div>
+    <div class="card"><h3>🌐 Network scan <span class="muted small">— nmap</span></h3>
+      <div class="netform">
+        <label>Target <span class="muted">— IP, IPv6, CIDR or hostname</span>
+          <input id="net-target" placeholder="192.0.2.10   ·   192.0.2.0/24   ·   host.example.com"></label>
+        <div class="netrow">
+          <label>Profile <select id="net-profile">${opts}</select></label>
+          <label>Ports <span class="muted">(optional)</span> <input id="net-ports" placeholder="80,443,8000-8100"></label>
+        </div>
+        <label id="net-custom-wrap" class="hidden">Custom nmap arguments <input id="net-custom" placeholder="-sV -T2 --script http-title"></label>
+        <div class="netrow">
+          <label class="chk"><input type="checkbox" id="net-allowpriv"> Include private / internal ranges <span class="muted">— authorized only</span></label>
+          <label class="chk"><input type="checkbox" id="net-skipping"> Skip host discovery (-Pn)</label>
+        </div>
+        <div id="net-profdesc" class="muted small"></div>
+        <div class="runbar">
+          <button class="btn primary" id="net-run">▶ Run network scan</button>
+          <button class="btn stop" id="net-stop" disabled>■ Stop</button>
+          <span id="net-msg" class="muted small"></span>
+        </div>
+        <p class="warn small">Active network scanning sends packets to the target. Only scan systems you are explicitly authorized to test. ⚠ marks potentially disruptive profiles.</p>
+      </div>
+    </div>
+    <div class="card" id="net-nse-card">
+      <h3>NSE scripts <span class="muted small">— Nmap Scripting Engine (optional)</span>
+        <button class="btn ghost small" id="net-nse-toggle" type="button">Browse scripts</button></h3>
+      <div id="net-nse-sel" class="nse-sel"></div>
+      <div id="net-nse-body" class="hidden"></div>
+      <div id="net-nse-confirm"></div>
+    </div>
+    <div id="net-arp"></div>
+    <div id="net-live"></div>
+    <div id="net-results"></div>
+    <div class="card"><h3>Network inventory <span class="muted small" id="net-invcount"></span>
+      <a class="btn ghost small" id="net-export" href="/api/projects/${PROJECT}/network.csv">⬇ CSV</a></h3>
+      <input id="net-filter" class="netfilter" placeholder="filter by IP / host / service / OS…">
+      <div id="net-inv"></div>
+    </div>`;
+  const prof = $("#net-profile"), desc = $("#net-profdesc"), cw = $("#net-custom-wrap");
+  const setDesc = () => { const p = profs.find((x) => x.id === prof.value) || {}; desc.textContent = p.desc || ""; cw.classList.toggle("hidden", p.id !== "custom"); };
+  prof.onchange = setDesc; setDesc();
+  $("#net-run").onclick = startNetScan;
+  $("#net-stop").onclick = async () => { try { await fetch("/api/network/stop", { method: "POST" }); } catch { } };
+  $("#net-filter").oninput = (e) => filterNetInv(e.target.value);
+  NET_SEL = new Set();
+  $("#net-nse-toggle").onclick = toggleNseBrowser;
+  renderNseSelection();
+  await loadNetInventory();
+  loadLocalNet();
+  pollNetwork();   // resume if a scan is already running
+}
+async function startNetScan() {
+  const custom = $("#net-custom");
+  const okbox = $("#net-nse-ok");
+  const body = {
+    project_id: PROJECT, target: $("#net-target").value.trim(), profile: $("#net-profile").value,
+    ports: $("#net-ports").value.trim(), custom_args: custom ? custom.value.trim() : "",
+    allow_private: $("#net-allowpriv").checked, skip_ping: $("#net-skipping").checked,
+    scripts: [...NET_SEL], confirm_intrusive: !!(okbox && okbox.checked),
+  };
+  if (!body.target) { $("#net-msg").textContent = "Enter a target."; return; }
+  $("#net-msg").textContent = "starting…";
+  let j;
+  try { j = await (await fetch("/api/network/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); }
+  catch { $("#net-msg").textContent = "request failed"; return; }
+  if (j.error) { $("#net-msg").textContent = j.error; return; }
+  $("#net-msg").textContent = `Scanning ${esc(j.target)} (${esc(j.profile)})${j.intrusive ? " — disruptive profile" : ""}…`;
+  $("#net-run").disabled = true; $("#net-stop").disabled = false;
+  pollNetwork();
+}
+async function pollNetwork() {
+  stopNetPoll();
+  const apply = (s) => {
+    renderNetLive(s.tool_runs || [], s.running);
+    if (s.result) { s.result.mode === "arp" ? renderArpResult(s.result) : renderNetResult(s.result); }
+    const run = $("#net-run"), stop = $("#net-stop"), arp = $("#net-arp-run");
+    if (run) run.disabled = !!s.running;
+    if (stop) stop.disabled = !s.running;
+    if (arp) arp.disabled = !!s.running;
+  };
+  let s; try { s = await (await fetch("/api/network/status")).json(); } catch { return; }
+  apply(s);
+  if (!s.running) return;
+  NET_POLL = setInterval(async () => {
+    let st; try { st = await (await fetch("/api/network/status")).json(); } catch { return; }
+    apply(st);
+    if (!st.running) {
+      stopNetPoll();
+      const m = $("#net-msg");
+      if (m) m.textContent = st.result && st.result.error ? ("error: " + st.result.error) : "scan complete";
+      loadNetInventory();
+    }
+  }, 1500);
+}
+function renderNetLive(runs, running) {
+  const el = $("#net-live"); if (!el) return;
+  if (!runs.length) { el.innerHTML = ""; return; }
+  let html = '<div class="card"><h3>Live command</h3>';
+  for (const t of [...runs].reverse()) {
+    const err = (t.stderr || "").trim();
+    const meta = [t.started, t.duration != null ? `${t.duration}s` : null,
+      (t.rc != null && t.status !== "running") ? `exit ${t.rc}` : null].filter(Boolean).join(" · ");
+    html += `<div class="execcard${t.status === "running" ? " live" : ""}">
+      <div class="exec-head">${execChip(t.status)}<b class="exec-tool">${esc(t.tool)}</b><span class="muted small">${esc(meta)}</span></div>
+      <div class="exec-cmd">$ ${esc(t.cmd)}</div>
+      ${t.status === "running" ? '<pre class="exec-out muted">… scanning, collecting results …</pre>' : ""}
+      ${err && t.status !== "done" ? `<pre class="exec-err">${esc(err)}</pre>` : ""}</div>`;
+  }
+  el.innerHTML = html + "</div>";
+}
+function nseScriptsOf(res) {
+  const out = [];
+  for (const h of res.hosts || []) {
+    const id = h.ip || h.ipv6;
+    for (const s of h.hostscripts || []) out.push({ where: id, id: s.id, output: s.output });
+    for (const p of h.ports || []) for (const s of p.scripts || [])
+      out.push({ where: `${id}:${p.port}/${p.proto}`, id: s.id, output: s.output });
+  }
+  return out;
+}
+function nseExport() {
+  if (!NET_LAST_RES) return;
+  const lines = [`# NSE results — ${NET_LAST_RES.command || ""}`, ""];
+  for (const s of nseScriptsOf(NET_LAST_RES)) lines.push(`## ${s.where} — ${s.id}`, s.output || "", "");
+  const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "nse-results.txt"; a.click();
+  URL.revokeObjectURL(a.href);
+}
+function renderNetResult(res) {
+  const el = $("#net-results"); if (!el) return;
+  NET_LAST_RES = res;
+  const hosts = res.hosts || [];
+  if (res.error && !hosts.length) { el.innerHTML = `<div class="card"><h3>Scan result</h3><p class="bad">${esc(res.error)}</p></div>`; return; }
+  const hasScripts = nseScriptsOf(res).length > 0;
+  let html = `<div class="card"><h3>Scan result <span class="muted small">${esc(res.command || "")}</span>` +
+    (hasScripts ? ' <button class="btn ghost small" id="net-nse-export" type="button">⬇ NSE results</button>' : "") + "</h3>";
+  if (res.warnings && res.warnings.length) html += `<p class="warn small">${res.warnings.map(esc).join(" ")}</p>`;
+  if (!hosts.length) html += '<p class="muted">No hosts up / no open ports found.</p>';
+  for (const h of hosts) {
+    const os = (h.os && h.os[0]) ? ` · OS: ${esc(h.os[0].name)} (${h.os[0].accuracy}%)` : "";
+    const mac = h.mac ? ` · ${esc(h.mac)}${h.vendor ? " (" + esc(h.vendor) + ")" : ""}` : "";
+    const names = (h.hostnames || []).map((n) => n.name).join(", ");
+    html += `<div class="nethost"><div class="nethost-h"><b>${esc(h.ip || h.ipv6)}</b>
+      <span class="st ${h.state === "up" ? "done" : ""}">${esc(h.state)}</span>
+      ${names ? `<span class="muted small">${esc(names)}</span>` : ""}<span class="muted small">${os}${mac}</span></div>`;
+    if ((h.ports || []).length) {
+      html += '<table class="lst"><thead><tr><th>Port</th><th>State</th><th>Service</th><th>Product</th><th>Version</th></tr></thead><tbody>' +
+        h.ports.map((p) => `<tr><td>${p.port}/${esc(p.proto)}</td><td>${esc(p.state)}</td><td>${esc(p.service || "")}</td><td>${esc(p.product || "")}</td><td>${esc(p.version || "")}</td></tr>`).join("") +
+        '</tbody></table>';
+    } else html += '<p class="muted small">No open ports.</p>';
+    html += nseHostBlocks(h);
+    html += "</div>";
+  }
+  const fs = res.findings || [];
+  if (fs.length) html += '<h4>Findings</h4><div class="vulnlist">' + fs.map(vulnRow).join("") + "</div>";
+  if (res.inventory) html += `<p class="muted small">Inventory updated: ${res.inventory.added} new, ${res.inventory.updated} updated.</p>`;
+  el.innerHTML = html + "</div>";
+  const exp = $("#net-nse-export"); if (exp) exp.onclick = nseExport;
+}
+function nseHostBlocks(h) {
+  const blocks = [];
+  for (const s of h.hostscripts || []) blocks.push([s.id, s.output]);
+  for (const p of h.ports || []) for (const s of p.scripts || [])
+    blocks.push([`${p.port}/${p.proto} · ${s.id}`, s.output]);
+  if (!blocks.length) return "";
+  return '<div class="nse-out"><div class="muted small">NSE script output</div>' +
+    blocks.map(([id, out]) => `<div class="nse-out-row"><b>${esc(id)}</b><pre>${esc((out || "").slice(0, 4000))}</pre></div>`).join("") + "</div>";
+}
+async function loadNetInventory() {
+  if (!PROJECT) return;
+  let d = { assets: [] };
+  try { d = await (await fetch(`/api/projects/${PROJECT}/network`)).json(); } catch { }
+  NET_INV = d.assets || [];
+  const cnt = $("#net-invcount"); if (cnt) cnt.textContent = `(${NET_INV.length})`;
+  renderNetInv(NET_INV);
+  renderNetViz(NET_INV);
+}
+function renderNetInv(rows) {
+  const el = $("#net-inv"); if (!el) return;
+  if (!rows.length) { el.innerHTML = '<div class="empty">No network assets yet. Run a scan above.</div>'; return; }
+  el.innerHTML = '<table class="lst"><thead><tr><th>IP</th><th>Host</th><th>MAC / Vendor</th><th>OS</th><th>Open</th><th>Services</th><th>Last seen</th></tr></thead><tbody>' +
+    rows.map((a) => `<tr><td><b>${esc(a.ip)}</b></td><td class="small">${esc(a.hostnames || "")}</td>
+      <td class="small">${esc(a.mac || "")}${a.vendor ? " " + esc(a.vendor) : ""}</td><td class="small">${esc(a.os_guess || "")}</td>
+      <td>${(a.ports || []).length}</td><td class="small" style="max-width:360px;word-break:break-word">${esc(a.services || "")}</td>
+      <td class="small muted">${esc(a.last_seen || "")}</td></tr>`).join("") + "</tbody></table>";
+}
+function filterNetInv(q) {
+  q = (q || "").toLowerCase().trim();
+  if (!q) { renderNetInv(NET_INV); return; }
+  renderNetInv(NET_INV.filter((a) =>
+    [a.ip, a.hostnames, a.services, a.os_guess, a.vendor].join(" ").toLowerCase().includes(q)));
+}
+
+// ---- network overview visualization (built from the asset inventory) ----
+function _subnet24(ip) {
+  const m = (ip || "").match(/^(\d+\.\d+\.\d+)\.\d+$/);
+  return m ? m[1] + ".0/24" : ((ip || "").includes(":") ? "IPv6" : "other");
+}
+function renderNetViz(assets) {
+  const el = $("#net-viz"); if (!el) return;
+  assets = assets || [];
+  if (!assets.length) { el.innerHTML = ""; return; }   // keep the tab clean until there's data
+  const pc = (a) => (a.ports || []).length;
+  const totalPorts = assets.reduce((n, a) => n + pc(a), 0);
+  const svc = {};
+  for (const a of assets) for (const p of a.ports || []) { const s = (p.service || "").trim(); if (s) svc[s] = (svc[s] || 0) + 1; }
+  const svcTop = Object.entries(svc).sort((x, y) => y[1] - x[1]).slice(0, 6);
+  const subnets = [...new Set(assets.map((a) => _subnet24(a.ip)))];
+  const withOs = assets.filter((a) => a.os_guess).length;
+  const exposed = assets.filter((a) => pc(a) >= 4).length;
+
+  const tile = (n, l) => `<div class="viz-tile"><div class="viz-n">${n}</div><div class="viz-l">${esc(l)}</div></div>`;
+  const tiles = `<div class="viz-tiles">${tile(assets.length, "hosts")}${tile(totalPorts, "open ports")}${tile(Object.keys(svc).length, "services")}${tile(subnets.length, "subnets")}${tile(withOs, "OS identified")}${tile(exposed, "exposed (4+ ports)")}</div>`;
+
+  const maxc = svcTop.length ? svcTop[0][1] : 1;
+  const bars = svcTop.length ? `<div class="viz-svc"><div class="muted small">Top services</div>` +
+    svcTop.map(([s, c]) => `<div class="viz-bar"><span class="viz-bar-l">${esc(s)}</span><span class="viz-bar-track"><span class="viz-bar-fill" style="width:${Math.max(6, c / maxc * 100)}%"></span></span><span class="viz-bar-c">${c}</span></div>`).join("") + `</div>` : "";
+
+  el.innerHTML = `<div class="card"><h3>Network overview <span class="muted small">— ${assets.length} host${assets.length != 1 ? "s" : ""} across ${subnets.length} subnet${subnets.length != 1 ? "s" : ""}</span></h3>
+    ${tiles}
+    <div class="viz-split"><div class="viz-map">${netMapSvg(assets)}</div>${bars}</div>
+    <p class="muted small">Node size &amp; colour reflect open-port count (attack surface). Click a host to filter the inventory below.</p></div>`;
+  el.querySelectorAll("[data-ip]").forEach((node) => node.addEventListener("click", () => {
+    const f = $("#net-filter"); if (!f) return;
+    f.value = node.getAttribute("data-ip"); filterNetInv(f.value);
+    f.scrollIntoView({ behavior: "smooth", block: "center" });
+  }));
+}
+function netMapSvg(assets) {
+  const W = 680, H = 340, cx = W / 2, cy = H / 2, n = assets.length;
+  const perRing = 12, rings = Math.ceil(n / perRing);
+  const ringCounts = []; for (let r = 0; r < rings; r++) ringCounts[r] = Math.min(perRing, n - r * perRing);
+  const Rbase = Math.min(cx, cy) - 46;
+  const edges = [], nodes = [];
+  assets.forEach((a, i) => {
+    const r = Math.floor(i / perRing), k = i % perRing, cnt = ringCounts[r];
+    const R = Rbase * ((r + 1) / rings);
+    const ang = (k / cnt) * 2 * Math.PI - Math.PI / 2 + r * 0.35;
+    const x = cx + R * Math.cos(ang), y = cy + R * Math.sin(ang);
+    edges.push(`<line class="viz-edge" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/>`);
+    const ports = (a.ports || []).length;
+    const rr = 7 + Math.min(ports, 10) * 1.4;
+    const cls = ports >= 6 ? "n3" : ports >= 3 ? "n2" : ports >= 1 ? "n1" : "n0";
+    const ip = a.ip || "", label = ip.length > 15 ? ip.slice(0, 14) + "…" : ip;
+    const svc = (a.services || "").slice(0, 90);
+    nodes.push(`<g class="viz-node ${cls}" data-ip="${esc(ip)}"><title>${esc(ip)} — ${ports} open port${ports != 1 ? "s" : ""}${svc ? "\n" + esc(svc) : ""}</title>` +
+      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rr.toFixed(1)}"/>` +
+      `<text x="${x.toFixed(1)}" y="${(y + rr + 11).toFixed(1)}" text-anchor="middle">${esc(label)}</text></g>`);
+  });
+  const hub = `<circle class="viz-hub" cx="${cx}" cy="${cy}" r="22"/><text class="viz-hub-t" x="${cx}" y="${cy + 4}" text-anchor="middle">${assets.length}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="viz-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Network host map">${edges.join("")}${hub}${nodes.join("")}</svg>`;
+}
+
+// ---- NSE script picker ----
+function toggleNseBrowser() {
+  const body = $("#net-nse-body"); if (!body) return;
+  const hidden = body.classList.toggle("hidden");
+  $("#net-nse-toggle").textContent = hidden ? "Browse scripts" : "Hide scripts";
+  if (!hidden && !NET_NSE) loadNseInventory();
+}
+async function loadNseInventory() {
+  const body = $("#net-nse-body");
+  body.innerHTML = '<div class="muted small">Loading script inventory…</div>';
+  let inv = {}; try { inv = await (await fetch("/api/network/scripts")).json(); } catch { }
+  NET_NSE = inv;
+  if (!inv.available) { body.innerHTML = `<div class="muted small">Script inventory unavailable${inv.error ? ": " + esc(inv.error) : ""}.</div>`; return; }
+  inv._aggr = new Set((inv.categories || []).filter((c) => c.aggressive).map((c) => c.name));
+  inv._safety = {}; (inv.scripts || []).forEach((s) => { inv._safety[s.name] = s.safety; });
+  renderNseBrowser();
+}
+function renderNseBrowser() {
+  const inv = NET_NSE, body = $("#net-nse-body"); if (!body || !inv) return;
+  const cats = (inv.categories || []).map((c) =>
+    `<button type="button" class="nse-cat${NET_SEL.has(c.name) ? " on" : ""}${c.aggressive ? " aggr" : ""}" data-tok="${esc(c.name)}">${esc(c.name)} <span class="muted">${c.count}</span>${c.aggressive ? " ⚠" : ""}</button>`).join("");
+  body.innerHTML = `<p class="muted small">${inv.total} scripts installed. Pick whole categories, or search for specific scripts. ⚠ marks intrusive categories/scripts — an explicit confirmation is required before they run.</p>
+    <div class="nse-cats">${cats}</div>
+    <input id="nse-search" class="netfilter" placeholder="search scripts by name or service (e.g. http-title, smb, ssl)…">
+    <div id="nse-results" class="nse-results"></div>
+    <div id="nse-help" class="nse-help hidden"></div>`;
+  body.querySelectorAll(".nse-cat").forEach((b) => { b.onclick = () => toggleNseToken(b.dataset.tok); });
+  $("#nse-search").oninput = (e) => nseSearch(e.target.value);
+}
+function nseSearch(q) {
+  const el = $("#nse-results"); if (!el || !NET_NSE) return;
+  q = (q || "").toLowerCase().trim();
+  if (q.length < 2) { el.innerHTML = '<div class="muted small">Type at least 2 characters to find scripts.</div>'; return; }
+  const hits = (NET_NSE.scripts || []).filter((s) => s.name.toLowerCase().includes(q) || (s.topic || "").toLowerCase().includes(q)).slice(0, 40);
+  if (!hits.length) { el.innerHTML = '<div class="muted small">No scripts match.</div>'; return; }
+  el.innerHTML = hits.map((s) => {
+    const aggr = s.safety === "intrusive" || s.safety === "aggressive";
+    return `<div class="nse-row${NET_SEL.has(s.name) ? " on" : ""}">
+      <button type="button" class="nse-pick" data-tok="${esc(s.name)}">${NET_SEL.has(s.name) ? "✓ " : "+ "}${esc(s.name)}</button>
+      <span class="nse-tag ${aggr ? "aggr" : "safe"}">${esc(s.safety)}</span>
+      <span class="muted small">${esc(s.topic)}</span>
+      <button type="button" class="nse-info" data-help="${esc(s.name)}" title="description">?</button></div>`;
+  }).join("");
+  el.querySelectorAll(".nse-pick").forEach((b) => { b.onclick = () => { toggleNseToken(b.dataset.tok); nseSearch($("#nse-search").value); }; });
+  el.querySelectorAll(".nse-info").forEach((b) => { b.onclick = () => nseHelp(b.dataset.help); });
+}
+async function nseHelp(name) {
+  const el = $("#nse-help"); if (!el) return;
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="muted small">Loading ${esc(name)}…</div>`;
+  let d = {}; try { d = await (await fetch(`/api/network/scripts/${encodeURIComponent(name)}`)).json(); } catch { }
+  el.innerHTML = `<div class="nse-help-h"><b>${esc(name)}</b> <button type="button" class="btn ghost small" id="nse-help-x">close</button></div><pre>${esc(d.help || "(no description)")}</pre>`;
+  $("#nse-help-x").onclick = () => el.classList.add("hidden");
+}
+function nseTokenAggressive(tok) {
+  if (!NET_NSE) return false;
+  if (NET_NSE._aggr && NET_NSE._aggr.has(tok)) return true;
+  const s = NET_NSE._safety && NET_NSE._safety[tok];
+  return s === "intrusive" || s === "aggressive";
+}
+function toggleNseToken(tok) {
+  if (NET_SEL.has(tok)) NET_SEL.delete(tok); else NET_SEL.add(tok);
+  renderNseSelection();
+  const body = $("#net-nse-body");
+  if (body) body.querySelectorAll(".nse-cat").forEach((b) => b.classList.toggle("on", NET_SEL.has(b.dataset.tok)));
+}
+function renderNseSelection() {
+  const el = $("#net-nse-sel"), cf = $("#net-nse-confirm"); if (!el) return;
+  const toks = [...NET_SEL];
+  if (!toks.length) {
+    el.innerHTML = '<span class="muted small">No scripts selected — the scan runs without NSE.</span>';
+    if (cf) cf.innerHTML = ""; return;
+  }
+  el.innerHTML = '<span class="muted small">Selected:</span> ' + toks.map((t) =>
+    `<span class="nse-chip${nseTokenAggressive(t) ? " aggr" : ""}">${esc(t)}${nseTokenAggressive(t) ? " ⚠" : ""} <button type="button" data-rm="${esc(t)}">×</button></span>`).join("");
+  el.querySelectorAll("[data-rm]").forEach((b) => { b.onclick = () => toggleNseToken(b.dataset.rm); });
+  const aggr = toks.some(nseTokenAggressive);
+  if (cf) cf.innerHTML = aggr
+    ? '<label class="chk aggr-confirm"><input type="checkbox" id="net-nse-ok"> I am authorized to run <b>intrusive</b> NSE scripts against this target.</label>'
+    : "";
+}
+
+// ---- local network / ARP discovery ----
+async function loadLocalNet() {
+  const el = $("#net-arp"); if (!el) return;
+  el.innerHTML = '<div class="card"><h3>Local network <span class="muted small">— ARP discovery</span></h3><div class="muted small">Checking toolbox network capabilities…</div></div>';
+  let caps = {}; try { caps = await (await fetch("/api/network/localnet")).json(); } catch { }
+  NET_CAPS = caps;
+  renderLocalNet(caps);
+}
+function renderLocalNet(caps) {
+  const el = $("#net-arp"); if (!el) return;
+  if (!caps.available) {
+    el.innerHTML = `<div class="card"><h3>Local network <span class="muted small">— ARP discovery</span></h3><p class="muted">${esc(caps.note || caps.error || "Toolbox not available.")}</p></div>`;
+    return;
+  }
+  const scopeClass = caps.scope === "host" ? "ok" : "warn";
+  const rows = [
+    ["Network mode", caps.network_mode || "—"],
+    ["Discovery scope", caps.scope_label || "—"],
+    ["Container address", caps.container_ip ? `${caps.container_ip}/${caps.prefix} (gw ${caps.gateway || "—"})` : "—"],
+    ["Raw packets (CAP_NET_RAW)", caps.net_raw ? "yes" : "no"],
+    ["Privileged", caps.privileged ? "yes" : "no"],
+  ];
+  const limits = (caps.limitations || []).map((l) => `<li>${esc(l)}</li>`).join("");
+  const def = esc(caps.default_scan || "");
+  el.innerHTML = `<div class="card"><h3>Local network <span class="muted small">— ARP discovery (layer 2)</span></h3>
+    <table class="kvtbl cap-tbl"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+    ${limits ? `<div class="limit ${scopeClass}"><b>Scope &amp; limitations</b><ul>${limits}</ul></div>` : ""}
+    <div class="netrow">
+      <label>Subnet <span class="muted">(ARP sweep)</span><input id="net-arp-subnet" value="${def}" placeholder="${def || "172.18.0.0/24"}"></label>
+      <div class="runbar" style="align-self:end">
+        <button class="btn primary" id="net-arp-run"${caps.can_arp ? "" : " disabled"}>▶ ARP discovery</button>
+        <span id="net-arp-msg" class="muted small"></span>
+      </div>
+    </div>
+    ${caps.can_arp ? "" : `<p class="warn small">ARP discovery is disabled: ${esc((caps.limitations || [])[0] || "CAP_NET_RAW is required.")}</p>`}
+  </div>`;
+  const b = $("#net-arp-run"); if (b && caps.can_arp) b.onclick = startArpScan;
+}
+async function startArpScan() {
+  const subnet = $("#net-arp-subnet") ? $("#net-arp-subnet").value.trim() : "";
+  $("#net-arp-msg").textContent = "starting…";
+  let j;
+  try { j = await (await fetch("/api/network/arp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: PROJECT, subnet }) })).json(); }
+  catch { $("#net-arp-msg").textContent = "request failed"; return; }
+  if (j.error) { $("#net-arp-msg").textContent = j.error; return; }
+  $("#net-arp-msg").textContent = `ARP sweep of ${esc(j.subnet)} on the ${esc(j.scope_label)}…`;
+  $("#net-arp-run").disabled = true;
+  pollNetwork();
+}
+function renderArpResult(res) {
+  const el = $("#net-results"); if (!el) return;
+  NET_LAST_RES = null;   // an ARP sweep has no NSE output to export
+  const hosts = res.hosts || [];
+  if (res.error && !hosts.length) { el.innerHTML = `<div class="card"><h3>ARP discovery</h3><p class="bad">${esc(res.error)}</p></div>`; return; }
+  let html = `<div class="card"><h3>ARP discovery <span class="muted small">${esc(res.command || "")}</span></h3>
+    <p class="warn small"><b>Scope:</b> ${esc(res.scope_label || "")} — ${esc(res.note || "")}</p>`;
+  if ((res.limitations || []).length) html += `<div class="limit warn"><ul>${res.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`;
+  if (!hosts.length) html += '<p class="muted">No hosts responded to ARP on this network.</p>';
+  else html += '<table class="lst"><thead><tr><th>IP</th><th>MAC</th><th>Vendor</th><th>Hostname</th></tr></thead><tbody>' +
+    hosts.map((h) => `<tr><td><b>${esc(h.ip || h.ipv6)}</b></td><td class="small">${esc(h.mac || "")}</td><td class="small">${esc(h.vendor || "")}</td><td class="small">${esc((h.hostnames || []).map((n) => n.name).join(", "))}</td></tr>`).join("") + '</tbody></table>';
+  if (res.inventory) html += `<p class="muted small">Inventory updated: ${res.inventory.added} new, ${res.inventory.updated} updated.</p>`;
+  el.innerHTML = html + "</div>";
 }
 
 $("#auth-form").addEventListener("submit", submitAuth);
