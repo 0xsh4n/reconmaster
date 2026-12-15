@@ -424,6 +424,7 @@ async function init() {
   bindWorkspace();
   $("#stopbtn").onclick = stopAutonomous;
   $("#newproj").onclick = newProject;
+  $("#clearscans")?.addEventListener("click", clearScanHistory);
   $("#newproj-form").addEventListener("submit", submitNewProject);
   $("#newproj-cancel").onclick = () => $("#newproj-dialog").close();
   $("#newproj-dialog").addEventListener("click", (e) => { if (e.target.id === "newproj-dialog") e.target.close(); });
@@ -513,17 +514,49 @@ async function loadScans() {
   if (!PROJECT) return;
   const ss = await (await fetch(`/api/projects/${PROJECT}/scans`)).json();
   $("#scanhint").textContent = ss.length ? String(ss.length) : "";
+  const clr = $("#clearscans");
+  if (clr) clr.hidden = !ss.some((s) => !["running", "awaiting_approval", "paused"].includes(s.status));
   const ul = $("#scanlist");
   if (!ss.length) { ul.innerHTML = '<li class="muted small">No assessments yet. Configure one in the Autonomous Pentester.</li>'; return; }
-  ul.innerHTML = ss.map((s) => `<li data-sid="${s.id}" class="${s.id === SCAN_ID ? "sel" : ""}" tabindex="0" data-name="${esc(s.target || "")}">
-      <span><b>${esc(s.target)}</b> <span class="st ${esc(s.status)}">${esc(s.status)}</span></span>
+  ul.innerHTML = ss.map((s) => {
+    const live = ["running", "awaiting_approval", "paused"].includes(s.status);
+    return `<li data-sid="${s.id}" class="${s.id === SCAN_ID ? "sel" : ""}" tabindex="0" data-name="${esc(s.target || "")}">
+      <span class="srow-top"><span class="stitle"><b>${esc(s.target)}</b> <span class="st ${esc(s.status)}">${esc(s.status)}</span></span>${live ? "" : `<button class="sdel" type="button" data-del="${s.id}" title="Delete assessment" aria-label="Delete assessment ${esc(s.target)}">${svgIcon("trash")}</button>`}</span>
       <span class="ssum">${esc(s.summary || s.workflow || "")}</span>
-      <span class="sdate">${esc(s.started || "")}</span></li>`).join("");
+      <span class="sdate">${esc(s.started || "")}</span></li>`;
+  }).join("");
   ul.querySelectorAll("li[data-sid]").forEach((li) => {
     const open = () => go(`#scan/${li.dataset.sid}`);
-    li.addEventListener("click", open);
+    li.addEventListener("click", (e) => { if (!e.target.closest("[data-del]")) open(); });
     li.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   });
+  ul.querySelectorAll("[data-del]").forEach((b) =>
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm("Delete this assessment from history? This cannot be undone.")) return;
+      const sid = +b.dataset.del;
+      const r = await fetch(`/api/scans/${sid}`, { method: "DELETE" });
+      if (!r.ok) { toast("Could not delete assessment.", "err"); return; }
+      if (SCAN_ID === sid) SCAN_ID = null;
+      toast("Assessment deleted.", "ok");
+      await loadScans();
+      applySideFilter();
+    }));
+  applySideFilter();
+}
+async function clearScanHistory() {
+  if (!PROJECT) return;
+  let ss = [];
+  try { ss = await (await fetch(`/api/projects/${PROJECT}/scans`)).json(); } catch { return; }
+  const dead = ss.filter((s) => !["running", "awaiting_approval", "paused"].includes(s.status));
+  if (!dead.length) { toast("No finished assessments to clear.", "info"); return; }
+  if (!confirm(`Delete ${dead.length} finished assessment(s) from history? This cannot be undone.`)) return;
+  for (const s of dead) {
+    try { await fetch(`/api/scans/${s.id}`, { method: "DELETE" }); } catch { }
+    if (SCAN_ID === s.id) SCAN_ID = null;
+  }
+  toast(`Cleared ${dead.length} assessment(s).`, "ok");
+  await loadScans();
   applySideFilter();
 }
 function projName(pid) {
@@ -737,6 +770,10 @@ function assessmentPanelsMarkup() {
     </div></section>
   <section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked — and why.</div></div></div>
     <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
+  <section class="card auto-authcrawl-card"><div class="auto-traffic-head"><div><h3>Authenticated crawl</h3><div id="auto-ac-meta" class="muted small">Pages and URLs reached behind login.</div></div></div>
+    <div id="auto-authcrawl" class="auto-authcrawl"><div class="muted small">Add testing identities in the scope form to crawl behind login.</div></div></section>
+  <section class="card auto-aiusage-card"><div class="auto-traffic-head"><div><h3>AI usage</h3><div id="auto-ai-meta" class="muted small">Model, token totals, and estimated spend for this assessment.</div></div></div>
+    <div id="auto-aiusage" class="auto-aiusage"><div class="muted small">AI usage appears once the planner and analyzers run.</div></div></section>
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
   <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
@@ -842,6 +879,12 @@ async function loadAutonomousTab() {
         </div>
         <label for="auto-exclusions" style="margin-top:12px">Excluded hosts or domains <span class="muted">(optional)</span></label>
         <textarea id="auto-exclusions" class="auto-targets auto-exclusions" rows="2" placeholder="admin.example.com"></textarea>
+        <details class="auto-ident">
+          <summary class="auto-ident-summary">Authenticated testing identities <span class="muted">(optional)</span><span class="auto-ident-count" id="auto-ident-count"></span></summary>
+          <p class="auto-ident-help">Let the agent sign in and crawl behind login on in-scope targets. Session token, cookie, or form login &mdash; used only against authorized targets, and secrets are redacted in evidence.</p>
+          <div id="auto-identities" class="auto-identities"></div>
+          <button class="btn ghost small" id="auto-ident-add" type="button">+ Add identity</button>
+        </details>
         <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
       </section>
       <section class="card auto-scope-review hidden" id="auto-scope-review">
@@ -868,6 +911,21 @@ async function loadAutonomousTab() {
       $(sel).onchange = invalidate;
     });
     $("#auto-start").onclick = startAutonomous;
+    const identWrap = $("#auto-identities");
+    $("#auto-ident-add").onclick = () => {
+      identWrap.insertAdjacentHTML("beforeend", identityRowMarkup());
+      updateIdentCount();
+      const last = identWrap.lastElementChild;
+      if (last) last.querySelector(".id-name")?.focus();
+    };
+    identWrap.onclick = (e) => {
+      const rm = e.target.closest(".id-remove");
+      if (rm) { rm.closest("[data-identity]")?.remove(); updateIdentCount(); }
+    };
+    identWrap.onchange = (e) => {
+      const sel = e.target.closest(".id-method");
+      if (sel) toggleIdentityMethod(sel.closest("[data-identity]"), sel.value);
+    };
     $("#auto-method-refresh").onclick = () => loadMethodology(true);
     $("#auto-pause").onclick = pauseAutonomous;
     $("#auto-resume").onclick = resumeAutonomous;
@@ -875,19 +933,6 @@ async function loadAutonomousTab() {
   }
   loadMethodology();
   if (!stored) await pollAutonomousOnce();
-}
-
-async function loadAutonomousHistory() {
-  if (!PROJECT) return;
-  let d = { assessments: [] };
-  try { d = await (await fetch(`/api/projects/${PROJECT}/autonomous`)).json(); } catch { }
-  const sel = $("#auto-history");
-  if (!sel) return;
-  const rows = d.assessments || [];
-  sel.innerHTML = '<option value="">Previous assessments…</option>' + rows.map((a) =>
-    `<option value="${a.id}">#${a.id} · ${esc(a.target)} (${esc(a.profile)} · ${esc(a.state)})</option>`).join("");
-  const rb = $("#auto-resume-db");
-  if (rb) rb.disabled = !sel.value;
 }
 
 function scopeAssetMarkup(items) {
@@ -937,9 +982,96 @@ async function previewAutonomousScope() {
   finally { $("#auto-scope-load").disabled = false; }
 }
 
+function identityRowMarkup() {
+  return `<div class="auto-identity" data-identity>
+    <div class="auto-identity-head">
+      <input class="id-name" placeholder="Name (e.g. admin)" autocomplete="off" spellcheck="false">
+      <select class="id-role" aria-label="Role">
+        <option value="user">user</option><option value="admin">admin</option>
+        <option value="low">low-priv</option><option value="guest">guest</option>
+      </select>
+      <select class="id-method" aria-label="Auth method">
+        <option value="bearer">Bearer token</option><option value="cookie">Session cookie</option><option value="form">Form login</option>
+      </select>
+      <button class="icon-btn id-remove" type="button" aria-label="Remove identity" title="Remove identity"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
+    <label class="id-field" data-method="bearer"><span>Token</span><input class="id-token" type="password" placeholder="eyJ… (or full &quot;Bearer …&quot;)" autocomplete="off"></label>
+    <label class="id-field hidden" data-method="cookie"><span>Cookie header</span><input class="id-cookie" type="text" placeholder="SESSION=abc123; csrftoken=…" autocomplete="off" spellcheck="false"></label>
+    <div class="id-field id-form hidden" data-method="form">
+      <label><span>Login URL</span><input class="id-login-url" type="url" placeholder="https://app.example.com/login" autocomplete="off" spellcheck="false"></label>
+      <div class="id-form-creds">
+        <label><span>Username</span><input class="id-username" type="text" autocomplete="off" spellcheck="false"></label>
+        <label><span>Password</span><input class="id-password" type="password" autocomplete="off"></label>
+      </div>
+    </div>
+    <div class="id-verify">
+      <label><span>Verify URL <span class="muted">(optional)</span></span><input class="id-verify-url" type="url" placeholder="https://app.example.com/account" autocomplete="off" spellcheck="false"></label>
+      <label><span>Signed-in text <span class="muted">(optional)</span></span><input class="id-success" type="text" placeholder="Sign out" autocomplete="off" spellcheck="false"></label>
+    </div>
+  </div>`;
+}
+
+function toggleIdentityMethod(row, method) {
+  if (!row) return;
+  row.querySelectorAll(".id-field[data-method]").forEach((f) => {
+    f.classList.toggle("hidden", f.dataset.method !== method);
+  });
+}
+
+function updateIdentCount() {
+  const n = document.querySelectorAll("#auto-identities [data-identity]").length;
+  const el = $("#auto-ident-count");
+  if (el) el.textContent = n ? `${n} configured` : "";
+}
+
+function parseCookieString(s) {
+  const out = {};
+  (s || "").split(";").forEach((pair) => {
+    const i = pair.indexOf("=");
+    if (i > 0) {
+      const k = pair.slice(0, i).trim();
+      if (k) out[k] = pair.slice(i + 1).trim();
+    }
+  });
+  return out;
+}
+
+function collectIdentities() {
+  const out = [];
+  document.querySelectorAll("#auto-identities [data-identity]").forEach((row) => {
+    const val = (sel) => (row.querySelector(sel)?.value || "").trim();
+    const method = val(".id-method");
+    const ident = {};
+    const name = val(".id-name");
+    if (name) ident.name = name;
+    const role = val(".id-role");
+    if (role) ident.role = role;
+    let ok = false;
+    if (method === "bearer") {
+      const t = val(".id-token");
+      if (t) { ident.token = t; ok = true; }
+    } else if (method === "cookie") {
+      const cookies = parseCookieString(val(".id-cookie"));
+      if (Object.keys(cookies).length) { ident.cookies = cookies; ok = true; }
+    } else if (method === "form") {
+      const lu = val(".id-login-url");
+      const u = row.querySelector(".id-username")?.value || "";
+      const p = row.querySelector(".id-password")?.value || "";
+      if (lu && u && p) { ident.login_url = lu; ident.username = u; ident.password = p; ok = true; }
+    }
+    const vu = val(".id-verify-url");
+    if (vu) ident.verify_url = vu;
+    const sx = val(".id-success");
+    if (sx) ident.success = sx;
+    if (ok) out.push(ident);
+  });
+  return out;
+}
+
 async function startAutonomous() {
   if (!AUTO_SCOPE_PREVIEW) { $("#auto-msg").textContent = "Load and review program scope first."; return; }
   $("#auto-msg").textContent = "Starting autonomous assessment…";
+  const identities = collectIdentities();
   const body = {
     project_id: PROJECT,
     engagement_url: AUTO_SCOPE_PREVIEW.url,
@@ -950,12 +1082,14 @@ async function startAutonomous() {
     profile: "active_controlled",
     require_approval: true,
   };
+  if (identities.length) body.test_identities = identities;
   const r = await fetch("/api/autonomous/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not start assessment."; return; }
   SCAN_ID = j.scan_id; VIEW = "live";
   $("#curtarget").textContent = j.target || "";
-  $("#auto-msg").textContent = `Running ${j.targets.length} target worker(s) in assessment #${j.scan_id}…`;
+  $("#auto-msg").textContent = `Running ${j.targets.length} target worker(s) in assessment #${j.scan_id}…`
+    + (identities.length ? ` Authenticated crawl with ${identities.length} identity(ies).` : "");
   await loadScans();
   startAutoPoll();
 }
@@ -966,15 +1100,6 @@ async function stopAutonomous() { await fetch("/api/autonomous/stop", { method: 
 async function approveAutonomous(ok) {
   await fetch("/api/autonomous/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approved: ok }) });
   await pollAutonomousOnce();
-}
-async function resumeSavedAutonomous() {
-  const aid = $("#auto-history")?.value;
-  if (!aid) return;
-  const r = await fetch(`/api/autonomous/resume/${aid}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-  const j = await r.json();
-  if (!r.ok) { toast(j.error || "Could not resume.", "err"); return; }
-  SCAN_ID = j.scan_id; VIEW = "live";
-  startAutoPoll();
 }
 async function triageCandidate(cid, newState) {
   const r = await fetch(`/api/autonomous/candidate/${encodeURIComponent(cid)}`, {
@@ -990,7 +1115,7 @@ async function pollAutonomousOnce() {
   updateAiLive(st.ai_usage, st.subagents);
   renderAutonomous(st);
   if (st.scan_id && st.results && (st.status === "done" || st.status === "stopped" || st.status === "error")) {
-    adopt(st); render(); loadScans(); loadAutonomousHistory();
+    adopt(st); render(); loadScans();
     METHODOLOGY_CACHE = null; loadMethodology(true);
     stopAutoPoll();
   }
@@ -1013,6 +1138,39 @@ function renderCoverage(cov) {
     </div>`;
   }).join("");
   return `<div class="cov-list">${rows}</div>`;
+}
+function renderAuthCrawl(ac) {
+  const idents = ac.identities || [];
+  if (!idents.length) {
+    return `<div class="muted small">${ac.configured ? "Authenticated crawl pending…" : "Add testing identities in the scope form to crawl behind login."}</div>`;
+  }
+  const rows = idents.map((i) => {
+    const okCls = i.authenticated ? "ok" : "warn";
+    const methods = (i.methods || []).map((m) => `<code>${esc(m)}</code>`).join(" ");
+    return `<div class="ac-row">
+      <div class="ac-main"><span class="ac-state ${okCls}">${i.authenticated ? "authenticated" : "not authenticated"}</span><b>${esc(i.name || "identity")}</b>${i.role ? `<small class="muted">${esc(i.role)}</small>` : ""}${methods ? `<span class="ac-methods">${methods}</span>` : ""}</div>
+      ${i.verify_note ? `<div class="ac-note muted small">${esc(i.verify_note)}</div>` : ""}
+    </div>`;
+  }).join("");
+  return `<div class="ac-list">${rows}</div>`;
+}
+function renderAiUsage(u) {
+  if (!u || !(u.total_tokens || u.calls || u.estimated_cost_usd)) {
+    return `<div class="muted small">AI usage appears once the planner and analyzers run.</div>`;
+  }
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  const cost = Number(u.estimated_cost_usd || 0);
+  const costStr = cost ? "$" + cost.toFixed(cost < 1 ? 4 : 2) : "$0.00";
+  const rows = [`<div class="aiu-row"><span class="aiu-k">Total tokens</span><span class="aiu-v">${fmt(u.total_tokens)}</span></div>`];
+  if (u.prompt_tokens || u.completion_tokens) {
+    rows.push(`<div class="aiu-row"><span class="aiu-k">Prompt / completion</span><span class="aiu-v">${fmt(u.prompt_tokens)} / ${fmt(u.completion_tokens)}</span></div>`);
+  }
+  rows.push(`<div class="aiu-row"><span class="aiu-k">Estimated cost</span><span class="aiu-v aiu-cost">${costStr}</span></div>`);
+  if (u.calls) rows.push(`<div class="aiu-row"><span class="aiu-k">AI calls</span><span class="aiu-v">${fmt(u.calls)}</span></div>`);
+  if (u.subagent_tokens) {
+    rows.push(`<div class="aiu-row"><span class="aiu-k">Subagents</span><span class="aiu-v">${fmt(u.subagent_tokens)} tok${u.subagent_cost_usd ? " · $" + Number(u.subagent_cost_usd).toFixed(4) : ""}</span></div>`);
+  }
+  return `<div class="aiu-list">${rows.join("")}</div><div class="aiu-note muted small">Cost is an estimate; verify against your provider dashboard.</div>`;
 }
 function valSummary(cands) {
   const n = cands.length;
@@ -1051,6 +1209,26 @@ function renderAutonomous(st) {
     $("#auto-coverage").innerHTML = covHosts.length
       ? renderCoverage(cov)
       : '<div class="muted small">Coverage builds as hosts are assessed.</div>';
+  }
+  const ac = st.auth_crawl || (st.results || {}).auth_crawl || {};
+  if ($("#auto-ac-meta")) {
+    $("#auto-ac-meta").textContent = ac.configured
+      ? `${ac.authenticated || 0}/${ac.configured} identity(ies) authenticated · ${ac.pages_behind_auth || 0} pages behind login · ${ac.new_urls || 0} new URL(s)${ac.playwright_available ? " · JS rendering on" : ""}`
+      : "Pages and URLs reached behind login.";
+  }
+  if ($("#auto-authcrawl")) {
+    $("#auto-authcrawl").innerHTML = renderAuthCrawl(ac);
+  }
+  const aiu = st.ai_usage || (st.results || {}).ai_usage || {};
+  if ($("#auto-ai-meta")) {
+    const pm = [aiu.provider, aiu.model].filter(Boolean).join(" · ");
+    const aiCost = Number(aiu.estimated_cost_usd || 0);
+    $("#auto-ai-meta").textContent = (aiu.total_tokens || aiu.calls)
+      ? `${pm ? pm + " · " : ""}${Number(aiu.total_tokens || 0).toLocaleString()} tokens · ${aiCost ? "$" + aiCost.toFixed(aiCost < 1 ? 4 : 2) : "$0.00"}${aiu.calls ? " · " + aiu.calls + " call(s)" : ""}`
+      : "Model, token totals, and estimated spend for this assessment.";
+  }
+  if ($("#auto-aiusage")) {
+    $("#auto-aiusage").innerHTML = renderAiUsage(aiu);
   }
   const proxy = (st.results || {}).proxy || {};
   if ($("#auto-proxy-status")) $("#auto-proxy-status").textContent = proxy.enabled
@@ -1216,4 +1394,5 @@ function renderAttackGraph(graph) {
   return `<div class="auto-graph-scroll"><svg class="auto-graph-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Evidence-backed attack surface graph">${links}${marks}</svg></div>${allNodes.length > nodes.length ? `<small class="muted small">Showing ${nodes.length} of ${allNodes.length} entities; full graph is in the ZIP export.</small>` : ""}`;
 }
 
+$("#auth-form")?.addEventListener("submit", submitAuth);
 boot();

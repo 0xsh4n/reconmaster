@@ -47,6 +47,7 @@ from . import nucleigen as nucleigen_mod
 from . import oob as oob_mod
 from . import params as params_mod
 from . import passive as passive_mod
+from . import authcrawl as authcrawl_mod
 from . import search as search_mod
 from . import spider as spider_mod
 from . import sqli as sqli_mod
@@ -882,7 +883,7 @@ class AutonomousExecutor:
         return tools_mod.curl_request(args["url"], timeout=int(self.timeout), through_proxy=True)
 
     def _cap_spider(self, args: dict) -> dict:
-        return spider_mod.run(
+        report = spider_mod.run(
             args["seeds"], scope=self.scope, session=self.session,
             max_pages=int(args.get("max_pages") or 80),
             max_depth=int(args.get("max_depth") or 3),
@@ -892,6 +893,69 @@ class AutonomousExecutor:
             skip_stateful=bool(args.get("skip_stateful", True)),
             cancel=self.cancel_fn,
         )
+        self._augment_with_auth_crawl(report, args)
+        return report
+
+    def _augment_with_auth_crawl(self, report: dict, args: dict) -> None:
+        """Run authenticated crawls (when test identities exist) and fold the
+        URLs/forms discovered behind login into ``report`` so the rest of the
+        pipeline (param inventory, URL intel, validators, discovery queue) picks
+        them up. Degrades silently when no identities are configured."""
+        identities = list(getattr(self.scope, "test_identities", None) or [])
+        try:
+            if not identities:
+                auth = authcrawl_mod.run([], args.get("seeds") or [],
+                                         make_session=lambda: None, scope=self.scope)
+            else:
+                def _make_authed_session():
+                    return _ScopedSession(self.scope, self.recorder, verify=self.verify_ssl)
+                auth = authcrawl_mod.run(
+                    identities, args.get("seeds") or [], make_session=_make_authed_session,
+                    scope=self.scope, baseline_urls=report.get("urls") or [],
+                    max_pages=min(int(args.get("max_pages") or 80), authcrawl_mod.DEFAULT_MAX_PAGES),
+                    max_depth=int(args.get("max_depth") or 3),
+                    timeout=self.timeout, verify=self.verify_ssl,
+                    rate_limit=max(1, self.rate_limit), cancel=self.cancel_fn,
+                )
+        except Exception as exc:
+            report["auth_crawl"] = {"ran": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+            return
+
+        new_urls = auth.get("new_urls") or []
+        if new_urls:
+            existing = report.get("urls") or []
+            seen = set(existing)
+            merged = list(existing)
+            for u in new_urls:
+                if u not in seen:
+                    seen.add(u)
+                    merged.append(u)
+            report["urls"] = merged
+            report["forms"] = (report.get("forms") or []) + (auth.get("new_forms") or [])
+            try:
+                report["paths"] = sorted({urlparse(u).path or "/" for u in merged})
+                report["param_names"] = sorted(
+                    {p for u in merged for p in parse_qs(urlparse(u).query, keep_blank_values=True)})
+                report["total"] = len(merged)
+            except Exception:
+                pass
+
+        report["auth_crawl"] = {
+            "ran": bool(auth.get("ran")),
+            "reason": auth.get("reason"),
+            "identities": auth.get("identities", []),
+            "crawls": auth.get("crawls", []),
+            "authenticated_count": auth.get("authenticated_count", 0),
+            "new_url_count": len(new_urls),
+            "pages_behind_auth": auth.get("pages_behind_auth", 0),
+            "playwright_available": auth.get("playwright_available", False),
+        }
+        if not auth.get("ran"):
+            try:
+                self.memory.skipped_reasons.setdefault(
+                    "auth_crawl", auth.get("reason") or "authenticated crawl not run")
+            except Exception:
+                pass
 
     def _cap_url_intel_active(self, args: dict) -> dict:
         return urls_mod.run(
@@ -1805,6 +1869,7 @@ class AutonomousEngine:
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             usage.setdefault(key, 0)
         usage.setdefault("estimated_cost_usd", 0.0)
+        usage.setdefault("calls", 0)
         if self.scan_id:
             sub = subagents_mod.MANAGER.usage_for_scan(self.scan_id)
             for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
@@ -1812,6 +1877,11 @@ class AutonomousEngine:
             usage["estimated_cost_usd"] = round(
                 float(usage.get("estimated_cost_usd") or 0.0)
                 + float(sub.get("estimated_cost_usd") or 0.0), 6)
+            usage["calls"] = int(usage.get("calls") or 0) + int(sub.get("calls") or 0)
+            usage["subagent_tokens"] = int(sub.get("total_tokens") or 0)
+            usage["subagent_cost_usd"] = round(float(sub.get("estimated_cost_usd") or 0.0), 6)
+        usage["provider"] = self.ai_provider
+        usage["model"] = self.ai_model
         return usage
 
     def _subagent_rows(self) -> list[dict]:

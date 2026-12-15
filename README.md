@@ -12,6 +12,7 @@ The Autonomous Pentester is the main workspace. Reconnaissance is used internall
 - **Scope:** published program scope is re-fetched when a run starts. Out-of-scope assets and operator exclusions are enforced during testing. Manual subdomain expansion is opt-in; program scope expansion only includes hosts authorized by a published wildcard.
 - **Workers:** each target receives an isolated assessment worker. Up to three workers run concurrently; additional targets queue. A parent assessment aggregates status, evidence, findings, and the final report.
 - **Web discovery:** the native spider and Katana crawl JavaScript-enabled applications. Docker ffuf performs bounded common-path discovery, and Arjun discovers parameters on a small set of crawled endpoints.
+- **Authenticated crawling:** optional test identities — a bearer token, cookies, or form-login credentials — let workers crawl behind authentication. Pages and forms reachable only while signed in are added to the test surface, and the assessment summarizes how many identities authenticated and how many pages sit behind login. State-changing links such as logout are discovered but not followed. Credentials are used only during the run and are never written to the stored results. JavaScript-rendered login flows are supported when Playwright is installed.
 - **HTTP traffic:** the Docker toolbox includes mitmproxy. Bountrex captures scanner traffic and runs a curl baseline through the proxy; captured requests appear in the assessment workspace.
 - **Activity and graphs:** review timestamped worker logs, command output, and an evidence-linked attack-surface graph. The methodology view charts tool yield and validated finding patterns across completed assessments.
 - **Findings:** only confirmed findings with an in-scope HTTP(S) endpoint, validation method, request and response evidence, and at least two reproduction steps enter the report. This gate is intended to reduce false positives; it cannot guarantee that every finding is correct. Unconfirmed signals remain out of the report.
@@ -63,9 +64,10 @@ The Docker build supports trusted custom CA certificates in [`docker/certs/`](do
 2. In **Autonomous Pentester**, either enter a HackerOne/Bugcrowd engagement URL or provide manual targets.
 3. For a bounty program, configure its read-only scope API credentials under **Settings → API Integrations**. Bountrex fetches scope again at start so changes to the preview cannot broaden authorization.
 4. Review in-scope and excluded targets. Enable subdomain expansion only when the authorization permits it. Enable private ranges only for an authorized internal or lab assessment.
-5. Start the assessment. Each target is assigned its own worker; the target queue shows queued, active, completed, stopped, or failed work.
-6. Review captured HTTP traffic and validated DAST findings. Open a finding's **Manual reproduction** section for the request, response, and steps.
-7. Use **Reports & exports** for HTML, PDF, Markdown, full JSON, findings CSV/JSON, or the complete ZIP bundle.
+5. Optionally add **test identities** under the scope form — a bearer token, cookies, or form-login credentials — to crawl authenticated areas of the application. Identities are applied only during the run and are not stored with the assessment.
+6. Start the assessment. Each target is assigned its own worker; the target queue shows queued, active, completed, stopped, or failed work.
+7. Review captured HTTP traffic and validated DAST findings. Open a finding's **Manual reproduction** section for the request, response, and steps.
+8. Use **Reports & exports** for HTML, PDF, Markdown, full JSON, findings CSV/JSON, or the complete ZIP bundle.
 
 Settings include the default request rate and timeout, AI provider configuration, appearance, and whether intrusive validation requires approval. API credentials are encrypted at rest. Set `RECONMASTER_SECRET_KEY` to provide the encryption key through the environment, or let Bountrex create `instance/secret.key`. Set `RECONMASTER_DB` to use a different database file.
 
@@ -76,6 +78,7 @@ app.py                         Flask API, authentication, report downloads
 recon/autonomous_routes.py     Scope review and assessment controls
 recon/autonomous_coordinator.py Per-target workers and aggregate assessment
 recon/autonomous_engine.py     Scope guard, planning, DAST validation and evidence gate
+recon/authcrawl.py             Test-identity sign-in and authenticated crawl
 recon/intercept.py             mitmproxy lifecycle, flow storage and analysis
 recon/intercept_routes.py      Authenticated flow ingestion and review endpoints
 recon/attack_graph.py          Evidence-backed graph model

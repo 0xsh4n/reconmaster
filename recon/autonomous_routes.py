@@ -293,7 +293,7 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             targets = [t for t in targets if not excluded_target(t)]
             if not targets:
                 return jsonify(error="Every target was excluded; nothing can be assessed."), 400
-        test_identities = data.get("test_identities") or []
+        test_identities = [i for i in (data.get("test_identities") or []) if isinstance(i, dict)][:5]
         require_approval = data.get("require_approval")
         if require_approval is None:
             require_approval = bool(appsettings.get_setting("autonomous_approval_required", True))

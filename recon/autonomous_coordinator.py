@@ -511,6 +511,7 @@ class AutonomousCoordinator:
             "tools": tool_outputs,
             "spider": {"target_runs": spiders,
                        "urls": list(dict.fromkeys(url for row in spiders for url in row.get("urls", [])))},
+            "auth_crawl": self._auth_crawl_summary(spiders),
             "checklist": checklist_result,
             "logs": logs[-2000:],
             "attack_graph": graph,
@@ -518,6 +519,35 @@ class AutonomousCoordinator:
             "methodology": self.results.get("methodology") or methodology.recommend(),
             "subagents": list(subagents.values()),
             "agent_events": list(self.events),
+        }
+
+    def _auth_crawl_summary(self, spiders: list[dict]) -> dict[str, Any]:
+        """Aggregate per-target authenticated-crawl results for the dashboard.
+
+        Identities are deduped across targets by (name, role); an identity counts
+        as authenticated if it authenticated on any target. Carries no secrets."""
+        configured = len(getattr(self.scope, "test_identities", None) or [])
+        runs = [s.get("auth_crawl") for s in spiders if isinstance(s.get("auth_crawl"), dict)]
+        idents: dict[tuple, dict] = {}
+        for r in runs:
+            for ident in (r.get("identities") or []):
+                key = (ident.get("name"), ident.get("role"))
+                prev = idents.get(key)
+                if prev is None or (ident.get("authenticated") and not prev.get("authenticated")):
+                    idents[key] = {
+                        "name": ident.get("name"), "role": ident.get("role"),
+                        "methods": ident.get("methods") or [],
+                        "authenticated": bool(ident.get("authenticated")),
+                        "verify_note": ident.get("verify_note"),
+                    }
+        return {
+            "configured": configured,
+            "ran": any(r.get("ran") for r in runs),
+            "authenticated": sum(1 for v in idents.values() if v.get("authenticated")),
+            "pages_behind_auth": sum(int(r.get("pages_behind_auth") or 0) for r in runs),
+            "new_urls": sum(int(r.get("new_url_count") or 0) for r in runs),
+            "playwright_available": any(r.get("playwright_available") for r in runs),
+            "identities": list(idents.values()),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -533,19 +563,26 @@ class AutonomousCoordinator:
             events = sorted([ev for snap in worker_snaps for ev in snap.get("events", [])],
                             key=lambda ev: ev.get("ts", ""))[-500:]
             usage = {"prompt_tokens": 0, "completion_tokens": 0,
-                     "total_tokens": 0, "estimated_cost_usd": 0.0}
+                     "total_tokens": 0, "estimated_cost_usd": 0.0, "calls": 0}
             for engine in self.engines.values():
+                tu = engine.memory.token_usage or {}
                 for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
-                    usage[key] += int((engine.memory.token_usage or {}).get(key, 0) or 0)
-                usage["estimated_cost_usd"] += float(
-                    (engine.memory.token_usage or {}).get("estimated_cost_usd", 0) or 0
-                )
+                    usage[key] += int(tu.get(key, 0) or 0)
+                usage["estimated_cost_usd"] += float(tu.get("estimated_cost_usd", 0) or 0)
+                usage["calls"] += int(tu.get("calls", 0) or 0)
             subagent_usage = SUBAGENT_MANAGER.usage_for_scan(self.scan_id)
             for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
                 usage[key] += int(subagent_usage.get(key, 0) or 0)
+            usage["calls"] += int(subagent_usage.get("calls", 0) or 0)
+            usage["subagent_tokens"] = int(subagent_usage.get("total_tokens", 0) or 0)
+            usage["subagent_cost_usd"] = round(float(subagent_usage.get("estimated_cost_usd", 0) or 0), 6)
             usage["estimated_cost_usd"] = round(
                 usage["estimated_cost_usd"] + float(subagent_usage.get("estimated_cost_usd", 0) or 0), 6
             )
+            _first = next(iter(self.engines.values()), None)
+            if _first is not None:
+                usage["provider"] = getattr(_first, "ai_provider", None)
+                usage["model"] = getattr(_first, "ai_model", None)
             return {
                 "scan_id": self.scan_id,
                 "assessment_id": None,
@@ -576,6 +613,7 @@ class AutonomousCoordinator:
                 "model_metadata": {}, "traffic_count": sum(s.get("traffic_count", 0) for s in worker_snaps),
                 "subagents": self.results.get("subagents", []),
                 "coverage": self.ledger.to_dict(),
+                "auth_crawl": self.results.get("auth_crawl", {}),
                 "results": self.results,
                 "target_status": [dict(v) for v in self.target_status.values()],
             }

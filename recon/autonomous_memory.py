@@ -63,8 +63,9 @@ class AssessmentMemory:
     skipped_reasons: dict[str, str] = field(default_factory=dict)
 
     model_metadata: dict[str, Any] = field(default_factory=dict)
-    token_usage: dict[str, int] = field(
-        default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    token_usage: dict[str, Any] = field(
+        default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0,
+                                 "total_tokens": 0, "estimated_cost_usd": 0.0, "calls": 0}
     )
 
     def mark_test_completed(self, test_key: str, *, tool: str, status: str, summary: str = "") -> None:
@@ -125,6 +126,10 @@ class AssessmentMemory:
         self.token_usage["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
         self.token_usage["completion_tokens"] += int(usage.get("completion_tokens") or 0)
         self.token_usage["total_tokens"] += int(usage.get("total_tokens") or 0)
+        self.token_usage["estimated_cost_usd"] = round(
+            float(self.token_usage.get("estimated_cost_usd", 0) or 0)
+            + float(usage.get("estimated_cost_usd") or 0), 6)
+        self.token_usage["calls"] = int(self.token_usage.get("calls", 0) or 0) + 1
 
     def upsert_candidate(self, cand: dict[str, Any]) -> dict[str, Any]:
         cid = cand["id"]
