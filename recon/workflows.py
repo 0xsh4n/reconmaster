@@ -22,6 +22,8 @@ MODULES = [
      "curated sensitive files / backups / .git / source maps (opt-in, rate-limited)"),
     ("search", "Search-engine OSINT", "osint", "runs DuckDuckGo dork queries"),
     ("dorks", "Google dorks", "osint", "categorised search catalogue"),
+    ("spider", "Spider crawl", "urls",
+     "scope-aware crawl for paths, forms, parameters and JS files"),
     ("url_intel", "URL intel + vuln buckets", "urls",
      "wayback URLs → alive → sqli/xss/redirect/ssti/ssrf/lfi buckets + admin/JS"),
     ("jsanalyze", "JS analyzer", "urls",
@@ -37,8 +39,8 @@ MODULES = [
     ("ai", "AI analysis", "ai", "summary + recommended next steps"),
 ]
 MODULE_KEYS = [m[0] for m in MODULES]
-ACTIVE_MODULES = {"ports", "http", "tls", "robots", "content", "url_intel", "jsanalyze",
-                  "pd_httpx", "pd_katana", "nuclei", "subcracker", "dalfox", "oob"}
+ACTIVE_MODULES = {"ports", "http", "tls", "robots", "content", "spider", "url_intel",
+                  "jsanalyze", "pd_httpx", "pd_katana", "nuclei", "subcracker", "dalfox", "oob"}
 DOCKER_MODULES = {"pd_subfinder", "pd_httpx", "pd_katana", "nuclei", "subcracker",
                   "dalfox", "oob"}
 
@@ -57,7 +59,8 @@ WORKFLOWS = {
         "label": "Full recon",
         "description": "All built-in modules (no Docker): passive + active + search + URL intel + JS analyzer + AI.",
         "modules": ["dns", "whois", "subdomains", "geo", "ports", "http", "tls",
-                    "robots", "content", "search", "dorks", "url_intel", "jsanalyze", "ai"],
+                    "robots", "content", "search", "dorks", "spider", "url_intel",
+                    "jsanalyze", "ai"],
     },
     "bugbounty": {
         "label": "Bug bounty (Docker)",

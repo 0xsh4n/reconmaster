@@ -1249,3 +1249,32 @@ kbd{padding:2px 6px;border:1px solid var(--line);border-bottom-color:var(--line-
 .auto-ev.k-ANALYSIS,.auto-ev.k-OBSERVATION,.auto-ev.k-DECISION,.auto-ev.k-ACTION,.auto-ev.k-RESULT,.auto-ev.k-APPROVAL{border-left-color:var(--line-strong)}
 .auto-fcard{background:transparent;border-radius:4px}
 @media(max-width:720px){.auto-url-row,.auto-scope-title{align-items:stretch;flex-direction:column}.auto-scope-columns,.auto-grid-simple{grid-template-columns:1fr}}
+
+/* Live AI usage pill in the top bar */
+.ai-live{font:600 11px var(--mono);color:var(--muted);border:1px solid var(--line);
+  border-radius:999px;padding:3px 9px;white-space:nowrap;background:var(--panel-2)}
+.ai-live:empty{display:none}
+.ai-live.live{color:var(--accent-2);border-color:var(--accent-line);background:var(--accent-soft)}
+
+/* Intercept and Spider workspaces */
+.disco-shell{display:flex;flex-direction:column;gap:14px}
+.disco-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}
+.disco-head h2{margin:0 0 4px;font-size:20px;font-weight:600}
+.disco-form{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:16px}
+.disco-form textarea,#proxy-target{min-height:38px}
+.disco-opts{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.disco-opts label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}
+.disco-opts label.chk{flex-direction:row;align-items:center;padding-bottom:8px}
+.disco-opts input[type=number]{width:86px}
+.disco-tags{display:flex;flex-wrap:wrap;gap:6px}
+.codeblob{padding:10px 12px;border-top:1px solid var(--line);font:11.5px var(--mono);color:var(--text-2);
+  display:flex;flex-wrap:wrap;gap:6px;max-height:260px;overflow:auto}
+.codeblob code{background:var(--panel-2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;
+  word-break:break-all}
+table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
+.subagents{display:flex;flex-direction:column;gap:8px}
+.subagent{border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:9px 12px}
+.subagent>summary{cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.subagent .kv{margin-top:7px;font-size:12.5px;color:var(--text-2)}
+.subagent ol{margin:4px 0 0;padding-left:20px}
+@media(max-width:900px){.disco-form{grid-template-columns:1fr}}

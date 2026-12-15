@@ -137,7 +137,7 @@
   <div id="nav-scrim" class="nav-scrim" hidden></div>
 
   <main class="main">
-    <h1 class="sr-only" id="page-h1">New scan</h1>
+    <h1 class="sr-only" id="page-h1">Autonomous Pentester</h1>
     <header class="topbar" id="topbar">
       <div class="topbar-left">
         <button class="icon-btn nav-toggle" id="navtoggle" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
@@ -148,12 +148,13 @@
           <span class="crumb-sep" aria-hidden="true">/</span>
           <span id="curproj" class="crumb-strong">No project selected</span>
           <span class="crumb-sep" aria-hidden="true">/</span>
-          <span id="curtabcrumb" class="crumb-current">New scan</span>
+          <span id="curtabcrumb" class="crumb-current">Autonomous Pentester</span>
           <span id="curtarget" class="target"></span>
         </nav>
       </div>
       <div class="topctl">
         <span id="userbar" class="userbar"></span>
+        <span id="ai-live" class="ai-live" title="Live AI token usage"></span>
         <span id="statuspill" class="pill status-idle"><span class="status-dot" aria-hidden="true"></span><span id="statuslabel">Idle</span></span>
         <div class="top-actions">
           <button class="icon-btn" id="themebtn" type="button" title="Cycle theme" aria-label="Cycle theme">
@@ -173,87 +174,11 @@
     </header>
 
     <nav class="tabs" id="tabs" role="tablist" aria-label="Workspace sections">
-      <button data-tab="scan" role="tab" aria-selected="true">New scan</button>
-      <button data-tab="autonomous" role="tab" aria-selected="false">Autonomous</button>
-      <button data-tab="overview" role="tab" aria-selected="false">Overview</button>
-      <button data-tab="assets" role="tab" aria-selected="false">Assets <span class="badge" id="b-assets">0</span></button>
-      <button data-tab="vulns" role="tab" aria-selected="false">Vulnerabilities <span class="badge" id="b-vulns">0</span></button>
-      <button data-tab="network" role="tab" aria-selected="false">Network</button>
-      <button data-tab="checklist" role="tab" aria-selected="false">Checklist <span class="badge" id="b-checklist">0</span></button>
-      <button data-tab="urls" role="tab" aria-selected="false">URLs <span class="badge" id="b-urls">0</span></button>
-      <button data-tab="dorks" role="tab" aria-selected="false">Dorks</button>
-      <button data-tab="traffic" role="tab" aria-selected="false">Traffic <span class="badge" id="b-traffic">0</span></button>
-      <button data-tab="exec" role="tab" aria-selected="false">Terminal <span class="badge" id="b-exec">0</span></button>
-      <button data-tab="logs" role="tab" aria-selected="false">Logs</button>
-      <button data-tab="ai" role="tab" aria-selected="false">AI</button>
-      <button data-tab="tools" role="tab" aria-selected="false">Toolbox</button>
-      <button data-tab="export" role="tab" aria-selected="false">Reports</button>
+      <button data-tab="autonomous" role="tab" aria-selected="true">Autonomous Pentester</button>
     </nav>
 
     <section class="panels" id="panels" tabindex="-1">
-      <div class="tabpanel" id="tab-scan" role="tabpanel" aria-label="New scan">
-        <div class="scan-grid">
-          <div class="card">
-            <h2>Target and workflow</h2>
-            <label for="f-target">Authorized targets <span class="muted small">Domain, host, IP, CIDR or URL. One per line.</span></label>
-            <textarea id="f-target" rows="4" placeholder="example.com&#10;192.0.2.10&#10;203.0.113.0/28&#10;https://app.example.com/login" autocomplete="off" spellcheck="false"></textarea>
-            <label class="chk" style="margin-top:8px"><input type="checkbox" id="f-allowpriv"> Include private and internal ranges <span class="muted small">only if you are authorized to test them</span></label>
-            <label for="f-workflow" style="margin-top:12px">Workflow</label>
-            <select id="f-workflow"></select>
-            <div id="wf-desc" class="muted small" style="margin:6px 0 2px"></div>
-            <label style="margin-top:14px">Modules</label>
-            <div class="muted small" style="margin:0 0 6px">Unchecked modules are skipped.</div>
-            <div id="modgrid" class="modgrid"></div>
-            <div class="row" style="margin-top:12px">
-              <div><label for="f-ports">Ports (active)</label><input id="f-ports" placeholder="Common port set" autocomplete="off"></div>
-              <div class="chkwrap"><label>&nbsp;</label>
-                <label class="chk"><input type="checkbox" id="f-verify"> Verify TLS certificates</label></div>
-            </div>
-            <label for="f-rate">Target request rate (requests per second)</label>
-            <input id="f-rate" type="number" min="1" max="20" step="1" value="2">
-            <div class="muted small">Applies to URL checks, Subfinder, httpx and katana. Lower it if a target returns 429.</div>
-          </div>
-
-          <div class="card">
-            <h2>AI analysis</h2>
-            <label for="f-provider">Provider</label>
-            <select id="f-provider"></select>
-            <div id="keyrow"><label id="keylabel" for="f-key">API key</label>
-              <input type="password" id="f-key" placeholder="sk-..." autocomplete="off"></div>
-            <label for="f-model">Model</label>
-            <input id="f-model" list="model-options" autocomplete="off">
-            <datalist id="model-options"></datalist>
-            <div id="modelhint" class="muted small" style="margin-top:4px"></div>
-            <details class="adv"><summary>Endpoint and TLS</summary>
-              <label for="f-baseurl">Endpoint base URL (override)</label>
-              <input id="f-baseurl" placeholder="Provider default" autocomplete="off">
-              <label class="chk" style="margin-top:10px"><input type="checkbox" id="f-insecure"> Allow insecure TLS for AI calls</label>
-            </details>
-            <div id="aihint" class="muted small" style="margin-top:9px"></div>
-
-            <div class="runbar">
-              <button class="btn run" id="runbtn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg> Start scan</button>
-            </div>
-            <div id="scanmsg" class="warn small" role="status"></div>
-          </div>
-        </div>
-        <p class="disc">Passive modules run first. Active modules send requests to the target. Only scan assets you are authorized to test.</p>
-      </div>
-
-      <div class="tabpanel hidden" id="tab-autonomous" role="tabpanel" aria-label="Autonomous Pentester"><div class="empty"><strong>Autonomous Pentester</strong><p>Select a project to configure and run an autonomous assessment.</p></div></div>
-      <div class="tabpanel hidden" id="tab-overview" role="tabpanel" aria-label="Overview"><div class="empty"><strong>No scan loaded</strong><p>Start a scan or open one from scan history.</p></div></div>
-      <div class="tabpanel hidden" id="tab-assets" role="tabpanel" aria-label="Assets"><div class="empty"><strong>No scan loaded</strong><p>Open a scan to browse its assets.</p></div></div>
-      <div class="tabpanel hidden" id="tab-vulns" role="tabpanel" aria-label="Vulnerabilities"><div class="empty"><strong>No scan loaded</strong><p>Run a scan to build the evidence-based vulnerability assessment.</p></div></div>
-      <div class="tabpanel hidden" id="tab-network" role="tabpanel" aria-label="Network"><div class="empty"><strong>No project selected</strong><p>Choose a project to run network scans.</p></div></div>
-      <div class="tabpanel hidden" id="tab-checklist" role="tabpanel" aria-label="Checklist"><div class="empty"><strong>No scan loaded</strong><p>Run a scan to see checklist coverage and deliverable inventories.</p></div></div>
-      <div class="tabpanel hidden" id="tab-urls" role="tabpanel" aria-label="URLs"><div class="empty"><strong>No URL intel collected</strong><p>Enable URL intel, JavaScript analysis, content discovery or search modules.</p></div></div>
-      <div class="tabpanel hidden" id="tab-dorks" role="tabpanel" aria-label="Dorks"><div class="empty"><strong>No dorks collected</strong><p>Enable the Dorks module in a new scan.</p></div></div>
-      <div class="tabpanel hidden" id="tab-traffic" role="tabpanel" aria-label="Traffic"><div class="empty"><strong>No HTTP traffic captured</strong><p>Traffic appears here as the scan makes requests.</p></div></div>
-      <div class="tabpanel hidden" id="tab-exec" role="tabpanel" aria-label="Terminal"><div class="empty"><strong>No commands recorded</strong><p>Docker toolbox commands appear here as they run.</p></div></div>
-      <div class="tabpanel hidden" id="tab-logs" role="tabpanel" aria-label="Logs"><div class="empty"><strong>No log output</strong><p>Phase and event logs appear here during a scan.</p></div></div>
-      <div class="tabpanel hidden" id="tab-ai" role="tabpanel" aria-label="AI analysis"><div class="empty"><strong>No AI analysis</strong><p>Enable the AI analysis module and configure a provider.</p></div></div>
-      <div class="tabpanel hidden" id="tab-tools" role="tabpanel" aria-label="Toolbox"><div class="empty"><strong>Loading toolbox</strong><p>Checking Docker and installed tools.</p></div></div>
-      <div class="tabpanel hidden" id="tab-export" role="tabpanel" aria-label="Reports"><div class="empty"><strong>No report available</strong><p>Finish a scan to export its report and data.</p></div></div>
+      <div class="tabpanel" id="tab-autonomous" role="tabpanel" aria-label="Autonomous Pentester"><div class="empty"><strong>Autonomous Pentester</strong><p>Select a project to configure and run an autonomous assessment.</p></div></div>
     </section>
   </main>
 </div>

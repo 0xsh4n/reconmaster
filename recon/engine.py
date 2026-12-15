@@ -26,7 +26,10 @@ from . import methodology as methodology_mod
 from . import nucleigen as nucleigen_mod
 from . import oob as oob_mod
 from . import passive as passive_mod
+from . import scope_filter as scope_filter_mod
 from . import search as search_mod
+from . import spider as spider_mod
+from . import subagents as subagents_mod
 from . import tools as tools_mod
 from . import urls as urls_mod
 from .traffic import TrafficRecorder
@@ -53,6 +56,10 @@ class ReconEngine:
         max_ips: int = 3,
         scan_id: int | None = None,
         project_id: int | None = None,
+        program_scope: dict | None = None,
+        excluded_assets: list[str] | None = None,
+        allow_private: bool = False,
+        spider_options: dict | None = None,
     ):
         self.target = target
         self.modules = {k: True for k in MODULE_KEYS}
@@ -72,6 +79,13 @@ class ReconEngine:
         self.max_ips = max_ips
         self.scan_id = scan_id
         self.project_id = project_id
+        self.spider_options = dict(spider_options or {})
+        self.scope = scope_filter_mod.ScopeFilter(
+            [target], program_scope=program_scope,
+            excluded_assets=excluded_assets, allow_private=allow_private,
+        )
+        self.scope_filtered: list[dict] = []
+        self.subagents: list[dict] = []
 
         cfg = ai_mod.PROVIDERS.get(ai_provider, {})
         self.ai_enabled = (
@@ -97,6 +111,10 @@ class ReconEngine:
             "modules": dict(self.modules),
             "warnings": list(target.warnings),
             "traffic": [],
+            "scope": self.scope.summary(),
+            "scope_filtered": [],
+            "ai_usage": {"prompt_tokens": 0, "completion_tokens": 0,
+                         "total_tokens": 0, "estimated_cost_usd": 0.0},
         }
         # Live record of every external (Docker) command this scan runs.
         self._toolrec = tools_mod.ToolRunRecorder()
@@ -107,6 +125,10 @@ class ReconEngine:
             res = dict(self.results)
             res["traffic"] = self.recorder.entries
             res["tool_runs"] = self._toolrec.export()
+            res["scope_filtered"] = list(self.scope_filtered)[:300]
+            res["subagents"] = self._subagent_rows()
+            usage = self._usage_total()
+            res["ai_usage"] = usage
             return {
                 "scan_id": self.scan_id,
                 "project_id": self.project_id,
@@ -117,7 +139,60 @@ class ReconEngine:
                 "traffic_count": self.recorder.count(),
                 "results": res,
                 "ai_requested": self.ai_enabled,
+                "ai_usage": usage,
+                "subagents": res["subagents"],
+                "scope": self.scope.summary(),
+                "scope_filtered": len(self.scope_filtered),
             }
+
+    def _subagent_rows(self) -> list[dict]:
+        rows = subagents_mod.MANAGER.list(scan_id=self.scan_id, limit=50) if self.scan_id else []
+        if not rows and self.subagents:
+            rows = list(self.subagents)
+        return rows
+
+    def _usage_total(self) -> dict:
+        total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                 "estimated_cost_usd": 0.0}
+        with self._lock:
+            base = dict(self.results.get("ai_usage") or {})
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            total[key] = int(base.get(key) or 0)
+        total["estimated_cost_usd"] = round(float(base.get("estimated_cost_usd") or 0.0), 6)
+        if self.scan_id:
+            sub = subagents_mod.MANAGER.usage_for_scan(self.scan_id)
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                total[key] += int(sub.get(key) or 0)
+            total["estimated_cost_usd"] = round(
+                total["estimated_cost_usd"] + float(sub.get("estimated_cost_usd") or 0.0), 6)
+        if total.get("total_tokens") or total.get("estimated_cost_usd"):
+            total["source"] = "scan + subagents"
+        return total
+
+    def _add_usage(self, usage: dict | None) -> None:
+        if not usage:
+            return
+        with self._lock:
+            total = self.results.setdefault(
+                "ai_usage", {"prompt_tokens": 0, "completion_tokens": 0,
+                             "total_tokens": 0, "estimated_cost_usd": 0.0})
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                total[key] = int(total.get(key) or 0) + int(usage.get(key) or 0)
+            if usage.get("estimated_cost_usd") is not None:
+                total["estimated_cost_usd"] = round(
+                    float(total.get("estimated_cost_usd") or 0.0)
+                    + float(usage.get("estimated_cost_usd") or 0.0), 6)
+        self._log(f"  AI usage: {int(usage.get('total_tokens') or 0)} tokens"
+                  + (f", ${usage['estimated_cost_usd']:.6f}"
+                     if usage.get("estimated_cost_usd") is not None else ""))
+
+    def _scope_values(self, values: list[str], label: str) -> list[str]:
+        kept, dropped = self.scope.filter_values(list(values or []))
+        if dropped:
+            with self._lock:
+                self.scope_filtered.extend([{**d, "stage": label} for d in dropped[:120]])
+            self._log(f"  Scope filter: dropped {len(dropped)} {label} value(s) outside the authorized scope", "warn")
+        return kept
 
     # -------------------------------------------------------- step/log helpers
     def _log(self, msg: str, level: str = "info"):
@@ -192,6 +267,9 @@ class ReconEngine:
                 self.results["traffic"] = self.recorder.entries
                 self.results["log"] = list(self.log)
                 self.results["tool_runs"] = self._toolrec.export()
+                self.results["scope_filtered"] = list(self.scope_filtered)[:300]
+                self.results["ai_usage"] = self._usage_total()
+                self.results["subagents"] = self._subagent_rows()
             self._persist()
             try:
                 methodology_mod.record(self.results)  # the tool "trains" itself
@@ -275,11 +353,16 @@ class ReconEngine:
             pt = o.get("point") or o.get("param") or o.get("url") if isinstance(o, dict) else ""
             add("OOB", "Out-of-band interaction (blind SSRF/RCE/SQLi)", "high", pt, lhf=True)
 
+        kept, dropped = self.scope.filter_findings(findings, fields=("location",))
+        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+        for f in kept:
+            counts[f["severity"]] = counts.get(f["severity"], 0) + 1
         order = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
-        findings.sort(key=lambda x: -order.get(x["severity"], 0))
+        kept.sort(key=lambda x: -order.get(x["severity"], 0))
         return {"counts": counts, "total": sum(counts.values()),
-                "lhf_count": sum(1 for f in findings if f["lhf"]),
-                "findings": findings[:300]}
+                "lhf_count": sum(1 for f in kept if f["lhf"]),
+                "scope_dropped": dropped[:200],
+                "findings": kept[:300]}
 
     # --------------------------------------------------------------- phases
     def _run_phases(self, cancel):
@@ -319,8 +402,14 @@ class ReconEngine:
             step = self._step("Subdomain OSINT (crt.sh, certspotter, OTX, anubis, HackerTarget)")
             subs = passive_mod.gather_subdomains(t.registered_domain or host,
                                                  timeout=20.0, session=S)
+            found = subs.get("subdomains", []) or []
+            kept = self._scope_values(found, "subdomain")
+            if len(kept) != len(found):
+                subs["scope_dropped"] = found
+            subs["subdomains"] = kept
             self._merge(subdomains=subs)
-            self._done(step, detail=f"{len(subs.get('subdomains', []))} found")
+            self._done(step, detail=f"{len(subs.get('subdomains', []))} found"
+                                    f" ({len(found) - len(kept)} out-of-scope)")
             if cancel():
                 return
 
@@ -331,8 +420,9 @@ class ReconEngine:
             if not res.get("available"):
                 self._done(step, status="skipped", detail=res.get("error", "toolbox not ready"))
             else:
-                self._merge_subdomains(res.get("subdomains", []), "subfinder")
-                self._done(step, detail=f"{len(res.get('subdomains', []))} subdomain(s)")
+                found = self._scope_values(res.get("subdomains", []), "subfinder")
+                self._merge_subdomains(found, "subfinder")
+                self._done(step, detail=f"{len(found)} subdomain(s)")
             if cancel():
                 return
 
@@ -351,7 +441,7 @@ class ReconEngine:
         if self._on("pd_httpx"):
             step = self._step("httpx probe (Docker)")
             subs = self.results.get("subdomains", {}).get("subdomains", [])
-            targets = subs or [host]
+            targets = self._scope_values(subs, "httpx") or [host]
             res = tools_mod.httpx(targets, rate_limit=self.rate_limit)
             if not res.get("available"):
                 self._done(step, status="skipped", detail=res.get("error", "toolbox not ready"))
@@ -423,6 +513,44 @@ class ReconEngine:
             if cancel():
                 return
 
+        spider_urls = []
+        spider_js = []
+        if self._on("spider"):
+            step = self._step("Spider (scope-aware crawl)")
+            seeds = []
+            if t.url:
+                seeds.append(t.url)
+            for probe in self.results.get("http", []) or []:
+                u = probe.get("final_url") or probe.get("url")
+                if u and not probe.get("error"):
+                    seeds.append(u)
+                    break
+            if not seeds:
+                seeds = [("https://" if self.verify_ssl else "http://") + host]
+            try:
+                sres = spider_mod.run(
+                    seeds, scope=self.scope, session=S,
+                    max_pages=int(self.spider_options.get("max_pages", 80)),
+                    max_depth=int(self.spider_options.get("max_depth", 3)),
+                    timeout=self.timeout, verify=self.verify_ssl,
+                    rate_limit=max(1, self.rate_limit),
+                    respect_robots=bool(self.spider_options.get("respect_robots", True)),
+                    skip_stateful=bool(self.spider_options.get("skip_stateful", True)),
+                    cancel=cancel,
+                )
+                spider_urls = self._scope_values(sres.get("urls", []), "spider")
+                spider_js = self._scope_values(sres.get("js_files", []), "spider-js")
+                sres["urls"] = spider_urls
+                sres["js_files"] = spider_js
+                self._merge(spider=sres)
+                self._done(step, detail=f"{sres.get('pages_crawled', 0)} page(s); "
+                                        f"{len(spider_urls)} URL(s); "
+                                        f"{len(spider_js)} JS file(s)")
+            except Exception as exc:  # noqa: BLE001 - crawl failure is non-fatal
+                self._done(step, status="skipped", detail=f"{type(exc).__name__}: {exc}"[:180])
+            if cancel():
+                return
+
         if self._on("url_intel"):
             step = self._step("URL intel (gau → katana → buckets → rate-limited alive)")
             domain = t.registered_domain or host
@@ -452,11 +580,13 @@ class ReconEngine:
                         "js_files": kat.get("js_files", [])[:200],
                         "js_endpoints": kat.get("js_endpoints", [])[:200],
                     }
+            crawl_urls = dedupe(list(spider_urls) + list(katana_urls or []))
             ui = urls_mod.run(domain, do_probe=True,
                               session=S, verify=self.verify_ssl,
                               rate_limit=self.rate_limit,
                               historical_urls=gau_urls or None,
-                              historical_source="gau", crawl_urls=katana_urls)
+                              historical_source="gau", crawl_urls=crawl_urls,
+                              scope=self.scope)
             ncat = sum(len(v) for v in ui.get("categories", {}).values())
             self._merge(url_intel=ui)
             self._done(step, detail=f"{ui.get('total', 0)} urls; "
@@ -471,7 +601,8 @@ class ReconEngine:
             js_urls = list((self.results.get("url_intel", {}) or {}).get("js_files", []))
             kat = ((self.results.get("tools", {}) or {}).get("katana", {}) or {}).get("urls", [])
             js_urls += [u for u in kat if u.lower().split("?")[0].endswith(".js")]
-            js_urls = dedupe(js_urls)
+            js_urls += list(spider_js)
+            js_urls = self._scope_values(dedupe(js_urls), "js")
             if not js_urls:
                 self._done(step, status="skipped", detail="no JS files discovered")
             else:
@@ -491,6 +622,7 @@ class ReconEngine:
                         ja["ai_triaged"] = True
                         if tri.get("usage"):
                             ja["triage_usage"] = tri["usage"]
+                            self._add_usage(tri["usage"])
                         lhf = sum(1 for s in secrets if s.get("lhf"))
                         self._log(f"  AI triaged {len(secrets)} secret(s); {lhf} low-hanging fruit")
                 # Generate nuclei templates to re-validate the exposed secrets.
@@ -586,10 +718,37 @@ class ReconEngine:
         # normalised finding set (confidence levels, dedup) + cross-scan history.
         vstep = self._step("Vulnerability assessment")
         assessment = findings_mod.build(self.results)
+        kept, dropped = self.scope.filter_findings(assessment["findings"])
+        if dropped:
+            with self._lock:
+                self.scope_filtered.extend([{**d, "stage": "findings"} for d in dropped[:120]])
+            self._log(f"  Scope filter: dropped {len(dropped)} out-of-scope finding(s)", "warn")
+        recalc = {s: 0 for s in findings_mod.SEV_RANK}
+        for f in kept:
+            recalc[f["severity"]] = recalc.get(f["severity"], 0) + 1
+        assessment["findings"] = kept
+        assessment["total"] = len(kept)
+        assessment["counts"] = recalc
+        assessment["scope_dropped"] = dropped[:200]
         hist = findings_store.reconcile(self.project_id, self.scan_id, assessment["findings"])
         assessment["status_counts"] = hist["status_counts"]
         assessment["resolved"] = hist["resolved"]
         self._merge(assessment=assessment)
+        # New bugs spawn background subagents (bounded; deterministic without AI).
+        try:
+            new_findings = [f for f in assessment["findings"] if f.get("status") == "new"]
+            self.subagents = subagents_mod.MANAGER.spawn_for_findings(
+                new_findings, project_id=self.project_id or 0, scan_id=self.scan_id,
+                target=self.target.value,
+                ai_cfg={"provider": self.ai_provider, "model": self.ai_model,
+                        "api_key": self.ai_key, "base_url": self.ai_base_url,
+                        "verify_tls": self.ai_verify_tls},
+                max_agents=8,
+            )
+            if self.subagents:
+                self._log(f"  Spawned {len(self.subagents)} subagent(s) for new finding(s)")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"  Subagent spawn skipped: {exc}", "warn")
         vc = assessment["counts"]
         self._done(vstep, detail=f"{assessment['total']} finding(s): "
                                  f"{vc['critical']}C/{vc['high']}H/{vc['medium']}M · "
@@ -615,6 +774,7 @@ class ReconEngine:
                 provider=self.ai_provider, base_url=self.ai_base_url,
                 verify_tls=self.ai_verify_tls,
             )
+            self._add_usage(ai_out.get("usage"))
             self._merge(ai=ai_out)
             self._done(step, status="error" if ai_out.get("error") else "done",
                        detail=ai_out.get("error") or "analysis ready")

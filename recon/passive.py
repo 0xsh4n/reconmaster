@@ -8,6 +8,7 @@ leaves no footprint on the target itself.
 from __future__ import annotations
 
 import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
@@ -75,11 +76,20 @@ def resolve_ips(host: str) -> list[str]:
     return sorted(ips)
 
 
-def reverse_dns(ip: str) -> str | None:
-    try:
-        return socket.gethostbyaddr(ip)[0]
-    except Exception:
-        return None
+def reverse_dns(ip: str, timeout: float = 3.0) -> str | None:
+    """Bounded reverse lookup; a slow resolver must never stall an assessment."""
+    result: dict[str, str | None] = {}
+
+    def _work():
+        try:
+            result["ptr"] = socket.gethostbyaddr(ip)[0]
+        except Exception:
+            result["ptr"] = None
+
+    worker = threading.Thread(target=_work, name=f"rdns-{ip}", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return result.get("ptr")
 
 
 # --------------------------------------------------------------------------- #

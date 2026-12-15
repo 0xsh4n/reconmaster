@@ -261,8 +261,9 @@ def test_adaptive_advanced_assessment_and_validation():
             th = threading.Thread(target=_runner, daemon=True)
             th.start()
 
-            # Wait for approval gate
-            for _ in range(80):
+            # Wait for approval gate (discovery now includes a native crawl, so
+            # allow a little more time before the gate opens).
+            for _ in range(150):
                 if eng.agent_state == AgentState.AWAITING_APPROVAL or done.is_set():
                     break
                 time.sleep(0.1)

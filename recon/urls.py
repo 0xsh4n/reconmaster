@@ -15,6 +15,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import ipaddress
 import threading
 import time
 from urllib.parse import parse_qs, urlparse
@@ -110,14 +111,29 @@ def otx_urls(domain: str, cap: int = 2000, timeout: float = 20.0, session=None) 
 def gather(domain: str, cap: int = 6000, timeout: float = 30.0, session=None,
            historical_urls: list[str] | None = None,
            historical_source: str = "gau",
-           crawl_urls: list[str] | None = None) -> dict:
+           crawl_urls: list[str] | None = None,
+           scope=None) -> dict:
     # Prefer gau when the toolbox is available; retain direct CDX as a fallback
-    # so URL intel still works without Docker.
-    wb = historical_urls[:cap] if historical_urls else wayback_urls(
-        domain, cap=cap, timeout=timeout, session=session)
-    otx = otx_urls(domain, cap=min(cap, 2000), timeout=timeout, session=session)
+    # so URL intel still works without Docker. Private/loopback targets have no
+    # public archive history, so skip those external lookups entirely (they only
+    # add latency on isolated or air-gapped hosts).
+    host_only = (urlparse(domain if "://" in domain else "//" + domain).hostname or "").lower().rstrip(".")
+    local_target = False
+    try:
+        addr = ipaddress.ip_address(host_only)
+        local_target = (addr.is_private or addr.is_loopback or addr.is_link_local
+                        or addr.is_reserved or addr.is_multicast or addr.is_unspecified)
+    except ValueError:
+        local_target = host_only in ("localhost",) or host_only.endswith(".localhost")
+    if local_target:
+        wb = historical_urls[:cap] if historical_urls else []
+        otx = []
+    else:
+        wb = historical_urls[:cap] if historical_urls else wayback_urls(
+            domain, cap=cap, timeout=timeout, session=session)
+        otx = otx_urls(domain, cap=min(cap, 2000), timeout=timeout, session=session)
     katana = crawl_urls or []
-    expected_host = (urlparse(domain if "://" in domain else "//" + domain).hostname or "").lower().rstrip(".")
+    expected_host = host_only
 
     def in_domain(url: str) -> bool:
         try:
@@ -130,9 +146,12 @@ def gather(domain: str, cap: int = 6000, timeout: float = 30.0, session=None,
 
     # Historical feeds and crawlers can include third-party links. Keep them
     # out of active probes and downstream endpoint testing.
-    allu = dedupe([u for u in (wb + otx + katana)
-                   if isinstance(u, str) and u.lower().startswith(("http://", "https://"))
-                   and in_domain(u)])
+    candidates = [u for u in (wb + otx + katana)
+                  if isinstance(u, str) and u.lower().startswith(("http://", "https://"))
+                  and in_domain(u)]
+    if scope is not None:
+        candidates = [u for u in candidates if scope.is_in_scope(u)[0]]
+    allu = dedupe(candidates)
     source_key = historical_source if historical_urls else "wayback"
     return {"urls": allu[:cap], "sources": {
         source_key: len(wb), "otx": len(otx), "katana": len(katana)}}
@@ -264,10 +283,12 @@ def run(domain: str, do_probe: bool = True, cap: int = 6000, session=None,
         verify: bool = False, rate_limit: float = 2.0,
         historical_urls: list[str] | None = None,
         historical_source: str = "gau",
-        crawl_urls: list[str] | None = None) -> dict:
+        crawl_urls: list[str] | None = None,
+        scope=None) -> dict:
     """Full URL-intel pass used by the engine."""
     g = gather(domain, cap=cap, session=session, historical_urls=historical_urls,
-               historical_source=historical_source, crawl_urls=crawl_urls)
+               historical_source=historical_source, crawl_urls=crawl_urls,
+               scope=scope)
     cats = categorize(g["urls"])
     out = {"total": len(g["urls"]), "urls": g["urls"],
            "sources": g["sources"], **cats}

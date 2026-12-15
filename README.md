@@ -7,8 +7,8 @@ modules run), and watch it live: a Burp-style **HTTP traffic** history, an
 OSINT**, **URL intelligence** (historical URLs sorted into SQLi / XSS /
 open-redirect / SSRF / LFI / SSTI / prototype-pollution / IDOR test buckets), an
 optional **Docker toolbox** of ProjectDiscovery tools (subfinder, httpx, katana,
-nuclei) + subcracker, and a multi-provider **AI analyst** (DeepSeek / Ollama /
-Sandbase) that summarises the attack surface and tells you **what to do next**.
+nuclei) + subcracker, and a multi-provider **AI analyst** (DeepSeek / OpenRouter /
+Ollama / Sandbase) that summarises the attack surface and tells you **what to do next**.
 It also **trains itself**: after every scan it records which modules paid off and
 builds a ranked **methodology** to replay on the next target. Scans are saved to
 a local database so history is browsable and re-exportable.
@@ -218,13 +218,19 @@ pip install -r requirements.txt
 ## AI providers
 
 The AI analyst speaks the OpenAI chat-completions format, so you can point it at
-three back-ends — pick one in the **AI provider** dropdown:
+any of these back-ends — pick one in the **AI provider** dropdown:
 
 | Provider | Where it runs | Key | Default model |
 |----------|---------------|-----|---------------|
 | **DeepSeek** | cloud ([platform.deepseek.com](https://platform.deepseek.com)) | required | `deepseek-flash` |
+| **OpenRouter** | cloud ([openrouter.ai](https://openrouter.ai/docs/quickstart)), 300+ models | required | `deepseek/deepseek-chat` |
 | **Ollama** | **local**, on your machine | none | `qwen2.5:7b-instruct` |
 | **Sandbase** | cloud ([sandbase.ai](https://www.sandbase.ai/console/keys)), 2000+ models | required | `deepseek/deepseek-v4-flash` |
+
+**OpenRouter** is a single gateway to 300+ models (`vendor/model` slugs such as
+`openai/gpt-4o-mini` or `anthropic/claude-3.5-haiku`) and returns the **exact
+USD cost** of each call, which the live usage meter shows precisely rather than
+as an estimate. Set its key as `OPENROUTER_API_KEY` or under **API Integrations**.
 
 DeepSeek's current catalogue is `deepseek-flash` (V4.1-Flash — fast + cheap,
 the default here) and `deepseek-v4-pro`; the model field offers these as a

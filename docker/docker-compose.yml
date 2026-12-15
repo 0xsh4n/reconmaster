@@ -20,6 +20,12 @@ services:
       - SHODAN_API_KEY=${SHODAN_API_KEY:-}
       - CENSYS_API_ID=${CENSYS_API_ID:-}
       - CENSYS_API_SECRET=${CENSYS_API_SECRET:-}
+    # Live interception: publish mitmproxy's port and let the container reach the
+    # Flask app on the host through host.docker.internal (Linux needs the gateway).
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - toolbox-data:/work
 

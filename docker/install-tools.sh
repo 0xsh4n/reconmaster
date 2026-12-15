@@ -114,6 +114,7 @@ dnsx|dnsx -version
 httpx|httpx -version
 katana|katana -version
 gau|gau --version
+mitmdump|mitmdump --version
 nuclei|nuclei -version
 dalfox|dalfox --version
 nmap|nmap --version

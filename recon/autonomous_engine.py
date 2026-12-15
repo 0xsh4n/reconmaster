@@ -48,8 +48,10 @@ from . import oob as oob_mod
 from . import params as params_mod
 from . import passive as passive_mod
 from . import search as search_mod
+from . import spider as spider_mod
 from . import sqli as sqli_mod
 from . import store
+from . import subagents as subagents_mod
 from . import tools as tools_mod
 from . import urls as urls_mod
 from .attack_graph import AttackSurfaceGraph
@@ -151,6 +153,8 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "content_discovery": CapabilitySpec("content_discovery", "active_controlled", False, "Curated sensitive-file & API doc discovery"),
     "openapi_inspect": CapabilitySpec("openapi_inspect", "active_controlled", False, "Parse exposed OpenAPI/Swagger specs into route inventory"),
     "katana": CapabilitySpec("katana", "active_controlled", False, "Docker katana JS-aware crawler", docker=True),
+    "spider": CapabilitySpec("spider", "active_controlled", False,
+                             "Scope-aware native spider for paths, forms and JS endpoints"),
     "url_intel_active": CapabilitySpec("url_intel_active", "active_controlled", False, "Probe & categorize discovered URLs"),
     "js_analyze": CapabilitySpec("js_analyze", "active_controlled", False, "Extract endpoints, libraries & redacted secrets from JS"),
     "param_inventory": CapabilitySpec("param_inventory", "active_controlled", False, "Build per-endpoint parameter inventory"),
@@ -334,6 +338,10 @@ class ScopeGuard:
             if host == dom or host.endswith("." + dom):
                 return True, f"subdomain of authorized domain {dom}"
         return False, f"third-party/out-of-scope host {host}"
+
+    def is_in_scope(self, value: str) -> tuple[bool, str]:
+        """Alias used by shared helpers (spider, URL intel, intercept)."""
+        return self.is_host_in_scope(value)
 
     @staticmethod
     def _program_asset_match(asset: str, candidate: str) -> bool:
@@ -583,7 +591,7 @@ class AutonomousExecutor:
 
     def _out_of_scope_target(self, action: ToolAction, *, allow_wildcard_seed: bool = False) -> str | None:
         """Find the first URL/host target in an action that escapes the scope."""
-        target_keys = {"url", "host", "target", "domain", "ip", "targets",
+        target_keys = {"url", "host", "target", "domain", "ip", "targets", "seeds",
                        "urls", "js_urls", "crawl_urls", "historical_urls"}
 
         def check(key: str, value: Any) -> str | None:
@@ -712,6 +720,7 @@ class AutonomousExecutor:
             verify=self.verify_ssl, rate_limit=self.rate_limit,
             historical_urls=args.get("historical_urls"),
             historical_source=args.get("historical_source", "gau"),
+            scope=self.scope,
         )
 
     # ---- Active controlled capabilities ----
@@ -851,6 +860,18 @@ class AutonomousExecutor:
     def _cap_katana(self, args: dict) -> dict:
         return tools_mod.katana(args["url"], rate_limit=self.rate_limit)
 
+    def _cap_spider(self, args: dict) -> dict:
+        return spider_mod.run(
+            args["seeds"], scope=self.scope, session=self.session,
+            max_pages=int(args.get("max_pages") or 80),
+            max_depth=int(args.get("max_depth") or 3),
+            timeout=self.timeout, verify=self.verify_ssl,
+            rate_limit=max(1, self.rate_limit),
+            respect_robots=bool(args.get("respect_robots", True)),
+            skip_stateful=bool(args.get("skip_stateful", True)),
+            cancel=self.cancel_fn,
+        )
+
     def _cap_url_intel_active(self, args: dict) -> dict:
         return urls_mod.run(
             args["domain"], do_probe=True, session=self.session,
@@ -858,6 +879,7 @@ class AutonomousExecutor:
             historical_urls=args.get("historical_urls"),
             historical_source=args.get("historical_source", "gau"),
             crawl_urls=args.get("crawl_urls"),
+            scope=self.scope,
         )
 
     def _cap_js_analyze(self, args: dict) -> dict:
@@ -1750,6 +1772,25 @@ class AutonomousEngine:
                 finished=finished,
             )
 
+    def _ai_usage_live(self) -> dict:
+        usage = dict(self.memory.token_usage or {})
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            usage.setdefault(key, 0)
+        usage.setdefault("estimated_cost_usd", 0.0)
+        if self.scan_id:
+            sub = subagents_mod.MANAGER.usage_for_scan(self.scan_id)
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                usage[key] = int(usage.get(key) or 0) + int(sub.get(key) or 0)
+            usage["estimated_cost_usd"] = round(
+                float(usage.get("estimated_cost_usd") or 0.0)
+                + float(sub.get("estimated_cost_usd") or 0.0), 6)
+        return usage
+
+    def _subagent_rows(self) -> list[dict]:
+        if not self.scan_id:
+            return []
+        return subagents_mod.MANAGER.list(scan_id=self.scan_id, limit=50)
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             res = dict(self.results)
@@ -1759,6 +1800,9 @@ class AutonomousEngine:
             res["agent_events"] = list(self.events)
             res["autonomous_plan"] = self.plan.to_dict()
             res["candidates"] = list(self.memory.candidates.values())
+            res["subagents"] = self._subagent_rows()
+            live_usage = self._ai_usage_live()
+            res["ai_usage"] = live_usage
             return {
                 "scan_id": self.scan_id,
                 "assessment_id": self.assessment_id,
@@ -1778,9 +1822,10 @@ class AutonomousEngine:
                 "candidates": list(self.memory.candidates.values()),
                 "false_positives": list(self.memory.false_positives),
                 "pending_approval": dict(self._pending_approval),
-                "ai_usage": dict(self.memory.token_usage),
+                "ai_usage": live_usage,
                 "model_metadata": dict(self.memory.model_metadata),
                 "traffic_count": self.recorder.count(),
+                "subagents": res["subagents"],
                 "results": res,
             }
 
@@ -1863,8 +1908,9 @@ class AutonomousEngine:
                 self.results["attack_graph"] = self.graph.to_dict()
                 self.results["agent_events"] = list(self.events)
                 self.results["autonomous_plan"] = self.plan.to_dict()
-                self.results["ai_usage"] = dict(self.memory.token_usage)
+                self.results["ai_usage"] = self._ai_usage_live()
                 self.results["model_metadata"] = dict(self.memory.model_metadata)
+                self.results["subagents"] = self._subagent_rows()
             self._save_state(finished=(self.status in ("done", "stopped", "error")))
             self._persist_scan()
         return self.results
@@ -2086,13 +2132,21 @@ class AutonomousEngine:
                 self._emit("DECISION", p, "No live HTTP service responded; prioritizing DNS & network findings.",
                            rationale="Adaptive skip of web-only phases when no HTTP service is reachable.")
                 return
+            # Probe the live netloc/port (non-standard ports included), not the
+            # bare target host, so TLS/robots checks hit the service we found.
+            live_url = (self.target.url or live_ok[0].get("final_url")
+                        or live_ok[0].get("url") or "")
+            live_parsed = urlparse(live_url)
+            live_netloc = live_parsed.netloc or self.target.value
+            live_port = live_parsed.port or (443 if live_parsed.scheme == "https" else 80)
             tls_r = self._run_once(f"tls:{self.target.value}",
-                                   ToolAction("tls_inspect", {"host": self.target.value},
+                                   ToolAction("tls_inspect", {"host": live_parsed.hostname or self.target.value,
+                                                              "port": live_port},
                                               rationale="Inspect TLS certificate, protocol version, and cipher"))
             if tls_r and tls_r.get("ok"):
                 self.results["tls"] = tls_r["data"]
             rb_r = self._run_once(f"robots:{self.target.value}",
-                                  ToolAction("robots_wellknown", {"host": self.target.value},
+                                  ToolAction("robots_wellknown", {"host": live_netloc},
                                              rationale="Fetch robots.txt, sitemap, and security.txt"))
             if rb_r and rb_r.get("ok"):
                 self.results["robots"] = rb_r["data"].get("robots", {})
@@ -2141,9 +2195,12 @@ class AutonomousEngine:
                 self._emit("DECISION", p, "Skipping URL/content discovery because no live HTTP service exists.")
                 return
 
-            # Content discovery + OpenAPI inspection
+            # Content discovery + OpenAPI inspection. Use the live URL's netloc so
+            # non-standard ports are reached correctly.
+            live_base = self.target.url or live_ok[0].get("final_url") or live_ok[0].get("url")
+            live_netloc = urlparse(live_base or "").netloc or self.target.value
             cd = self._run_once(f"content:{self.target.value}",
-                                ToolAction("content_discovery", {"host": self.target.value},
+                                ToolAction("content_discovery", {"host": live_netloc},
                                            rationale="Check curated sensitive files, configs, and API documentation"))
             if cd and cd.get("ok"):
                 self.results["content"] = cd["data"]
@@ -2161,16 +2218,29 @@ class AutonomousEngine:
                         for o in self.analyst.ingest_openapi(oa["data"], self.graph, self.memory):
                             self._emit("RESULT", p, o, evidence_ref="openapi")
 
-            # Katana + URL intel
+            # Native scope-aware spider + Docker katana + URL intel
             crawl_urls = []
+            base_u = live_base
+            sp = self._run_once(f"spider:{base_u}",
+                                ToolAction("spider", {"seeds": [base_u], "max_pages": 80,
+                                                      "max_depth": 3},
+                                           rationale="Crawl the live application for paths, forms and JS endpoints"))
+            if sp and sp.get("ok"):
+                self.results["spider"] = sp["data"]
+                crawl_urls.extend(sp["data"].get("urls") or [])
+                self._emit("OBSERVATION", p,
+                           f"Spider crawled {sp['data'].get('pages_crawled', 0)} page(s); "
+                           f"{len(sp['data'].get('urls') or [])} URL(s), "
+                           f"{len(sp['data'].get('js_files') or [])} JS file(s).",
+                           evidence_ref="spider")
             if tools_mod.container_running():
-                base_u = self.target.url or live_ok[0].get("final_url") or live_ok[0].get("url")
                 kat = self._run_once(f"katana:{base_u}",
                                      ToolAction("katana", {"url": base_u},
                                                 rationale="Crawl live application and extract JS routes"))
                 if kat and kat.get("ok") and kat["data"].get("available"):
                     self.results.setdefault("tools", {})["katana"] = kat["data"]
-                    crawl_urls = kat["data"].get("urls") or []
+                    crawl_urls.extend(kat["data"].get("urls") or [])
+            crawl_urls = dedupe([u for u in crawl_urls if self.scope.is_host_in_scope(u)[0]])
             dom = self.target.registered_domain or self.target.value
             ui = self._run_once(f"url_intel_active:{dom}",
                                 ToolAction("url_intel_active", {"domain": dom, "crawl_urls": crawl_urls},
@@ -2185,7 +2255,9 @@ class AutonomousEngine:
                 return
             js_urls = list((self.results.get("url_intel") or {}).get("js_files") or [])
             kat_js = ((self.results.get("tools") or {}).get("katana") or {}).get("js_files") or []
-            all_js = dedupe([u for u in js_urls + kat_js if self.scope.is_host_in_scope(u)[0]])
+            spider_js = (self.results.get("spider") or {}).get("js_files") or []
+            all_js = dedupe([u for u in js_urls + kat_js + spider_js
+                             if self.scope.is_host_in_scope(u)[0]])
             if not all_js:
                 self._emit("DECISION", p, "No JavaScript files discovered; skipping JS analysis.")
                 return
@@ -2513,6 +2585,23 @@ class AutonomousEngine:
             key=lambda f: (-findings_mod.SEV_RANK.get(f["severity"], 0),
                            -findings_mod.CONF_RANK.get(f.get("confidence", "needs-validation"), 0)),
         )
+        # Final authorization gate: never report a finding outside the scope,
+        # even if a capability or upstream module surfaced it.
+        in_scope, dropped = [], []
+        for f in findings_list:
+            target = f.get("endpoint") or f.get("asset") or ""
+            if not target or self.scope.is_host_in_scope(target)[0]:
+                in_scope.append(f)
+            else:
+                dropped.append({"title": f.get("title"), "value": target,
+                                "reason": self.scope.is_host_in_scope(target)[1]})
+        if dropped:
+            self.results["scope_filtered"] = list(
+                (self.results.get("scope_filtered") or []) + dropped[:200])[:200]
+            self._emit("OBSERVATION", self.phase.value,
+                       f"Dropped {len(dropped)} out-of-scope finding(s) from the report.",
+                       rationale="Authorization scope is authoritative for reporting.")
+        findings_list = in_scope
         for f in findings_list:
             f.setdefault("cvss", cvss_mod.score_finding(f))
             f.setdefault("validation_status", "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification")
@@ -2531,7 +2620,21 @@ class AutonomousEngine:
             "total": len(findings_list),
             "status_counts": hist["status_counts"],
             "resolved": hist["resolved"],
+            "scope_dropped": dropped,
         }
+        # New findings spawn bounded background subagents (deterministic without AI).
+        try:
+            new_findings = [f for f in findings_list if f.get("status") == "new"]
+            spawned = subagents_mod.MANAGER.spawn_for_findings(
+                new_findings, project_id=self.project_id or 0, scan_id=self.scan_id,
+                target=self.target.value, ai_cfg=self.analysis_cfg, max_agents=8,
+            )
+            if spawned:
+                self._emit("DECISION", self.phase.value,
+                           f"Spawned {len(spawned)} subagent(s) to verify and report new finding(s).",
+                           rationale="Each new bug gets a focused evidence and report workstream.")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"  Subagent spawn skipped: {exc}")
 
     def _persist_scan(self) -> None:
         if self.scan_id is None:

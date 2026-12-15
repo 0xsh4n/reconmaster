@@ -21,6 +21,7 @@ INTEGRATIONS = {
     "deepseek": {"label": "DeepSeek", "kind": "ai", "secret": False, "base": "https://api.deepseek.com"},
     "openai": {"label": "OpenAI-compatible", "kind": "ai", "secret": False, "base": "https://api.openai.com/v1"},
     "sandbase": {"label": "Sandbase", "kind": "ai", "secret": False, "base": ""},
+    "openrouter": {"label": "OpenRouter", "kind": "ai", "secret": False, "base": "https://openrouter.ai/api/v1"},
     "ollama": {"label": "Ollama (local)", "kind": "ai", "secret": False, "base": "http://localhost:11434"},
     "shodan": {"label": "Shodan", "kind": "intel", "secret": False, "base": "https://api.shodan.io"},
     "censys": {"label": "Censys", "kind": "intel", "secret": True, "base": "https://search.censys.io"},
@@ -246,7 +247,11 @@ def test_integration(name: str) -> dict:
             if not key:
                 return _fin(name, False, "no API key set")
             h = dict(hdr); h["Authorization"] = f"Bearer {key}"
-            r = requests.get(f"{base}/v1/models", headers=h, timeout=12)
+            # Some providers' base already carries /v1 (openai, openrouter) — don't
+            # double it, or the models probe 404s on an otherwise-valid key.
+            models_url = (f"{base}/models" if base.rstrip("/").endswith("/v1")
+                          else f"{base}/v1/models")
+            r = requests.get(models_url, headers=h, timeout=12)
             return _fin(name, r.status_code == 200, f"HTTP {r.status_code}")
     except requests.RequestException as e:
         return _fin(name, False, type(e).__name__)

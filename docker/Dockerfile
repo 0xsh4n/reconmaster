@@ -44,9 +44,12 @@ RUN if [ "$INSECURE_TLS" = "1" ]; then \
         export GIT_SSL_NO_VERIFY=1; \
         PIP_TLS="--trusted-host pypi.org --trusted-host files.pythonhosted.org"; \
     fi; \
-    pip3 install --no-cache-dir --break-system-packages $PIP_TLS shodan censys \
+    pip3 install --no-cache-dir --break-system-packages $PIP_TLS shodan censys mitmproxy \
  && git clone --depth 1 https://github.com/0xsh4n/subcracker.git /opt/subcracker \
  && (pip3 install --no-cache-dir --break-system-packages $PIP_TLS -r /opt/subcracker/requirements.txt || true)
+
+# mitmproxy addon that forwards captured flows to the app's ingest endpoint.
+COPY mitm_addon.py /opt/bountrex/mitm_addon.py
 
 # Pre-pull nuclei templates (best effort; also refreshed at runtime)
 RUN nuclei -update-templates || true

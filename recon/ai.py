@@ -4,8 +4,10 @@ Supports:
   * DeepSeek   — https://api.deepseek.com            (key required)
   * Ollama     — local models, e.g. qwen3:4b         (no key, runs on your box)
   * Sandbase   — https://api.sandbase.ai/v1          (key required, 2000+ models)
+  * OpenRouter — https://openrouter.ai/api/v1        (key required, 300+ models;
+                 returns the EXACT USD cost of each call in usage.cost)
 
-All three speak the OpenAI chat-completions shape, so one code path drives them.
+They all speak the OpenAI chat-completions shape, so one code path drives them.
 The API key is never logged or persisted.
 
 TLS note: on machines whose HTTPS is intercepted by AV/proxy software,
@@ -103,6 +105,26 @@ PROVIDERS["openai"] = {
     "key_env": "OPENAI_API_KEY",
     "timeout": 120.0,
     "max_tokens": 1200,
+}
+
+PROVIDERS["openrouter"] = {
+    "label": "OpenRouter",
+    # OpenAI-compatible gateway to 300+ models. The base already carries /v1,
+    # so chat completions resolve to .../api/v1/chat/completions.
+    "base_url": "https://openrouter.ai/api/v1",
+    # Popular, low-cost default; any valid "vendor/model" slug may be entered.
+    "default_model": "deepseek/deepseek-chat",
+    "models": [
+        "deepseek/deepseek-chat",
+        "openai/gpt-4o-mini",
+        "anthropic/claude-3.5-haiku",
+        "google/gemini-flash-1.5",
+        "meta-llama/llama-3.1-8b-instruct",
+    ],
+    "needs_key": True,
+    "key_env": "OPENROUTER_API_KEY",
+    "timeout": 120.0,
+    "max_tokens": 1100,
 }
 # Kept for backwards compatibility with earlier callers.
 DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
@@ -270,6 +292,20 @@ def _deepseek_cost(model: str, usage: dict) -> float | None:
     return round(cost, 6)
 
 
+def _extra_headers(provider: str, base_url: str | None) -> dict:
+    """Provider-specific, non-sensitive request headers.
+
+    OpenRouter accepts optional attribution headers (app title / referer) used
+    only for its public leaderboards. They carry the project's public identity —
+    never any user, machine, or account data.
+    """
+    base = base_url or ""
+    if provider == "openrouter" or "openrouter.ai" in base:
+        return {"X-Title": "ReconMaster",
+                "HTTP-Referer": "https://github.com/0xsh4n/reconmaster"}
+    return {}
+
+
 def _usage_summary(provider: str, model: str, raw: dict | None) -> dict | None:
     """Normalise a provider's token usage into one shape, with DeepSeek cost."""
     if not raw:
@@ -286,7 +322,17 @@ def _usage_summary(provider: str, model: str, raw: dict | None) -> dict | None:
     for k in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
         if raw.get(k) is not None:
             out[k] = raw[k]
-    if provider == "deepseek":
+    # OpenRouter (and some OpenAI-compatible gateways) return the EXACT USD charge
+    # for the call in usage.cost — prefer it over any list-price estimate.
+    if raw.get("cost") is not None:
+        try:
+            out["estimated_cost_usd"] = round(float(raw["cost"]), 6)
+            out["cost_exact"] = True
+            label = PROVIDERS.get(provider, {}).get("label", provider or "provider")
+            out["cost_note"] = f"billed by {label} (exact)"
+        except (TypeError, ValueError):
+            pass
+    elif provider == "deepseek":
         out["estimated_cost_usd"] = _deepseek_cost(model, out)
         out["cost_note"] = "estimate at DeepSeek list price — verify current rates / your dashboard"
     elif provider == "ollama":
@@ -448,6 +494,7 @@ def analyze(
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(_extra_headers(provider, base))
 
     try:
         resp = requests.post(url, headers=headers, json=payload,
@@ -550,6 +597,7 @@ def _chat(system: str, user: str, *, provider: str, model: str | None,
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(_extra_headers(provider, base))
     try:
         resp = requests.post(base + "/chat/completions", headers=headers,
                              json=payload, timeout=timeout, verify=verify_tls)
@@ -766,6 +814,7 @@ def structured_chat(
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        headers.update(_extra_headers(provider, resolved_base))
         payload = {
             "model": resolved_model,
             "messages": [{"role": "system", "content": system},
