@@ -2,22 +2,62 @@
 
 from __future__ import annotations
 
+import heapq
 import threading
 import secrets
 import time
 from datetime import datetime
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from typing import Any, Callable
 
 from . import methodology, store
 from . import tools as toolbox
 from . import findings_store
 from .autonomous_engine import AutonomousEngine, ScopeGuard
+from .coverage_ledger import CoverageLedger
 from .subagents import MANAGER as SUBAGENT_MANAGER
-from .utils import Target
+from .utils import Target, parse_target
+from . import validation as validation_mod
 
 
 MAX_TARGET_WORKERS = 3
+# Hard cap on how many hosts one assessment will expand to as it discovers
+# in-scope subdomains, so a wildcard-heavy program cannot fan out unbounded.
+MAX_TOTAL_TARGETS = 25
+# After this many worker errors under one registered domain, stop promoting
+# further discovered hosts from it — a domain that is down, firewalling us, or
+# otherwise failing is not worth spending the remaining target budget on.
+CIRCUIT_BREAKER_ERRORS = 3
+# Seed targets (the operator's explicit scope) outrank any discovered host so
+# they are always assessed first, whatever a discovered host scores.
+_SEED_BONUS = 1000
+
+# Subdomain labels that tend to front higher-value attack surface. Discovered
+# hosts carrying them are scheduled ahead of generic ones, so when the target
+# cap or an early stop limits how many hosts get assessed, the budget is spent
+# on the most promising hosts first. Not a vuln signal — purely scheduling order.
+_PROMISE_LABELS: dict[str, int] = {
+    # high signal: admin surfaces, internal/infra, source control, data stores
+    "admin": 10, "administrator": 10, "internal": 10, "intranet": 10, "vpn": 10,
+    "git": 10, "gitlab": 9, "bitbucket": 9, "jenkins": 10, "phpmyadmin": 10,
+    "vault": 9, "backup": 9, "staging": 9, "stage": 9, "db": 8, "database": 8,
+    "sql": 8, "mysql": 8, "postgres": 8, "mongo": 8, "redis": 8, "api": 8,
+    "jira": 8, "confluence": 8, "grafana": 8, "kibana": 8, "console": 8,
+    "dev": 8, "develop": 8, "development": 8, "payment": 8, "pay": 7, "billing": 7,
+    # moderate signal: auth, dashboards, non-prod, legacy, file transfer
+    "dashboard": 7, "portal": 7, "auth": 7, "sso": 7, "oauth": 7, "login": 7,
+    "secure": 6, "corp": 6, "preprod": 6, "legacy": 6, "old": 6, "test": 5,
+    "qa": 5, "uat": 5, "beta": 5, "sandbox": 5, "webmail": 5, "ftp": 5, "ssh": 5,
+    "upload": 5, "files": 4, "mail": 4, "account": 5, "user": 4, "status": 3,
+}
+
+
+def _promise_score(target: Target) -> int:
+    """Heuristic scheduling score for a target, from its subdomain labels."""
+    sub = (getattr(target, "subdomain", "") or "") or (getattr(target, "value", "") or "")
+    labels = [p for chunk in sub.lower().replace("_", "-").split(".")
+              for p in chunk.split("-") if p]
+    return sum(_PROMISE_LABELS.get(lab, 0) for lab in labels)
 
 
 class AutonomousCoordinator:
@@ -25,6 +65,7 @@ class AutonomousCoordinator:
 
     def __init__(self, targets: list[Target], *, scan_id: int, project_id: int,
                  engine_options: dict[str, Any], max_workers: int = MAX_TARGET_WORKERS,
+                 max_total_targets: int = MAX_TOTAL_TARGETS,
                  proxy_manager=None, proxy_state: dict | None = None, intercept_store=None):
         self.targets = list(targets)
         self.scan_id = scan_id
@@ -44,7 +85,8 @@ class AutonomousCoordinator:
             require_approval=self.engine_options.get("require_approval", True),
             program_scope=self.engine_options.get("program_scope"),
         )
-        self.max_workers = max(1, min(int(max_workers), MAX_TARGET_WORKERS, len(self.targets) or 1))
+        self.max_workers = max(1, min(int(max_workers), MAX_TARGET_WORKERS))
+        self.max_total_targets = max(len(self.targets), int(max_total_targets or MAX_TOTAL_TARGETS))
         self.engines: dict[str, AutonomousEngine] = {}
         self.target_status: dict[str, dict[str, Any]] = {
             t.value: {"target": t.value, "kind": t.kind, "status": "queued",
@@ -60,6 +102,21 @@ class AutonomousCoordinator:
         self._cancel = threading.Event()
         self._paused = False
         self._finished = False
+        # Dynamic, scope-checked work queue: discovered in-scope hosts are
+        # promoted to their own workers (deduped via _seen). _pending is a
+        # priority heap of (-score, seq, Target) so the most promising hosts are
+        # assessed first; _pq_seq keeps insertion order stable within a score.
+        self._seen: set[str] = {t.value for t in self.targets}
+        self._pending: list[tuple[int, int, Target]] = []
+        self._pq_seq = 0
+        # Circuit breaker: worker-error tally per registered domain, and the set
+        # of domains that have tripped (no more discovered hosts promoted from them).
+        self._domain_errors: dict[str, int] = {}
+        self._tripped_domains: set[str] = set()
+        self.ledger = CoverageLedger()
+        for t in self.targets:
+            self.ledger.add_host(t.value, source="seed", state="queued",
+                                 score=_SEED_BONUS + _promise_score(t))
         self.results: dict[str, Any] = {
             "assessment_mode": "autonomous",
             "targets": [t.value for t in self.targets],
@@ -68,13 +125,81 @@ class AutonomousCoordinator:
             "assessment": {"findings": [], "counts": {}, "total": 0},
         }
 
+    # -- scheduling helpers ------------------------------------------------- #
+    @staticmethod
+    def _domain_of(target: Target) -> str:
+        return (getattr(target, "registered_domain", "") or target.value or "").lower()
+
+    def _push_pending(self, target: Target, score: int) -> None:
+        """Queue a target for a worker, highest score first. Lock held by caller."""
+        self._pq_seq += 1
+        heapq.heappush(self._pending, (-int(score), self._pq_seq, target))
+
+    def _note_worker_error(self, target: Target) -> None:
+        """Tally a worker failure; trip the breaker for its domain past threshold.
+
+        Lock held by caller.
+        """
+        dom = self._domain_of(target)
+        if not dom:
+            return
+        self._domain_errors[dom] = self._domain_errors.get(dom, 0) + 1
+        if (self._domain_errors[dom] >= CIRCUIT_BREAKER_ERRORS
+                and dom not in self._tripped_domains):
+            self._trip_domain(dom)
+
+    def _trip_domain(self, dom: str) -> None:
+        """Stop assessing a repeatedly-failing domain. Lock held by caller.
+
+        Drains any of its still-queued hosts from the work queue and records why,
+        so the ledger shows they were skipped by the circuit breaker rather than
+        silently dropped. Hosts already running are left to finish.
+        """
+        self._tripped_domains.add(dom)
+        reason = f"circuit breaker: {CIRCUIT_BREAKER_ERRORS}+ worker errors on {dom}"
+        kept: list[tuple[int, int, Target]] = []
+        for item in self._pending:
+            t = item[2]
+            if self._domain_of(t) == dom:
+                self.target_status[t.value].update(
+                    status="skipped", phase="skipped", progress=reason)
+                self.ledger.set_host_state(t.value, "skipped", reason=reason)
+            else:
+                kept.append(item)
+        heapq.heapify(kept)
+        self._pending = kept
+
+    @staticmethod
+    def _install_backoff(engine: AutonomousEngine) -> None:
+        """Make a worker's HTTP session back off on rate limits (429/503).
+
+        Honors the server's ``Retry-After`` header and retries only idempotent
+        methods, so rate-limited recon slows down instead of hammering the host,
+        without replaying POST-based probes. Read timeouts are *not* retried, so
+        time-based blind checks keep their timing semantics.
+        """
+        try:
+            from requests.adapters import HTTPAdapter
+            from urllib3.util.retry import Retry
+            retry = Retry(total=2, connect=1, read=0, status=2,
+                          status_forcelist=(429, 503), backoff_factor=0.8,
+                          respect_retry_after_header=True, raise_on_status=False)
+            adapter = HTTPAdapter(max_retries=retry)
+            sess = engine.executor.session
+            sess.mount("http://", adapter)
+            sess.mount("https://", adapter)
+        except Exception:
+            pass  # backoff is best-effort; never block a worker from starting
+
     def _run_target(self, target: Target) -> dict[str, Any]:
         key = target.value
         with self._lock:
             if self._cancel.is_set():
                 self.target_status[key].update(status="stopped", phase="cancelled", progress="Cancelled before start")
+                self.ledger.set_host_state(key, "skipped", reason="cancelled before start")
                 return {}
             self.target_status[key].update(status="running", phase="starting", progress="Starting target worker")
+            self.ledger.set_host_state(key, "running")
             engine = AutonomousEngine(target, project_id=self.project_id, scan_id=self.scan_id,
                                       persist_scan=False,
                                       reconcile_findings=False,
@@ -83,21 +208,97 @@ class AutonomousCoordinator:
             proxy_url = self.proxy_state.get("proxy_url")
             if proxy_url:
                 engine.executor.session.proxies.update({"http": proxy_url, "https": proxy_url})
+            self._install_backoff(engine)
             if self._paused:
                 engine.pause()
         try:
             result = engine.run(cancel=self._cancel.is_set)
             status = engine.status
+            findings = (result.get("assessment") or {}).get("findings") or []
+            ledger_state = "tested" if status == "done" else (
+                "skipped" if status in ("stopped", "cancelled") else "error")
             with self._lock:
                 self.target_status[key].update(status=status, phase=engine.phase.value,
                                                progress=engine.progress,
                                                assessment_id=engine.assessment_id)
+                self.ledger.set_host_state(key, ledger_state,
+                                           reason="" if status == "done" else status,
+                                           assessment_id=engine.assessment_id,
+                                           finding_count=len(findings))
+                self.ledger.record_checks(key, engine.memory.completed_tests,
+                                          engine.memory.skipped_reasons)
+                if ledger_state == "error":
+                    self._note_worker_error(target)
             return result
         except Exception as exc:  # keep one target failure from suppressing siblings
             with self._lock:
                 self.target_status[key].update(status="error", phase="worker_error",
                                                progress=str(exc)[:240])
+                self.ledger.set_host_state(key, "error", reason=str(exc)[:240])
+                self._note_worker_error(target)
             return {"target": key, "error": str(exc)[:240], "assessment_mode": "autonomous"}
+
+    def _expand_from(self, target: Target, result: dict[str, Any]) -> list[Target]:
+        """Harvest in-scope hosts a finished worker discovered and enqueue them."""
+        engine = self.engines.get(target.value)
+        hosts: list[str] = []
+        if engine is not None:
+            hosts = list((engine.memory.discovered_assets or {}).get("subdomains") or [])
+        if not hosts:
+            hosts = list((result.get("subdomains") or {}).get("subdomains") or [])
+        return self._enqueue_discovered(hosts, source=target.value)
+
+    def _enqueue_discovered(self, hosts: list[str], source: str) -> list[Target]:
+        """Add new, deduplicated, in-scope hosts as their own queued workers.
+
+        Every host is recorded in the coverage ledger whether it is accepted or
+        turned away, with the reason (duplicate, out of scope, invalid, or the
+        total-target cap), so the final report shows what was left uncovered and
+        why. Must be called with no lock held (it takes ``self._lock``).
+        """
+        added: list[Target] = []
+        with self._lock:
+            for raw in hosts or []:
+                key = (raw or "").strip().lower().rstrip(".")
+                if not key or key in self._seen:
+                    continue
+                t = parse_target(key)
+                if not t.ok or t.kind == "invalid" or not t.value:
+                    self._seen.add(key)
+                    self.ledger.add_host(key, source=source, state="skipped",
+                                         reason="not a valid host")
+                    continue
+                if t.value in self._seen:
+                    continue
+                allowed, why = self.scope.is_host_in_scope(t.value)
+                if not allowed:
+                    self._seen.add(t.value)
+                    self.ledger.add_host(t.value, source=source, state="blocked",
+                                         reason=f"out of scope: {why}")
+                    continue
+                dom = self._domain_of(t)
+                if dom in self._tripped_domains:
+                    self._seen.add(t.value)
+                    self.ledger.add_host(
+                        t.value, source=source, state="skipped",
+                        reason=f"circuit breaker: {CIRCUIT_BREAKER_ERRORS}+ worker errors on {dom}")
+                    continue
+                if len(self.targets) >= self.max_total_targets:
+                    self._seen.add(t.value)
+                    self.ledger.add_host(t.value, source=source, state="skipped",
+                                         reason=f"target cap ({self.max_total_targets}) reached")
+                    continue
+                score = _promise_score(t)
+                self._seen.add(t.value)
+                self.targets.append(t)
+                self._push_pending(t, score)
+                self.target_status[t.value] = {
+                    "target": t.value, "kind": t.kind, "status": "queued",
+                    "phase": "queued", "progress": f"Queued (discovered from {source})",
+                }
+                self.ledger.add_host(t.value, source=source, state="queued", score=score)
+                added.append(t)
+        return added
 
     def run(self, cancel: Callable[[], bool] = lambda: False) -> dict[str, Any]:
         self.status = "running"
@@ -105,17 +306,37 @@ class AutonomousCoordinator:
         outcomes: dict[str, dict[str, Any]] = {}
         try:
             self._start_proxy()
+            with self._lock:
+                for t in self.targets:
+                    self._push_pending(t, _SEED_BONUS + _promise_score(t))
             with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="dast-target") as pool:
-                futures = {pool.submit(self._run_target, t): t for t in self.targets}
-                for future in as_completed(futures):
-                    if cancel():
-                        self._cancel.set()
-                    target = futures[future]
-                    try:
-                        outcomes[target.value] = future.result()
-                    except Exception as exc:
-                        outcomes[target.value] = {"target": target.value, "error": str(exc)[:240]}
-                    self._refresh_live(outcomes)
+                inflight: dict[Any, Target] = {}
+
+                def _fill() -> None:
+                    while True:
+                        with self._lock:
+                            if self._cancel.is_set() or not self._pending \
+                                    or len(inflight) >= self.max_workers:
+                                break
+                            nxt = heapq.heappop(self._pending)[2]
+                        inflight[pool.submit(self._run_target, nxt)] = nxt
+
+                _fill()
+                while inflight:
+                    done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+                    for future in done:
+                        target = inflight.pop(future)
+                        try:
+                            outcomes[target.value] = future.result()
+                        except Exception as exc:
+                            outcomes[target.value] = {"target": target.value, "error": str(exc)[:240]}
+                        if cancel():
+                            self._cancel.set()
+                        # Promote newly discovered in-scope hosts to their own workers.
+                        if not self._cancel.is_set():
+                            self._expand_from(target, outcomes.get(target.value) or {})
+                        self._refresh_live(outcomes)
+                    _fill()
             self.results = self._aggregate(outcomes)
             assessment = self.results.get("assessment") or {}
             hist = findings_store.reconcile(self.project_id, self.scan_id,
@@ -283,6 +504,7 @@ class AutonomousCoordinator:
                 **{k: v for k, v in (self.results.get("assessment") or {}).items()
                    if k not in ("findings", "counts", "total")},
                 "findings": finding_rows, "counts": counts, "total": len(finding_rows),
+                "validation": validation_mod.summarize_validation(finding_rows),
             },
             "traffic": traffic[-500:],
             "tool_runs": tool_runs[-1000:],
@@ -292,6 +514,7 @@ class AutonomousCoordinator:
             "checklist": checklist_result,
             "logs": logs[-2000:],
             "attack_graph": graph,
+            "coverage": self.ledger.to_dict(),
             "methodology": self.results.get("methodology") or methodology.recommend(),
             "subagents": list(subagents.values()),
             "agent_events": list(self.events),
@@ -352,6 +575,7 @@ class AutonomousCoordinator:
                 "ai_usage": usage,
                 "model_metadata": {}, "traffic_count": sum(s.get("traffic_count", 0) for s in worker_snaps),
                 "subagents": self.results.get("subagents", []),
+                "coverage": self.ledger.to_dict(),
                 "results": self.results,
                 "target_status": [dict(v) for v in self.target_status.values()],
             }

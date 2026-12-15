@@ -54,6 +54,7 @@ from . import store
 from . import subagents as subagents_mod
 from . import tools as tools_mod
 from . import urls as urls_mod
+from . import validation as validation_mod
 from .attack_graph import AttackSurfaceGraph
 from .traffic import TrafficRecorder
 from .utils import DEFAULT_UA, Target, dedupe, parse_targets
@@ -2657,6 +2658,13 @@ class AutonomousEngine:
         for f in findings_list:
             f.setdefault("cvss", cvss_mod.score_finding(f))
             f.setdefault("validation_status", "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification")
+            # Attach a consistent, reproducible evidence package (request/response,
+            # baseline, reproduced flag, redacted curl replay). Best-effort: a
+            # malformed finding must never block the assessment from finalizing.
+            try:
+                validation_mod.enrich_finding(f)
+            except Exception:  # noqa: BLE001
+                pass
 
         counts = {s: 0 for s in findings_mod.SEV_RANK}
         conf = {c: 0 for c in findings_mod.CONF_RANK}
@@ -2671,6 +2679,11 @@ class AutonomousEngine:
                 finding["status"] = "new"
             hist = {"status_counts": {"new": len(findings_list), "recurring": 0,
                                       "changed": 0, "resolved": 0}, "resolved": []}
+        try:
+            validation_summary = validation_mod.summarize_validation(
+                findings_list, self.memory.skipped_reasons)
+        except Exception:  # noqa: BLE001
+            validation_summary = {}
         self.results["assessment"] = {
             "findings": findings_list,
             "counts": counts,
@@ -2679,6 +2692,7 @@ class AutonomousEngine:
             "status_counts": hist["status_counts"],
             "resolved": hist["resolved"],
             "scope_dropped": dropped,
+            "validation": validation_summary,
         }
         # New findings spawn bounded background subagents (deterministic without AI).
         try:

@@ -151,7 +151,7 @@ def _finding(category: str, title: str, severity: str, confidence: str,
         "fingerprint": fp,
         "category": category,
         "title": title,
-        "severity": severity if severity in findings_mod.SEVR_RANK else "info",
+        "severity": severity if severity in findings_mod.SEV_RANK else "info",
         "confidence": confidence if confidence in findings_mod.CONF_RANK else "needs-validation",
         "asset": asset,
         "endpoint": url,
@@ -501,7 +501,7 @@ class InterceptStore:
             findings = len(self._findings)
             dropped = self.total_dropped
             ingested = self.total_ingested
-            by_sev = {s: 0 for s in findings_mod.SEVR_RANK}
+            by_sev = {s: 0 for s in findings_mod.SEV_RANK}
             for f in self._findings.values():
                 by_sev[f.get("severity", "info")] = by_sev.get(f.get("severity", "info"), 0) + 1
             recent = self._flows[-1]["n"] if self._flows else 0
@@ -535,7 +535,7 @@ class InterceptStore:
     def assessment(self, target: str = "") -> dict:
         """Build a findings assessment from captured evidence (for promotion)."""
         rows = self.findings()
-        counts = {s: 0 for s in findings_mod.SEVR_RANK}
+        counts = {s: 0 for s in findings_mod.SEV_RANK}
         conf = {c: 0 for c in findings_mod.CONF_RANK}
         for f in rows:
             counts[f["severity"]] = counts.get(f["severity"], 0) + 1

@@ -1283,8 +1283,16 @@ kbd{padding:2px 6px;border:1px solid var(--line);border-bottom-color:var(--line-
 .auto-grid-simple h3{margin-top:0;font-size:15px}
 .auto-state{color:var(--text-2);background:transparent;border-color:var(--line-strong);border-radius:5px}
 .auto-state.st-running,.auto-state.st-recon_running,.auto-state.st-planning,.auto-state.st-testing,.auto-state.st-analyzing{color:var(--text-2);border-color:var(--line-strong)}
-.auto-ev{border-left:1px solid var(--line-strong);border-radius:4px;background:transparent}
-.auto-ev.k-ANALYSIS,.auto-ev.k-OBSERVATION,.auto-ev.k-DECISION,.auto-ev.k-ACTION,.auto-ev.k-RESULT,.auto-ev.k-APPROVAL{border-left-color:var(--line-strong)}
+/* Activity feed: full, uniform border (no one-sided accent bar); the event
+   kind reads from a tinted leading tag instead, so types stay scannable. */
+.auto-ev{border-left:1px solid var(--line);border-radius:7px;background:var(--panel-2)}
+.auto-ev.k-ANALYSIS,.auto-ev.k-OBSERVATION,.auto-ev.k-DECISION,.auto-ev.k-ACTION,.auto-ev.k-RESULT,.auto-ev.k-APPROVAL{border-left-color:var(--line)}
+.auto-ev.k-ANALYSIS .auto-ev-tag{color:var(--cyan)}
+.auto-ev.k-OBSERVATION .auto-ev-tag{color:var(--purple)}
+.auto-ev.k-DECISION .auto-ev-tag{color:var(--orange)}
+.auto-ev.k-ACTION .auto-ev-tag{color:var(--accent-2)}
+.auto-ev.k-RESULT .auto-ev-tag{color:var(--green)}
+.auto-ev.k-APPROVAL .auto-ev-tag{color:var(--yellow)}
 .auto-fcard{background:transparent;border-radius:4px}
 @media(max-width:720px){.auto-url-row,.auto-scope-title{align-items:stretch;flex-direction:column}.auto-scope-columns,.auto-grid-simple{grid-template-columns:1fr}}
 @media(max-width:600px){.auto-log{grid-template-columns:52px 48px minmax(0,1fr)}.auto-log b{display:none}.auto-method-row{grid-template-columns:90px minmax(30px,1fr) 34px 34px}}
@@ -1317,3 +1325,37 @@ table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
 .subagent .kv{margin-top:7px;font-size:12.5px;color:var(--text-2)}
 .subagent ol{margin:4px 0 0;padding-left:20px}
 @media(max-width:900px){.disco-form{grid-template-columns:1fr}}
+
+/* ---- coverage ledger ---- */
+.auto-coverage{display:flex;flex-direction:column;gap:7px}
+.cov-list{display:flex;flex-direction:column;gap:7px}
+.cov-row{border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:8px 10px}
+.cov-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cov-main b{font:600 12.5px var(--mono);color:var(--text);word-break:break-all}
+.cov-state{font:700 9.5px var(--mono);text-transform:uppercase;letter-spacing:.05em;
+  padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.cov-state.st-tested{color:var(--green);border-color:rgba(85,201,138,.4);background:rgba(85,201,138,.08)}
+.cov-state.st-running{color:var(--sev-info);border-color:rgba(106,165,232,.4);background:rgba(106,165,232,.08)}
+.cov-state.st-skipped{color:var(--sev-medium);border-color:rgba(223,169,46,.4);background:rgba(223,169,46,.08)}
+.cov-state.st-blocked,.cov-state.st-error{color:var(--sev-critical);border-color:rgba(229,72,77,.4);background:rgba(229,72,77,.08)}
+.cov-metrics{display:flex;gap:10px;margin-top:4px;font:500 11px var(--mono);color:var(--muted)}
+.cov-metrics .cov-find{color:var(--accent-2)}
+.cov-reason{margin-top:3px}
+.cov-prio{margin-left:7px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);font:600 10px var(--mono);color:var(--muted);vertical-align:middle}
+.cov-skips{margin-top:5px}
+.cov-skips summary{cursor:pointer;font-size:11px;color:var(--muted)}
+.cov-skips ul{margin:5px 0 0;padding-left:18px;font-size:11.5px;color:var(--text-2)}
+.cov-skips li{margin-bottom:2px}
+.cov-skips code{font:500 11px var(--mono);color:var(--accent-2)}
+
+/* ---- validation evidence on findings ---- */
+.auto-val-summary{font:500 11.5px var(--mono);color:var(--text-2);padding:7px 10px;margin-bottom:9px;
+  border:1px solid var(--line);border-radius:7px;background:var(--panel-2);font-variant-numeric:tabular-nums}
+.auto-val-summary b{color:var(--text)}
+.auto-fval{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.fval{font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.02em;padding:2px 7px;border-radius:5px;border:1px solid var(--line)}
+.fval.ok{color:var(--green);border-color:rgba(85,201,138,.4);background:rgba(85,201,138,.08)}
+.fval.warn{color:var(--orange);border-color:rgba(232,169,77,.4);background:rgba(232,169,77,.08)}
+.repro-lbl{display:flex;align-items:center;gap:8px;margin:7px 0 3px;font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.03em;color:var(--muted)}
+.repro-lbl .mini{margin-left:auto}
+.repro-curl{color:var(--text)!important}

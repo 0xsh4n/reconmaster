@@ -735,6 +735,8 @@ function assessmentPanelsMarkup() {
       <button class="btn ghost small" data-export="findings.csv">Findings CSV</button><button class="btn ghost small" data-export="findings.json">Findings JSON</button>
       <button class="btn primary small" data-export="exports.zip">Download ZIP bundle</button>
     </div></section>
+  <section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked — and why.</div></div></div>
+    <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
   <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
@@ -790,6 +792,8 @@ function autoStatusFromResults(cur) {
     pending_tasks: [], pending_approval: {},
     log: r.logs || r.log || [],
     results: r,
+    coverage: r.coverage || {},
+    target_status: r.target_runs || [],
     ai_usage: r.ai_usage || cur.ai_usage || null,
     subagents: r.subagents || cur.subagents || [],
   };
@@ -992,6 +996,31 @@ async function pollAutonomousOnce() {
   }
 }
 
+function renderCoverage(cov) {
+  const hosts = cov.hosts || [];
+  const rows = hosts.map((h) => {
+    const skipped = h.skipped_checks || [];
+    const detail = skipped.length
+      ? `<details class="cov-skips"><summary>${skipped.length} skipped check(s)</summary><ul>${skipped.slice(0, 60).map((s) => `<li><code>${esc(s.check)}</code> — ${esc(s.reason)}</li>`).join("")}</ul></details>`
+      : "";
+    return `<div class="cov-row">
+      <div class="cov-main"><span class="cov-state st-${esc(h.state)}">${esc(h.state)}</span><b>${esc(h.host)}</b>
+        <small class="muted">${h.source && h.source !== "seed" ? "discovered from " + esc(h.source) : "seed"}</small>
+        ${h.score && h.source !== "seed" ? `<span class="cov-prio" title="scheduling priority (higher = assessed sooner)">priority ${esc(String(h.score))}</span>` : ""}</div>
+      <div class="cov-metrics"><span>${h.checks_run || 0} run</span><span>${h.checks_skipped || 0} skipped</span>${h.finding_count ? `<span class="cov-find">${h.finding_count} finding(s)</span>` : ""}</div>
+      ${h.reason ? `<div class="cov-reason muted small">${esc(h.reason)}</div>` : ""}
+      ${detail}
+    </div>`;
+  }).join("");
+  return `<div class="cov-list">${rows}</div>`;
+}
+function valSummary(cands) {
+  const n = cands.length;
+  const conf = cands.filter((c) => (c.validation_status || c.state) === "confirmed").length;
+  const rep = cands.filter((c) => (c.evidence_package || {}).reproduced).length;
+  const comp = cands.filter((c) => (c.evidence_package || {}).complete).length;
+  return `<div class="auto-val-summary"><b>${conf}/${n}</b> confirmed · <b>${rep}</b> reproduced · <b>${comp}</b> with full evidence</div>`;
+}
 function renderAutonomous(st) {
   if (!$("#auto-shell")) return;
   const state = st.state || st.status || "idle";
@@ -1008,6 +1037,20 @@ function renderAutonomous(st) {
     $("#auto-target-status").innerHTML = workers.length
       ? workers.map((w) => `<div class="auto-worker"><b>${esc(w.target)}</b><span class="auto-worker-state st-${esc(w.status)}">${esc(w.status)}</span><small>${esc(w.phase || "queued")} · ${esc(w.progress || "")}</small></div>`).join("")
       : "Review targets to see the work queue.";
+  }
+  const cov = st.coverage || (st.results || {}).coverage || {};
+  const covSum = cov.summary || {};
+  const covHosts = cov.hosts || [];
+  if ($("#auto-cov-meta")) {
+    const assessable = (covSum.hosts_total || 0) - (covSum.hosts_blocked || 0);
+    $("#auto-cov-meta").textContent = covHosts.length
+      ? `${covSum.hosts_tested || 0}/${assessable} in-scope hosts assessed · ${covSum.checks_run || 0} checks run · ${covSum.checks_skipped || 0} skipped · ${covSum.hosts_blocked || 0} blocked out of scope`
+      : "Every host and check: tested, skipped, blocked — and why.";
+  }
+  if ($("#auto-coverage")) {
+    $("#auto-coverage").innerHTML = covHosts.length
+      ? renderCoverage(cov)
+      : '<div class="muted small">Coverage builds as hosts are assessed.</div>';
   }
   const proxy = (st.results || {}).proxy || {};
   if ($("#auto-proxy-status")) $("#auto-proxy-status").textContent = proxy.enabled
@@ -1089,16 +1132,36 @@ function renderAutonomous(st) {
   if ($("#auto-f-count")) $("#auto-f-count").textContent = `(${cands.length})`;
   if ($("#auto-findings")) {
     $("#auto-findings").innerHTML = cands.length
-      ? cands.slice(0, 40).map((c) => `<div class="auto-fcard">
+      ? valSummary(cands) + cands.slice(0, 40).map((c) => {
+          const ep = c.evidence_package || null;
+          const gaps = ep ? (ep.gaps || []).length : 0;
+          const curl = ep ? (ep.replay || {}).curl : "";
+          const req = (ep && ep.request) || c.request_evidence || "";
+          const resp = (ep && ep.response) || c.response_evidence || "";
+          const hasDetail = c.reproduction_steps?.length || req || resp || curl;
+          return `<div class="auto-fcard">
           <div class="auto-fcard-head">${sevChip(c.severity || "info")}<b>${esc(c.title)}</b><span class="tag">${esc(c.state)}</span></div>
           <div class="auto-fcard-meta">${esc(c.endpoint || c.asset || "")}</div>
           ${c.evidence ? `<div class="auto-fcard-meta">${esc(c.evidence.slice(0, 140))}</div>` : ""}
-          ${c.reproduction_steps?.length ? `<details class="auto-repro"><summary>Manual reproduction</summary><ol>${c.reproduction_steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol><pre>${esc(c.request_evidence || "")}</pre><pre>${esc(c.response_evidence || "")}</pre></details>` : ""}
+          ${ep ? `<div class="auto-fval"><span class="fval ${ep.reproduced ? "ok" : "warn"}">${ep.reproduced ? "reproduced" : "needs manual repeat"}</span><span class="fval ${gaps ? "warn" : "ok"}">${gaps ? gaps + " evidence gap" + (gaps > 1 ? "s" : "") : "evidence complete"}</span></div>` : ""}
+          ${hasDetail ? `<details class="auto-repro"><summary>Evidence &amp; manual replay</summary>
+            ${c.reproduction_steps?.length ? `<ol>${c.reproduction_steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : ""}
+            ${req ? `<div class="repro-lbl">Request</div><pre>${esc(req)}</pre>` : ""}
+            ${resp ? `<div class="repro-lbl">Response</div><pre>${esc(resp)}</pre>` : ""}
+            ${curl ? `<div class="repro-lbl">Replay (curl)<button class="mini" type="button" data-copy-curl>Copy</button></div><pre class="repro-curl">${esc(curl)}</pre>` : ""}
+          </details>` : ""}
           <div class="auto-fcard-acts">${c.state !== "false_positive" ? `<button class="mini" type="button" data-cand-id="${esc(c.id)}" data-cand-st="false_positive">Mark false positive</button>` : ""}</div>
-        </div>`).join("")
+        </div>`;
+        }).join("")
       : '<div class="muted small">No verified DAST findings yet. Unconfirmed signals stay out of this report.</div>';
     $("#auto-findings").querySelectorAll("[data-cand-id]").forEach((b) => {
       b.onclick = () => triageCandidate(b.dataset.candId, b.dataset.candSt);
+    });
+    $("#auto-findings").querySelectorAll("[data-copy-curl]").forEach((b) => {
+      b.onclick = () => {
+        const pre = b.closest(".auto-repro")?.querySelector(".repro-curl");
+        if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => toast("Replay command copied")).catch(() => {});
+      };
     });
   }
 

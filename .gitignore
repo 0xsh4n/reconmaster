@@ -15,6 +15,26 @@ secret.key
 docker/.env
 .venv/
 
+# Local test files and generated test artifacts
+test/
+tests/
+__tests__/
+t_*.py
+test_*.py
+*_test.py
+*_spec.py
+*.test.js
+*.spec.js
+.pytest_cache/
+.coverage
+coverage/
+htmlcov/
+test-results/
+playwright-report/
+
+# Local Claude Code skills and project-specific assistant configuration
+.claude/skills/
+
 # Root CAs dropped in for TLS-intercepted builds — never commit cert files
 # (this is a public repo). The certs/ folder is kept via .gitkeep + README only.
 *.crt
