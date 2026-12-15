@@ -109,6 +109,8 @@ install_release() {
 # Keep this list in step with recon/toolregistry.py (t_tools.py enforces it).
 # Each line: <name>|<check command>. Exit 0 from the check == installed.
 TOOLSPECS='subfinder|subfinder -version
+ffuf|ffuf -V
+arjun|arjun -h
 subcracker|test -f /opt/subcracker/subcracker.py
 dnsx|dnsx -version
 httpx|httpx -version
@@ -164,6 +166,7 @@ install_release projectdiscovery/httpx        httpx              'linux_amd64\.z
 install_release projectdiscovery/katana       katana             'linux_amd64\.zip$'
 install_release projectdiscovery/nuclei       nuclei             'linux_amd64\.zip$'
 install_release projectdiscovery/interactsh   interactsh-client  'interactsh-client_.*linux_amd64\.zip$'
+install_release ffuf/ffuf                    ffuf               'linux_amd64\.tar.gz$'
 
 # Classic recon tools
 install_release lc/gau                        gau                'linux_amd64\.tar\.gz$'
@@ -172,7 +175,7 @@ install_release hahwul/dalfox                  dalfox             'linux-x86_64\
 # Verify the binaries this script is responsible for (pip/git/apt tools are added
 # by the Dockerfile and covered by `install-tools.sh check` at the end of it).
 echo ">> verifying installed release binaries"
-for b in subfinder dnsx httpx katana nuclei interactsh-client gau dalfox; do
+for b in subfinder ffuf dnsx httpx katana nuclei interactsh-client gau dalfox; do
     if have "$b"; then
         echo "   ok: ${b} -> $(command -v "$b")"
     else

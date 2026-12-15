@@ -153,6 +153,9 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "content_discovery": CapabilitySpec("content_discovery", "active_controlled", False, "Curated sensitive-file & API doc discovery"),
     "openapi_inspect": CapabilitySpec("openapi_inspect", "active_controlled", False, "Parse exposed OpenAPI/Swagger specs into route inventory"),
     "katana": CapabilitySpec("katana", "active_controlled", False, "Docker katana JS-aware crawler", docker=True),
+    "ffuf_paths": CapabilitySpec("ffuf_paths", "active_controlled", False, "Docker rate-limited common-path discovery", docker=True),
+    "arjun_params": CapabilitySpec("arjun_params", "active_controlled", False, "Docker HTTP parameter discovery", docker=True),
+    "curl_replay": CapabilitySpec("curl_replay", "active_controlled", False, "Docker curl request capture through the assessment proxy", docker=True),
     "spider": CapabilitySpec("spider", "active_controlled", False,
                              "Scope-aware native spider for paths, forms and JS endpoints"),
     "url_intel_active": CapabilitySpec("url_intel_active", "active_controlled", False, "Probe & categorize discovered URLs"),
@@ -298,6 +301,14 @@ class ScopeGuard:
             return False, "unparseable host"
         if host in self.excluded_assets:
             return False, f"{host} is explicitly excluded"
+        for excluded in self.excluded_assets:
+            raw_excluded = excluded.lower().strip()
+            wildcard = raw_excluded.startswith("*.")
+            excluded_host = raw_excluded[2:] if wildcard else raw_excluded
+            if "://" in excluded_host or "/" in excluded_host:
+                continue
+            if host == excluded_host or host.endswith("." + excluded_host):
+                return False, f"{host} matches excluded host/domain {excluded}"
 
         if self.scope_in_entries:
             if any(self._program_asset_match(e.get("asset", ""), raw) for e in self.scope_out_entries):
@@ -860,6 +871,15 @@ class AutonomousExecutor:
     def _cap_katana(self, args: dict) -> dict:
         return tools_mod.katana(args["url"], rate_limit=self.rate_limit)
 
+    def _cap_ffuf_paths(self, args: dict) -> dict:
+        return tools_mod.ffuf_paths(args["url"], rate_limit=self.rate_limit)
+
+    def _cap_arjun_params(self, args: dict) -> dict:
+        return tools_mod.arjun_params(args["url"], rate_limit=self.rate_limit)
+
+    def _cap_curl_replay(self, args: dict) -> dict:
+        return tools_mod.curl_request(args["url"], timeout=int(self.timeout), through_proxy=True)
+
     def _cap_spider(self, args: dict) -> dict:
         return spider_mod.run(
             args["seeds"], scope=self.scope, session=self.session,
@@ -1336,6 +1356,9 @@ class AutonomousAnalyst:
                 "why_suspicious": "Production .js.map file is publicly downloadable.",
                 "validation_method": "Valid source map JSON structure verified",
                 "evidence": sm.get("evidence") or "Source map exposed",
+                "request_evidence": f"GET {murl}",
+                "response_evidence": sm.get("evidence") or "HTTP response contained a valid source map JSON document",
+                "reproduction_steps": [f"Request {murl} with GET", "Confirm the response is valid source map JSON containing mappings and sources."],
                 "remediation": "Remove .map files from public web roots or restrict access.",
                 "source": "content_discovery",
             })
@@ -1483,6 +1506,8 @@ class AutonomousEngine:
         project_id: int = 0,
         scan_id: int | None = None,
         assessment_id: int | None = None,
+        persist_scan: bool = True,
+        reconcile_findings: bool = True,
         profile: str = "active_controlled",
         allow_private: bool = False,
         excluded_assets: list[str] | None = None,
@@ -1508,6 +1533,8 @@ class AutonomousEngine:
         self.target = self.targets[0]
         self.project_id = project_id
         self.scan_id = scan_id
+        self.persist_scan = bool(persist_scan)
+        self.reconcile_findings = bool(reconcile_findings)
         self.profile = profile if profile in EXECUTION_MODES else "active_controlled"
         self.ports = ports
         self.rate_limit = max(1, min(20, int(rate_limit)))
@@ -1799,7 +1826,8 @@ class AutonomousEngine:
             res["attack_graph"] = self.graph.to_dict()
             res["agent_events"] = list(self.events)
             res["autonomous_plan"] = self.plan.to_dict()
-            res["candidates"] = list(self.memory.candidates.values())
+            res["candidates"] = [dict(c) for c in self.memory.candidates.values()
+                                  if self._is_reportable_dast_candidate(c)]
             res["subagents"] = self._subagent_rows()
             live_usage = self._ai_usage_live()
             res["ai_usage"] = live_usage
@@ -1819,7 +1847,8 @@ class AutonomousEngine:
                 "completed_phases": list(self.memory.completed_phases),
                 "pending_tasks": list(self.memory.unresolved_tasks),
                 "graph": self.graph.to_dict(),
-                "candidates": list(self.memory.candidates.values()),
+                "candidates": [dict(c) for c in self.memory.candidates.values()
+                               if self._is_reportable_dast_candidate(c)],
                 "false_positives": list(self.memory.false_positives),
                 "pending_approval": dict(self._pending_approval),
                 "ai_usage": live_usage,
@@ -2240,7 +2269,30 @@ class AutonomousEngine:
                 if kat and kat.get("ok") and kat["data"].get("available"):
                     self.results.setdefault("tools", {})["katana"] = kat["data"]
                     crawl_urls.extend(kat["data"].get("urls") or [])
+                ff = self._run_once(f"ffuf_paths:{base_u}",
+                                    ToolAction("ffuf_paths", {"url": base_u},
+                                               rationale="Discover common application paths at a bounded request rate"))
+                if ff and ff.get("ok"):
+                    self.results.setdefault("tools", {})["ffuf"] = ff["data"]
+                    crawl_urls.extend(ff["data"].get("urls") or [])
+                cr = self._run_once(f"curl_replay:{base_u}",
+                                    ToolAction("curl_replay", {"url": base_u},
+                                               rationale="Capture a reproducible baseline request through the assessment proxy"))
+                if cr and cr.get("ok"):
+                    self.results.setdefault("tools", {})["curl_baseline"] = cr["data"]
             crawl_urls = dedupe([u for u in crawl_urls if self.scope.is_host_in_scope(u)[0]])
+            if tools_mod.container_running():
+                discovered_params = []
+                for endpoint in [u for u in crawl_urls if "?" not in u][:3]:
+                    if self._is_cancelled():
+                        break
+                    ar = self._run_once(f"arjun_params:{endpoint}",
+                                        ToolAction("arjun_params", {"url": endpoint},
+                                                   rationale="Discover accepted parameters for subsequent DAST checks"))
+                    if ar and ar.get("ok"):
+                        discovered_params.append({"url": endpoint, "result": ar["data"]})
+                if discovered_params:
+                    self.results.setdefault("tools", {})["arjun"] = discovered_params
             dom = self.target.registered_domain or self.target.value
             ui = self._run_once(f"url_intel_active:{dom}",
                                 ToolAction("url_intel_active", {"domain": dom, "crawl_urls": crawl_urls},
@@ -2490,12 +2542,12 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.EVIDENCE_VALIDATION:
-            # Guardrail: no finding may remain 'confirmed' without non-empty evidence!
+            # DAST report gate: evidence must support an exact manual replay.
             for cid, cand in self.memory.candidates.items():
-                if cand["state"] == "confirmed" and not (cand.get("evidence") or "").strip():
+                if cand["state"] == "confirmed" and not self._is_reportable_dast_candidate(cand):
                     cand["state"] = "needs_manual_verification"
                     cand["confidence"] = "needs-validation"
-            self._emit("ANALYSIS", p, "Verified all confirmed findings carry supporting evidence.")
+            self._emit("ANALYSIS", p, "Only confirmed web findings with request, response, and reproduction evidence can enter the report.")
             return
 
         if phase == AssessmentPhase.FINDING_DEDUPLICATION:
@@ -2545,14 +2597,14 @@ class AutonomousEngine:
         return bool(self._approval_decision)
 
     def _sync_findings_into_results(self) -> None:
-        base_assessment = findings_mod.build(self.results)
-        merged: dict[str, dict[str, Any]] = {f["fingerprint"]: f for f in base_assessment["findings"]}
+        # Generic scanner and recon observations are never promoted into the
+        # report. Only validated DAST candidate records pass this gate.
+        merged: dict[str, dict[str, Any]] = {}
 
         for cid, cand in self.memory.candidates.items():
             if cand["state"] == "false_positive":
-                # Suppress matching base finding if operator/validator marked false positive
-                fp_cand = findings_mod._fp(cand["category"], cand.get("asset", self.target.value), cand.get("endpoint", ""), cand.get("title", ""))
-                merged.pop(fp_cand, None)
+                continue
+            if not self._is_reportable_dast_candidate(cand):
                 continue
             fp = findings_mod._fp(cand["category"], cand.get("asset", self.target.value), cand.get("endpoint", ""), cand.get("title", ""))
             entry = {
@@ -2612,7 +2664,13 @@ class AutonomousEngine:
             counts[f["severity"]] = counts.get(f["severity"], 0) + 1
             conf[f.get("confidence", "needs-validation")] = conf.get(f.get("confidence", "needs-validation"), 0) + 1
 
-        hist = findings_store.reconcile(self.project_id, self.scan_id, findings_list)
+        if self.reconcile_findings:
+            hist = findings_store.reconcile(self.project_id, self.scan_id, findings_list)
+        else:
+            for finding in findings_list:
+                finding["status"] = "new"
+            hist = {"status_counts": {"new": len(findings_list), "recurring": 0,
+                                      "changed": 0, "resolved": 0}, "resolved": []}
         self.results["assessment"] = {
             "findings": findings_list,
             "counts": counts,
@@ -2636,8 +2694,25 @@ class AutonomousEngine:
         except Exception as exc:  # noqa: BLE001
             self._log(f"  Subagent spawn skipped: {exc}")
 
+    @staticmethod
+    def _is_reportable_dast_candidate(cand: dict[str, Any]) -> bool:
+        """Require confirmed web behavior and enough evidence to reproduce it."""
+        if not isinstance(cand, dict):
+            return False
+        if cand.get("state") != "confirmed" or cand.get("confidence") != "confirmed":
+            return False
+        endpoint = str(cand.get("endpoint") or "").strip()
+        parsed = urlparse(endpoint)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        for key in ("validation_method", "evidence", "request_evidence", "response_evidence"):
+            if not str(cand.get(key) or "").strip():
+                return False
+        steps = cand.get("reproduction_steps")
+        return isinstance(steps, list) and len([x for x in steps if str(x).strip()]) >= 2
+
     def _persist_scan(self) -> None:
-        if self.scan_id is None:
+        if self.scan_id is None or not self.persist_scan:
             return
         try:
             a = self.results.get("assessment") or {}

@@ -1,11 +1,4 @@
-"""Scan exports — per-category files and a single ZIP bundle (PROMPT 05).
-
-Every artifact is derived from a finished scan's ``results`` dict: the
-professional report ([[report]]), the normalized findings ([[findings]]), the
-five structured inventories ([[inventory]]) and methodology coverage
-([[checklist]]). ``collect`` returns only the artifacts that actually have data,
-and ``bundle`` zips them under a tidy folder layout.
-"""
+"""Report, evidence, methodology, and assessment-bundle exports."""
 
 from __future__ import annotations
 
@@ -14,36 +7,62 @@ import io
 import json
 import zipfile
 
-from . import inventory, pdf_report, report
+from . import checklist, pdf_report, report
 
 
 def findings_csv(results: dict) -> str:
-    items = (results.get("assessment") or {}).get("findings", []) or []
+    findings = (results.get("assessment") or {}).get("findings", []) or []
     buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["Severity", "Confidence", "Status", "Category", "Title", "Asset",
-                "Endpoint", "Evidence", "CVE", "First Seen", "Last Seen"])
-    for f in items:
-        w.writerow([f.get("severity"), f.get("confidence"), f.get("status", ""),
-                    f.get("category"), f.get("title"), f.get("asset"), f.get("endpoint"),
-                    f.get("evidence"), f.get("cve") or "", f.get("first_seen", ""),
-                    f.get("last_seen", "")])
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow([
+        "Severity", "Confidence", "Status", "Category", "Title", "Asset", "Endpoint",
+        "Evidence", "Request", "Response", "Reproduction steps", "Remediation", "CVE",
+    ])
+    for finding in findings:
+        writer.writerow([
+            finding.get("severity"), finding.get("confidence"), finding.get("status", ""),
+            finding.get("category"), finding.get("title"), finding.get("asset"),
+            finding.get("endpoint"), finding.get("evidence"), finding.get("request_evidence"),
+            finding.get("response_evidence"), "\n".join(finding.get("reproduction_steps") or []),
+            finding.get("remediation"), finding.get("cve") or "",
+        ])
     return buf.getvalue()
 
 
 def checklist_csv(results: dict) -> str:
-    from . import checklist as cl_mod
-    cov = results.get("checklist") or cl_mod.coverage(results)
+    coverage = results.get("checklist") or checklist.coverage(results)
     buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["#", "Phase", "Task", "Type", "Status", "Evidence"])
-    for it in cov.get("items", []):
-        w.writerow([it["id"], it["phase"], it["task"], it["type"], it["status"], it["evidence"]])
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["Target", "#", "Phase", "Task", "Type", "Status", "Evidence"])
+    for item in coverage.get("items", []):
+        writer.writerow([item.get("target", ""), item.get("id"), item.get("phase"), item.get("task"),
+                         item.get("type"), item.get("status"), item.get("evidence")])
+    return buf.getvalue()
+
+
+def logs_csv(results: dict) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["Target", "Time", "Level", "Message"])
+    for item in results.get("logs") or results.get("log") or []:
+        writer.writerow([item.get("target", ""), item.get("t", item.get("ts", "")),
+                         item.get("level", "info"), item.get("msg", item.get("message", ""))])
+    return buf.getvalue()
+
+
+def methodology_csv(results: dict) -> str:
+    methodology = results.get("methodology") or {}
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["Step", "Module", "Yield rate", "Hits", "Runs", "Notes"])
+    for item in methodology.get("playbook") or []:
+        writer.writerow([item.get("step"), item.get("module"), item.get("yield_rate"),
+                         item.get("hits"), item.get("runs"), item.get("note")])
     return buf.getvalue()
 
 
 def collect(results: dict) -> list[tuple[str, str, bytes]]:
-    """Return [(zip_path, mimetype, bytes)] for every artifact that has data."""
+    """Return named artifacts for the assessment ZIP bundle."""
     items: list[tuple[str, str, bytes]] = []
 
     def add(path: str, text: str, mime: str = "text/plain") -> None:
@@ -55,29 +74,32 @@ def collect(results: dict) -> list[tuple[str, str, bytes]]:
     if pdf_bytes:
         items.append(("report.pdf", "application/pdf", pdf_bytes))
     add("report.md", report.build_markdown_report(results), "text/markdown")
-    add("results.json", json.dumps(results, indent=2, default=str), "application/json")
+    add("assessment.json", json.dumps(results, indent=2, default=str), "application/json")
 
-    a = results.get("assessment") or {}
-    if a.get("findings"):
+    assessment = results.get("assessment") or {}
+    if assessment.get("findings"):
         add("findings/findings.csv", findings_csv(results), "text/csv")
-        add("findings/findings.json", json.dumps(a, indent=2, default=str), "application/json")
-
-    for name in inventory.INVENTORIES:
-        add(f"inventory/{name}.csv", inventory.build_csv(name, results), "text/csv")
-
-    if results.get("checklist"):
-        add("methodology/checklist.csv", checklist_csv(results), "text/csv")
+        add("findings/findings.json", json.dumps(assessment, indent=2, default=str), "application/json")
+    if results.get("logs") or results.get("log"):
+        add("activity/logs.csv", logs_csv(results), "text/csv")
+    if results.get("attack_graph"):
+        add("graph/attack-surface.json", json.dumps(results["attack_graph"], indent=2), "application/json")
+    if results.get("methodology"):
+        add("methodology/playbook.csv", methodology_csv(results), "text/csv")
+        add("methodology/playbook.json", json.dumps(results["methodology"], indent=2), "application/json")
+        if results.get("checklist"):
+            add("methodology/checklist.csv", checklist_csv(results), "text/csv")
     return items
 
 
 def manifest(results: dict) -> list[dict]:
-    """A light listing (path + size) of what a bundle would contain — for the UI."""
-    return [{"path": p, "bytes": len(b)} for p, _m, b in collect(results)]
+    return [{"path": path, "mime": mime, "bytes": len(data)}
+            for path, mime, data in collect(results)]
 
 
 def bundle(results: dict) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, _mime, data in collect(results):
-            z.writestr(path, data)
+            archive.writestr(path, data)
     return buf.getvalue()

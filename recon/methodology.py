@@ -135,6 +135,58 @@ def record(results: dict):
         save(m)
 
 
+def record_autonomous(results: dict):
+    """Learn aggregate tool yield and validated finding classes from one parent run."""
+    if not results:
+        return
+    runs = list(results.get("tool_runs") or [])
+    tool_names = {str(x.get("tool") or "") for x in runs}
+    assessment = results.get("assessment") or {}
+    findings = assessment.get("findings") or []
+    tool_outputs = results.get("tools") or {}
+    checks = {
+        "native_spider": bool((results.get("spider") or {}).get("urls")),
+        "katana": "katana" in tool_names,
+        "ffuf": "ffuf" in tool_names and any(
+            bool((output or {}).get("urls")) for key, output in tool_outputs.items() if "ffuf" in key
+        ),
+        "arjun": "arjun" in tool_names,
+        "http_interception": bool((results.get("proxy_stats") or {}).get("ingested")),
+        "validated_dast": bool(findings),
+    }
+    with _LOCK:
+        m = load()
+        m["runs"] += 1
+        for key, hit in checks.items():
+            stat = m["module_stats"].setdefault(key, {"runs": 0, "hits": 0})
+            stat["runs"] += 1
+            stat["hits"] += int(hit)
+
+        signals = m.setdefault("signals", {})
+        categories = Counter(signals.get("finding_categories", {}))
+        for finding in findings:
+            categories[str(finding.get("category") or "Other")] += 1
+        signals["finding_categories"] = dict(categories.most_common(25))
+        tools = Counter(signals.get("effective_tools", {}))
+        for key, hit in checks.items():
+            if hit:
+                tools[key] += 1
+        signals["effective_tools"] = dict(tools.most_common(25))
+
+        m["targets"].insert(0, {
+            "target": results.get("target"),
+            "targets": list(results.get("targets") or []),
+            "kind": results.get("kind"),
+            "when": _now(),
+            "workflow": results.get("workflow"),
+            "verified_findings": len(findings),
+            "hits": [key for key, hit in checks.items() if hit],
+        })
+        m["targets"] = m["targets"][:50]
+        m["playbook"] = _build_playbook(m)
+        save(m)
+
+
 def _safe(check, results):
     try:
         return check(results)
@@ -162,6 +214,12 @@ def _build_playbook(m: dict) -> list[dict]:
 
 def _note(key: str, rate: float) -> str:
     base = {
+        "native_spider": "crawl in-scope routes and forms before targeted tests",
+        "katana": "follow JavaScript routes to uncover client-side endpoints",
+        "ffuf": "probe a small common-path list at the configured request rate",
+        "arjun": "discover accepted parameters on representative endpoints",
+        "http_interception": "review captured request/response evidence from the proxy",
+        "validated_dast": "prioritize methods that produced reproducible web findings",
         "subdomains": "enumerate subdomains early — expands the whole surface",
         "url_intel": "pull historical URLs, then split into vuln-class buckets",
         "search": "run search-engine dorks to catch indexed exposures",

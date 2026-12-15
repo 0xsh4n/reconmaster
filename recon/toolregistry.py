@@ -2,7 +2,7 @@
 
 Every external CLI the toolbox ships is listed here with its category, purpose,
 how it is installed, and the command used to prove it is present. This drives:
-  * the health-check (recon/tools.health) and the Tools tab,
+  * the programmatic health-check (recon/tools.health),
   * the Docker build-time verification (docker/install-tools.sh check).
 
 t_tools.py asserts that this registry and install-tools.sh stay in step, so a tool
@@ -32,6 +32,14 @@ TOOLS = [
      "purpose": "Passive subdomain enumeration",
      "install": "GitHub release", "check": ["subfinder", "-version"],
      "docs": "https://github.com/projectdiscovery/subfinder"},
+    {"name": "ffuf", "category": "crawl",
+     "purpose": "Rate-limited web path discovery",
+     "install": "GitHub release", "check": ["ffuf", "-V"],
+     "docs": "https://github.com/ffuf/ffuf"},
+    {"name": "arjun", "category": "crawl",
+     "purpose": "HTTP parameter discovery",
+     "install": "pip", "check": ["arjun", "-h"],
+     "docs": "https://github.com/s0md3v/Arjun"},
     {"name": "subcracker", "category": "subdomains",
      "purpose": "Active subdomain brute-forcing",
      "install": "git + pip", "check": ["sh", "-c", "test -f /opt/subcracker/subcracker.py && echo installed"],

@@ -66,7 +66,7 @@ def _entry(asset: str, asset_type: str = "", instruction: str = "", eligible=Tru
         if candidate.startswith("*."):
             candidate = candidate[2:]
         candidate = candidate.strip()
-        # Only valid domain/IP/CIDR/URL entries can seed the existing recon engine.
+        # Only valid domain/IP/CIDR/URL entries can seed an assessment worker.
         try:
             ipaddress.ip_network(candidate, strict=False)
             scan_target, supported = candidate, True

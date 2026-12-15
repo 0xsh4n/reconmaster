@@ -34,7 +34,6 @@ INTEGRATIONS = {
 DEFAULTS = {
     "theme": "backtrack",
     "accent": "",
-    "default_workflow": "full",
     "default_rate": 2,
     "default_timeout": 8,
     "ai_enabled": True,

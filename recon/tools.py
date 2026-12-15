@@ -417,6 +417,45 @@ def katana(url: str, depth: int = 2, timeout: int = 240,
     return r
 
 
+def ffuf_paths(url: str, *, rate_limit: int = 2, timeout: int = 90) -> dict:
+    """Bounded common-path discovery; tool output is discovery data, not a finding."""
+    base = url.rstrip("/")
+    wordlist = "\n".join((
+        "admin", "api", "api/v1", "api/v2", "graphql", "swagger", "openapi.json",
+        "robots.txt", "sitemap.xml", ".well-known/security.txt", "login", "health",
+        "metrics", "debug", "backup", "uploads", "assets", "static", "config",
+    )) + "\n"
+    r = run_tool(["ffuf", "-u", base + "/FUZZ", "-w", "-:FUZZ", "-mc", "all",
+                  "-fc", "404", "-rate", str(max(1, min(10, rate_limit))),
+                  "-maxtime", str(min(90, max(15, timeout))), "-s"],
+                 stdin=wordlist, timeout=timeout)
+    hits = []
+    for line in r.get("lines", []):
+        value = str(line).split(" [Status:", 1)[0].strip()
+        if value.startswith(("http://", "https://")):
+            hits.append(value)
+    r["urls"] = sorted(set(hits))
+    return r
+
+
+def arjun_params(url: str, *, rate_limit: int = 1, timeout: int = 120) -> dict:
+    """Discover parameter names on one scoped endpoint with a slow stable profile."""
+    r = run_tool(["arjun", "-u", url, "--stable", "--disable-redirects",
+                  "-T", str(max(3, min(15, timeout))), "-oJ", "/dev/stdout"], timeout=timeout)
+    r["parameter_output"] = "\n".join(r.get("lines", []))[:12000]
+    return r
+
+
+def curl_request(url: str, *, timeout: int = 15, through_proxy: bool = False) -> dict:
+    """Capture one exact HTTP exchange through curl for worker/reproduction evidence."""
+    args = ["curl", "--silent", "--show-error", "--include", "--max-redirs", "0",
+            "--max-time", str(max(3, min(30, timeout))), "--user-agent", DEFAULT_UA]
+    if through_proxy:
+        args.extend(["--proxy", "http://127.0.0.1:8080"])
+    args.append(url)
+    return run_tool(args, timeout=timeout + 5)
+
+
 def gau(domain: str, timeout: int = 180, rate_limit: int = 2) -> dict:
     r = run_tool(["gau", "--subs", "--threads", str(max(1, min(5, rate_limit))),
                   "--retries", "1", domain], timeout=timeout)

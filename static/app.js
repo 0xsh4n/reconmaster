@@ -129,12 +129,11 @@ function isTyping(target) {
 // --------------------------------------------------------- table wrapping
 let _tableRaf = 0;
 function enhanceTables(root = document) {
-  const tables = root.querySelectorAll("table.lst, table.findtable, table.assets-tbl");
+  const tables = root.querySelectorAll("table.lst, table.findtable");
   tables.forEach((table) => {
     if (table.closest(".table-wrap")) return;
     const wrap = document.createElement("div");
     wrap.className = "table-wrap";
-    if (table.classList.contains("assets-tbl")) wrap.classList.add("sticky");
     wrap.tabIndex = 0;
     const titleEl = table.closest(".card")?.querySelector("h2");
     const title = titleEl ? titleEl.textContent.replace(/\s+/g, " ").trim().slice(0, 70) : "Data table";
@@ -216,33 +215,14 @@ function initSidebar() {
 }
 
 // ------------------------------------------------------------ command palette
-const CMDK = { items: [], index: 0, data: null, loading: false, toolsLoaded: false };
-let TOOLS_CACHE = null;
-const TAB_ICONS = {
-  scan: "scan", overview: "grid", assets: "assets", vulns: "shield", network: "network",
-  checklist: "check", urls: "link", dorks: "search", traffic: "traffic", proxy: "network",
-  spider: "globe", exec: "terminal",
-  logs: "log", ai: "spark", tools: "wrench", export: "archive",
-};
+const CMDK = { items: [], index: 0, data: null };
 async function loadPaletteData() {
-  const data = { projects: [], scans: [], assets: [], tools: [] };
+  const data = { projects: [], scans: [] };
   const jobs = [];
   jobs.push(fetch("/api/projects").then((r) => r.json()).then((d) => { data.projects = d || []; }).catch(() => { }));
   if (PROJECT) jobs.push(fetch(`/api/projects/${PROJECT}/scans`).then((r) => r.json()).then((d) => { data.scans = d || []; }).catch(() => { }));
-  if (SCAN_ID) jobs.push(fetch(`/api/scans/${SCAN_ID}/assets`).then((r) => r.json()).then((d) => { data.assets = (d && d.assets) || []; }).catch(() => { }));
   await Promise.allSettled(jobs);
   CMDK.data = data;
-  if (TOOLS_CACHE && TOOLS_CACHE.tools) data.tools = TOOLS_CACHE.tools;
-  else {
-    CMDK.loading = true;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2500);
-    fetch("/api/tools/health?t=" + Date.now(), { cache: "no-store", signal: ctrl.signal })
-      .then((r) => r.json())
-      .then((h) => { TOOLS_CACHE = h; data.tools = h.tools || []; CMDK.loading = false; if (CMDK_OPEN()) renderPalette(); })
-      .catch(() => { CMDK.loading = false; })
-      .finally(() => clearTimeout(timer));
-  }
 }
 function CMDK_OPEN() { const d = $("#cmdk"); return d && d.open; }
 function openPalette() {
@@ -271,7 +251,7 @@ function paletteCommands() {
   [["appearance", "Appearance"], ["ai", "AI provider"], ["scan", "Scan defaults"], ["integrations", "Integrations"], ["account", "Account and security"], ["users", "Users"], ["about", "About and shortcuts"]].forEach(([key, label]) => {
     items.push({ group: "Settings", label, meta: "Open settings section", icon: "settings", run: () => openSettings(key) });
   });
-  const d = CMDK.data || { projects: [], scans: [], assets: [], tools: [] };
+  const d = CMDK.data || { projects: [], scans: [] };
   d.projects.forEach((p) => items.push({ group: "Projects", label: p.name, meta: `${p.scan_count || 0} scan${p.scan_count === 1 ? "" : "s"}`, icon: "folder", run: () => { selectProject(p.id, p.name); toast(`Project selected: ${p.name}`, "ok"); } }));
   d.scans.forEach((s) => items.push({ group: "Assessments", label: s.target || `Assessment ${s.id}`, meta: `${s.status || ""}${s.started ? " · " + s.started : ""}`, icon: "clock", run: () => go(`#scan/${s.id}`) }));
   if (CUR && CUR.results) {
@@ -620,7 +600,7 @@ function openTab(tab) {
   else if (SCAN_ID) go(`#scan/${SCAN_ID}/${tab}`);
   else showTab(tab);
 }
-// A URL-driven navigation: #new, #scan/<id>/<tab>, #scan/<id>/asset/<name>.
+// A URL-driven navigation: #new and #scan/<id>.
 function go(hash) {
   if (location.hash === hash) route();   // same hash fires no event — re-run
   else location.hash = hash;
@@ -744,14 +724,58 @@ const AUTO_PHASES = [
   ["report_generation", "15. Report generation"],
 ];
 let AUTO_POLL = null, AUTO_TERM_EXP = false, AUTO_LAST = null, AUTO_SCOPE_PREVIEW = null;
+let METHODOLOGY_CACHE = null;
 function stopAutoPoll() { if (AUTO_POLL) { clearInterval(AUTO_POLL); AUTO_POLL = null; } }
+
+function assessmentPanelsMarkup() {
+  return `<section class="card auto-report-card"><div class="auto-traffic-head"><div><h3>Reports &amp; exports</h3><div class="muted small">Evidence report, finding data, and a complete assessment bundle.</div></div></div>
+    <div class="auto-export-actions">
+      <button class="btn ghost small" data-export="report.html">HTML report</button><button class="btn ghost small" data-export="report.pdf">PDF report</button>
+      <button class="btn ghost small" data-export="report.md">Markdown</button><button class="btn ghost small" data-export="report.json">Assessment JSON</button>
+      <button class="btn ghost small" data-export="findings.csv">Findings CSV</button><button class="btn ghost small" data-export="findings.json">Findings JSON</button>
+      <button class="btn primary small" data-export="exports.zip">Download ZIP bundle</button>
+    </div></section>
+  <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
+    <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
+  <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
+    <div id="auto-method-chart" class="auto-method-chart"><div class="muted small">Loading assessment history…</div></div><div id="auto-method-signals" class="auto-graph-pills"></div></section>
+  <section class="card auto-logs-card"><div class="auto-traffic-head"><div><h3>Worker logs</h3><span id="auto-log-count" class="muted small"></span></div></div><div id="auto-logs" class="auto-logs"><div class="muted small">Worker logs appear when the assessment starts.</div></div></section>
+  <section class="card auto-tools-card"><div class="auto-traffic-head"><div><h3>Tool runs</h3><span id="auto-term-meta" class="muted small"></span></div></div><div id="auto-term-body" class="auto-term-body"><div class="muted small">No tool runs yet.</div></div></section>`;
+}
+
+async function loadMethodology(refresh = false) {
+  if (METHODOLOGY_CACHE && !refresh) { renderMethodology(METHODOLOGY_CACHE); return; }
+  try {
+    const response = await fetch("/api/methodology");
+    if (!response.ok) return;
+    METHODOLOGY_CACHE = await response.json();
+    renderMethodology(METHODOLOGY_CACHE);
+  } catch { }
+}
+
+function renderMethodology(data) {
+  const meta = $("#auto-method-meta"), chart = $("#auto-method-chart"), signals = $("#auto-method-signals");
+  if (meta) meta.textContent = `${data.runs || 0} completed target assessment(s) · updated ${data.updated || "not yet"}`;
+  const rows = (data.playbook || []).slice(0, 12);
+  if (chart) chart.innerHTML = rows.length ? rows.map((item) => {
+    const rate = Math.max(0, Math.min(100, Math.round((Number(item.yield_rate) || 0) * 100)));
+    return `<div class="auto-method-row"><span title="${esc(item.note || "")}">${esc(item.module)}</span><div class="auto-method-track"><i style="width:${rate}%"></i></div><b>${rate}%</b><small>${item.hits || 0}/${item.runs || 0}</small></div>`;
+  }).join("") : '<div class="muted small">The playbook will rank methods after an assessment completes.</div>';
+  const categories = Object.entries((data.signals || {}).finding_categories || {}).slice(0, 8);
+  if (signals) signals.innerHTML = categories.length
+    ? categories.map(([name, count]) => `<span class="tag">${esc(name)} <b>${count}</b></span>`).join("")
+    : '<span class="muted small">No validated finding patterns recorded yet.</span>';
+}
 
 // Map a stored scan's results onto the shape renderAutonomous() expects, so a
 // finished assessment opened from history renders read-only in the console.
 function autoStatusFromResults(cur) {
   const r = (cur && cur.results) || {};
   const findings = (r.assessment || {}).findings || [];
-  const cands = (r.candidates && r.candidates.length) ? r.candidates
+  const cands = (r.candidates && r.candidates.length) ? r.candidates.map((f) => ({
+    ...f, id: f.id || f.candidate_id, state: f.state || f.validation_status || "confirmed",
+    endpoint: f.endpoint || f.asset || "",
+  }))
     : findings.map((f, i) => ({
         id: f.id || ("f" + i), title: f.title, severity: f.severity,
         state: f.confidence || "reported",
@@ -759,12 +783,13 @@ function autoStatusFromResults(cur) {
         evidence: f.evidence || "",
       }));
   return {
-    state: cur.status || "done", status: cur.status || "done", phase: "",
+    scan_id: cur.scan_id, state: cur.status || "done", status: cur.status || "done", phase: "",
     completed_phases: (r.autonomous_plan || {}).phases || [],
     plan: r.autonomous_plan || {}, graph: r.attack_graph || {},
     events: r.agent_events || [], candidates: cands,
     pending_tasks: [], pending_approval: {},
-    results: { tool_runs: r.tool_runs || [] },
+    log: r.logs || r.log || [],
+    results: r,
     ai_usage: r.ai_usage || cur.ai_usage || null,
     subagents: r.subagents || cur.subagents || [],
   };
@@ -789,43 +814,62 @@ async function loadAutonomousTab() {
         <div class="auto-grid auto-grid-simple">
           <section class="card"><h3>Activity <span class="muted small" id="auto-ev-count"></span></h3><div id="auto-feed" class="auto-feed"><div class="muted small">No agent events recorded.</div></div></section>
           <section class="card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings.</div></div></section>
-        </div></div>`;
+        </div>${assessmentPanelsMarkup()}</div>`;
       $("#auto-new").onclick = () => {
         VIEW = "live"; CUR = null; SCAN_ID = null; el.dataset.mode = "";
         $("#curtarget").textContent = ""; render(); loadAutonomousTab();
       };
+      $("#auto-method-refresh").onclick = () => loadMethodology(true);
       renderAutonomous(autoStatusFromResults(CUR));
+      loadMethodology();
       return;
     }
     el.innerHTML = `<div class="auto-shell" id="auto-shell">
       <header class="auto-min-head"><div><h2>Autonomous assessment</h2><div class="muted small">${esc(projName(PROJECT))}</div></div><span id="auto-state-pill" class="auto-state">IDLE</span></header>
       <section class="card auto-scope-form">
-        <label for="auto-engagement-url">HackerOne or Bugcrowd engagement URL</label>
-        <div class="auto-url-row"><input id="auto-engagement-url" placeholder="https://hackerone.com/program or https://bugcrowd.com/engagements/program" autocomplete="url">
-          <button class="btn primary" id="auto-scope-load" type="button">Load scope</button></div>
-        <div id="auto-msg" class="muted small" role="status">Scope is fetched from the platform before any assessment can start.</div>
+        <label for="auto-engagement-url">Bug bounty program URL <span class="muted">(optional)</span></label>
+        <div class="auto-url-row"><input id="auto-engagement-url" placeholder="HackerOne or Bugcrowd engagement URL" autocomplete="url">
+          <button class="btn primary" id="auto-scope-load" type="button">Review targets</button></div>
+        <label for="auto-targets" style="margin-top:14px">Manual targets</label>
+        <textarea id="auto-targets" class="auto-targets" rows="4" placeholder="example.com&#10;api.example.com&#10;https://app.example.com&#10;203.0.113.0/29"></textarea>
+        <div class="auto-target-options">
+          <label class="chk"><input id="auto-expand-subs" type="checkbox"> Discover and assess in-scope subdomains</label>
+          <label class="chk"><input id="auto-allow-private" type="checkbox"> Allow private / lab IP ranges</label>
+        </div>
+        <label for="auto-exclusions" style="margin-top:12px">Excluded hosts or domains <span class="muted">(optional)</span></label>
+        <textarea id="auto-exclusions" class="auto-targets auto-exclusions" rows="2" placeholder="admin.example.com"></textarea>
+        <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
       </section>
       <section class="card auto-scope-review hidden" id="auto-scope-review">
         <div class="auto-scope-title"><div><h3 id="auto-scope-name"></h3><div class="muted small" id="auto-scope-meta"></div></div><button class="btn run" id="auto-start" type="button" disabled>Start assessment</button></div>
         <div class="auto-scope-columns"><div><h4>In scope</h4><div id="auto-scope-in"></div></div><div><h4>Out of scope / excluded</h4><div id="auto-scope-out"></div></div></div>
         <div id="auto-scope-rules" class="auto-scope-rules hidden"></div>
       </section>
+      <section class="card auto-target-card"><h3>Target workers</h3><div id="auto-target-status" class="muted small">Review targets to see the work queue.</div></section>
+      <section class="card auto-traffic-card"><div class="auto-traffic-head"><h3>HTTP traffic</h3><span id="auto-proxy-status" class="muted small">Proxy starts with the assessment.</span></div><div id="auto-traffic" class="auto-traffic muted small">No captured requests yet.</div></section>
+      ${assessmentPanelsMarkup()}
       <div id="auto-approval-box"></div>
       <div class="auto-controls"><button class="btn ghost" id="auto-pause" type="button" disabled>Pause</button><button class="btn ghost" id="auto-resume" type="button" disabled>Resume</button><button class="btn stop" id="auto-stop" type="button" disabled>Cancel</button></div>
       <div class="auto-grid auto-grid-simple"><section class="card"><h3>Activity <span class="muted small" id="auto-ev-count"></span></h3><div id="auto-feed" class="auto-feed"><div class="muted small">Assessment decisions and evidence will appear here.</div></div></section>
       <section class="card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings yet.</div></div></section></div>
     </div>`;
     $("#auto-scope-load").onclick = previewAutonomousScope;
-    $("#auto-engagement-url").oninput = () => {
-      AUTO_SCOPE_PREVIEW = null;
-      $("#auto-scope-review").classList.add("hidden");
-      $("#auto-msg").textContent = "Load the new URL to fetch its published scope.";
-    };
+    ["#auto-engagement-url", "#auto-targets", "#auto-exclusions", "#auto-expand-subs", "#auto-allow-private"].forEach((sel) => {
+      const invalidate = () => {
+        AUTO_SCOPE_PREVIEW = null;
+        $("#auto-scope-review").classList.add("hidden");
+        $("#auto-msg").textContent = "Review the updated targets before starting.";
+      };
+      $(sel).oninput = invalidate;
+      $(sel).onchange = invalidate;
+    });
     $("#auto-start").onclick = startAutonomous;
+    $("#auto-method-refresh").onclick = () => loadMethodology(true);
     $("#auto-pause").onclick = pauseAutonomous;
     $("#auto-resume").onclick = resumeAutonomous;
     $("#auto-stop").onclick = stopAutonomous;
   }
+  loadMethodology();
   if (!stored) await pollAutonomousOnce();
 }
 
@@ -848,27 +892,43 @@ function scopeAssetMarkup(items) {
 
 async function previewAutonomousScope() {
   const url = $("#auto-engagement-url").value.trim();
-  if (!url) { $("#auto-msg").textContent = "Enter the engagement URL first."; return; }
+  const targets = $("#auto-targets").value.trim();
+  if (!url && !targets) { $("#auto-msg").textContent = "Enter a program URL or at least one manual target."; return; }
   AUTO_SCOPE_PREVIEW = null;
   $("#auto-scope-review").classList.add("hidden");
   $("#auto-scope-load").disabled = true;
-  $("#auto-msg").textContent = "Fetching published program scope…";
+  $("#auto-msg").textContent = url ? "Fetching published program scope…" : "Validating manual targets and scope…";
   try {
-    const r = await fetch("/api/autonomous/scope", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagement_url: url }) });
+    const payload = {
+      engagement_url: url,
+      targets,
+      include_subdomains: $("#auto-expand-subs").checked,
+      allow_private: $("#auto-allow-private").checked,
+      excluded_assets: $("#auto-exclusions").value,
+    };
+    const r = await fetch("/api/autonomous/scope", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     const j = await r.json();
-    if ($("#auto-engagement-url").value.trim() !== url) return;
+    if ($("#auto-engagement-url").value.trim() !== url || $("#auto-targets").value.trim() !== targets
+      || $("#auto-expand-subs").checked !== payload.include_subdomains
+      || $("#auto-allow-private").checked !== payload.allow_private
+      || $("#auto-exclusions").value !== payload.excluded_assets) return;
     if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not load scope."; return; }
     AUTO_SCOPE_PREVIEW = j.scope;
     $("#auto-scope-name").textContent = `${j.scope.platform.replace("_", " ")} · ${j.scope.name}`;
-    $("#auto-scope-meta").textContent = `Scope updated: ${j.scope.updated_at || "date not provided"} · ${j.scope.scan_targets.length} scan target(s)`;
+    $("#auto-scope-meta").textContent = `${j.scope.scan_targets.length} target(s) · ${j.scope.include_subdomains ? "subdomain expansion on" : "subdomain expansion off"}`;
     $("#auto-scope-in").innerHTML = scopeAssetMarkup(j.scope.in_scope);
     $("#auto-scope-out").innerHTML = scopeAssetMarkup(j.scope.out_of_scope);
+    if ($("#auto-target-status")) $("#auto-target-status").innerHTML = j.scope.scan_targets
+      .map((target) => `<div class="auto-worker"><b>${esc(target)}</b><span class="auto-worker-state">queued</span><small>awaiting assessment start</small></div>`).join("");
     const rules = $("#auto-scope-rules");
     rules.innerHTML = j.scope.rules?.length ? `<b>Program exclusions / rules</b>${j.scope.rules.map((x) => `<p>${esc(x)}</p>`).join("")}` : "";
     rules.classList.toggle("hidden", !j.scope.rules?.length);
     $("#auto-scope-review").classList.remove("hidden");
     $("#auto-start").disabled = !j.scope.scan_targets.length;
-    $("#auto-msg").textContent = "Review the published scope below. The assessment re-fetches it when it starts.";
+    $("#auto-msg").textContent = url
+      ? "Review the published scope. It will be fetched again when the assessment starts."
+      : "Review the manual scope. The server validates targets again when the assessment starts.";
+    if (j.scope.warnings?.length) $("#auto-msg").textContent += ` ${j.scope.warnings.join(" ")}`;
   } catch { $("#auto-msg").textContent = "Scope lookup failed. Check the app connection and try again."; }
   finally { $("#auto-scope-load").disabled = false; }
 }
@@ -879,6 +939,10 @@ async function startAutonomous() {
   const body = {
     project_id: PROJECT,
     engagement_url: AUTO_SCOPE_PREVIEW.url,
+    targets: $("#auto-targets").value.trim(),
+    include_subdomains: $("#auto-expand-subs").checked,
+    allow_private: $("#auto-allow-private").checked,
+    excluded_assets: $("#auto-exclusions").value,
     profile: "active_controlled",
     require_approval: true,
   };
@@ -887,7 +951,7 @@ async function startAutonomous() {
   if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not start assessment."; return; }
   SCAN_ID = j.scan_id; VIEW = "live";
   $("#curtarget").textContent = j.target || "";
-  $("#auto-msg").textContent = `Running scoped assessment #${j.assessment_id}…`;
+  $("#auto-msg").textContent = `Running ${j.targets.length} target worker(s) in assessment #${j.scan_id}…`;
   await loadScans();
   startAutoPoll();
 }
@@ -923,6 +987,7 @@ async function pollAutonomousOnce() {
   renderAutonomous(st);
   if (st.scan_id && st.results && (st.status === "done" || st.status === "stopped" || st.status === "error")) {
     adopt(st); render(); loadScans(); loadAutonomousHistory();
+    METHODOLOGY_CACHE = null; loadMethodology(true);
     stopAutoPoll();
   }
 }
@@ -937,6 +1002,36 @@ function renderAutonomous(st) {
   if ($("#auto-pause")) $("#auto-pause").disabled = !activeRun;
   if ($("#auto-resume")) $("#auto-resume").disabled = !paused;
   if ($("#auto-stop")) $("#auto-stop").disabled = !(activeRun || paused);
+
+  const workers = st.target_status || [];
+  if ($("#auto-target-status")) {
+    $("#auto-target-status").innerHTML = workers.length
+      ? workers.map((w) => `<div class="auto-worker"><b>${esc(w.target)}</b><span class="auto-worker-state st-${esc(w.status)}">${esc(w.status)}</span><small>${esc(w.phase || "queued")} · ${esc(w.progress || "")}</small></div>`).join("")
+      : "Review targets to see the work queue.";
+  }
+  const proxy = (st.results || {}).proxy || {};
+  if ($("#auto-proxy-status")) $("#auto-proxy-status").textContent = proxy.enabled
+    ? `Docker proxy active · ${(st.results.proxy_stats || {}).ingested || 0} requests captured`
+    : proxy.reason || "Proxy starts with the assessment.";
+  const traffic = (st.results || {}).proxy_traffic || [];
+  if ($("#auto-traffic")) $("#auto-traffic").innerHTML = traffic.length
+    ? [...traffic].reverse().slice(0, 40).map((f) => `<div class="auto-flow"><b>${esc(f.method || "GET")}</b><span class="auto-flow-status">${esc(f.status || "—")}</span><span>${esc(f.url || "")}</span><small>${esc(f.content_type || "")} · ${esc(f.time || "")}</small></div>`).join("")
+    : "No captured requests yet.";
+  const graph = st.graph || (st.results || {}).attack_graph || {};
+  const graphNodes = graph.nodes || [], graphEdges = graph.edges || [];
+  if ($("#auto-graph-summary")) {
+    const entityCounts = (graph.summary || {}).entity_counts || {};
+    $("#auto-graph-summary").innerHTML = Object.entries(entityCounts).length
+      ? Object.entries(entityCounts).map(([kind, count]) => `<span class="tag">${esc(kind)} <b>${count}</b></span>`).join("")
+      : '<span class="muted small">No graph entities discovered yet.</span>';
+  }
+  if ($("#auto-graph-meta")) $("#auto-graph-meta").textContent = `${graphNodes.length} entities · ${graphEdges.length} evidence-backed relationships`;
+  if ($("#auto-graph")) $("#auto-graph").innerHTML = renderAttackGraph(graph);
+  const logs = st.log || (st.results || {}).logs || [];
+  if ($("#auto-log-count")) $("#auto-log-count").textContent = `(${logs.length})`;
+  if ($("#auto-logs")) $("#auto-logs").innerHTML = logs.length
+    ? [...logs].slice(-400).reverse().map((line) => `<div class="auto-log"><time>${esc(line.t || line.ts || "")}</time><span class="auto-log-level ${esc(line.level || "info")}">${esc(line.level || "info")}</span><b>${esc(line.target || "")}</b><span>${esc(line.msg || line.message || "")}</span></div>`).join("")
+    : '<div class="muted small">Worker logs appear when the assessment starts.</div>';
 
   // Approval banner
   const ab = $("#auto-approval-box");
@@ -968,14 +1063,6 @@ function renderAutonomous(st) {
       ? `Planner: <b>${esc(plan.planner_source)}</b>${mods ? `<br>Tools: ${esc(mods)}` : ""}`
       : "Waiting for plan.";
   }
-  const gsum = ((st.graph || {}).summary || {});
-  if ($("#auto-graph")) {
-    const ec = gsum.entity_counts || {};
-    const keys = Object.keys(ec);
-    $("#auto-graph").innerHTML = keys.length
-      ? keys.map((k) => `<span class="tag">${esc(k)} <b>${ec[k]}</b></span>`).join("")
-      : '<span class="muted small">No graph nodes yet.</span>';
-  }
   if ($("#auto-tasks")) {
     const tasks = st.pending_tasks || [];
     $("#auto-tasks").innerHTML = tasks.length
@@ -997,7 +1084,7 @@ function renderAutonomous(st) {
       : '<div class="muted small">No agent events recorded yet.</div>';
   }
 
-  // Right: Findings & candidates
+  // Right: verified DAST findings only
   const cands = st.candidates || [];
   if ($("#auto-f-count")) $("#auto-f-count").textContent = `(${cands.length})`;
   if ($("#auto-findings")) {
@@ -1006,12 +1093,10 @@ function renderAutonomous(st) {
           <div class="auto-fcard-head">${sevChip(c.severity || "info")}<b>${esc(c.title)}</b><span class="tag">${esc(c.state)}</span></div>
           <div class="auto-fcard-meta">${esc(c.endpoint || c.asset || "")}</div>
           ${c.evidence ? `<div class="auto-fcard-meta">${esc(c.evidence.slice(0, 140))}</div>` : ""}
-          <div class="auto-fcard-acts">
-            ${c.state !== "confirmed" && c.evidence ? `<button class="mini" type="button" data-cand-id="${esc(c.id)}" data-cand-st="confirmed">Confirm</button>` : ""}
-            ${c.state !== "false_positive" ? `<button class="mini" type="button" data-cand-id="${esc(c.id)}" data-cand-st="false_positive">False positive</button>` : ""}
-          </div>
+          ${c.reproduction_steps?.length ? `<details class="auto-repro"><summary>Manual reproduction</summary><ol>${c.reproduction_steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol><pre>${esc(c.request_evidence || "")}</pre><pre>${esc(c.response_evidence || "")}</pre></details>` : ""}
+          <div class="auto-fcard-acts">${c.state !== "false_positive" ? `<button class="mini" type="button" data-cand-id="${esc(c.id)}" data-cand-st="false_positive">Mark false positive</button>` : ""}</div>
         </div>`).join("")
-      : '<div class="muted small">No candidates or findings yet.</div>';
+      : '<div class="muted small">No verified DAST findings yet. Unconfirmed signals stay out of this report.</div>';
     $("#auto-findings").querySelectorAll("[data-cand-id]").forEach((b) => {
       b.onclick = () => triageCandidate(b.dataset.candId, b.dataset.candSt);
     });
@@ -1030,6 +1115,42 @@ function renderAutonomous(st) {
         </div>`).join("")
       : '<div class="muted small" style="padding:10px">No commands executed yet.</div>';
   }
+  const canExport = !!st.scan_id && ["done", "stopped", "error"].includes(st.status);
+  document.querySelectorAll("[data-export]").forEach((button) => {
+    button.disabled = !canExport;
+    button.onclick = () => {
+      if (canExport) location.href = `/api/scans/${st.scan_id}/${button.dataset.export}`;
+    };
+  });
+}
+
+function renderAttackGraph(graph) {
+  const allNodes = graph.nodes || [];
+  if (!allNodes.length) return '<div class="muted small">Graph builds as workers discover the surface.</div>';
+  const nodes = allNodes.slice(0, 100);
+  const layers = [
+    ["domain"], ["subdomain"], ["ip", "cidr"], ["port", "service", "technology"],
+    ["url", "api_endpoint", "js_file"], ["parameter"], ["vuln_candidate", "validated_finding"],
+  ];
+  const lane = (kind) => Math.max(0, layers.findIndex((items) => items.includes(kind)));
+  const grouped = layers.map((_, i) => nodes.filter((n) => lane(n.kind) === i));
+  const maxRows = Math.max(...grouped.map((group) => group.length), 1);
+  const height = Math.max(300, 48 * maxRows + 36), width = 1280;
+  const positions = new Map();
+  grouped.forEach((group, col) => group.forEach((node, row) => {
+    positions.set(node.id, { x: 46 + col * 170, y: 28 + ((row + 0.5) * (height - 50) / Math.max(group.length, 1)) });
+  }));
+  const ids = new Set(positions.keys());
+  const edges = (graph.edges || []).filter((edge) => ids.has(edge.src) && ids.has(edge.dst)).slice(0, 240);
+  const links = edges.map((edge) => {
+    const a = positions.get(edge.src), b = positions.get(edge.dst);
+    return `<g class="ag-edge"><title>${esc(edge.rel)} · ${esc(edge.evidence || "")}</title><line x1="${a.x + 8}" y1="${a.y}" x2="${b.x - 8}" y2="${b.y}"/><text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 3}">${esc(edge.rel)}</text></g>`;
+  }).join("");
+  const marks = nodes.map((node) => {
+    const p = positions.get(node.id), label = String(node.label || node.key || node.id).slice(0, 22);
+    return `<g class="ag-node k-${esc(node.kind)}" transform="translate(${p.x},${p.y})"><title>${esc(node.label || node.key)} · ${esc((node.evidence || []).join(", "))}</title><circle r="7"/><text x="12" y="4">${esc(label)}</text></g>`;
+  }).join("");
+  return `<div class="auto-graph-scroll"><svg class="auto-graph-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Evidence-backed attack surface graph">${links}${marks}</svg></div>${allNodes.length > nodes.length ? `<small class="muted small">Showing ${nodes.length} of ${allNodes.length} entities; full graph is in the ZIP export.</small>` : ""}`;
 }
 
 boot();

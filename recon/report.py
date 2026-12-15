@@ -859,6 +859,15 @@ def build_markdown_report(results: dict) -> str:
                 out.append(f"- **Description:** {f['description']}")
             if f.get("remediation"):
                 out.append(f"- **Remediation:** {f['remediation']}")
+            if f.get("reproduction_steps"):
+                out.append("- **Manual reproduction:**")
+                out.extend(f"  {i}. {step}" for i, step in enumerate(f["reproduction_steps"], 1))
+            if f.get("request_evidence"):
+                req = str(f["request_evidence"]).replace("`", "\\`")
+                out.append(f"- **Request evidence:** `{req}`")
+            if f.get("response_evidence"):
+                resp = str(f["response_evidence"]).replace("`", "\\`")
+                out.append(f"- **Response evidence:** `{resp}`")
             for u in f.get("references") or []:
                 out.append(f"- **Reference:** {u}")
             out.append("")

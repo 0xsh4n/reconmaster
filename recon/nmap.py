@@ -1,4 +1,4 @@
-"""Dedicated Nmap network-reconnaissance engine (roadmap-2 §1, slice 1).
+"""Nmap service-discovery support used internally by autonomous assessments.
 
 This wraps the ``nmap`` binary that already lives in the Docker toolbox and turns
 its XML output (``-oX -``) into structured hosts / ports / services / OS guesses,
@@ -16,9 +16,8 @@ Design points:
   * Nothing is fabricated: if nmap isn't reachable the result says so, and parsing
     only reports what the XML actually contains.
 
-Slice 1 is the engine core (profiles, command builder, XML parser, CVE
-correlation, validation). NSE, ARP/local-net discovery, the Network UI + asset
-inventory and the network overview are later slices.
+This module provides bounded service/version discovery for target context. Its
+network observations are not promoted to the DAST findings report.
 """
 
 from __future__ import annotations

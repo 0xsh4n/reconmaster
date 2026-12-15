@@ -159,12 +159,9 @@ function secAI() {
 
 // ------------------------------------------------------------------- Scan
 function secScan() {
-  const s = SETT.settings, wfs = (CFG && CFG.workflows) || {};
+  const s = SETT.settings;
   pane(`<h2>Scan Configuration</h2>
-    <label>Default workflow</label>
-    <select id="set-wf">${Object.entries(wfs).map(([k, w]) =>
-      `<option value="${k}" ${k === s.default_workflow ? "selected" : ""}>${esc(w.label || k)}</option>`).join("")}</select>
-    <div class="row" style="margin-top:12px">
+    <div class="row">
       <div><label>Default request rate (/s)</label><input type="number" id="set-rate" min="1" max="20" value="${esc(s.default_rate || 2)}"></div>
       <div><label>Default timeout (s)</label><input type="number" id="set-timeout" min="2" max="60" value="${esc(s.default_timeout || 8)}"></div>
     </div>
@@ -172,8 +169,7 @@ function secScan() {
     <div id="set-scan-note" class="set-note small"></div>
     <p class="muted small" style="margin-top:10px">Applied to new scans after reload.</p>`);
   $("#set-scan-save").onclick = async () => {
-    await saveSettings({ default_workflow: $("#set-wf").value,
-      default_rate: parseInt($("#set-rate").value) || 2,
+    await saveSettings({ default_rate: parseInt($("#set-rate").value) || 2,
       default_timeout: parseInt($("#set-timeout").value) || 8 });
     note("#set-scan-note", "Scan defaults saved.");
   };

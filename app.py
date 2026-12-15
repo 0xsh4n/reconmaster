@@ -1,11 +1,9 @@
-"""Bountrex — AI-assisted security testing platform (projects, workflows, traffic, logs).
+"""Bountrex — AI-assisted autonomous web security assessment platform.
 
-A project-based scanner with a tabbed web console:
+A project-based assessment platform with a web console:
   * Projects group scans (one engagement / client each), persisted in SQLite.
-  * Workflows switch recon modules on/off — full control over each scan.
-  * Live event log + captured HTTP traffic (Burp-style history) per scan.
-  * Findings, Google dorks, and a multi-provider AI analyst (DeepSeek / Ollama /
-    Sandbase) with recommended next steps.
+  * Independent workers test each authorized domain, host, or IP target.
+  * Live events, Docker-backed HTTP interception and evidence-based reports.
 
     python app.py                 # http://127.0.0.1:7878
 
@@ -42,14 +40,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flask import Flask, abort, g, jsonify, make_response, render_template, request, send_file
 
-from recon import (__version__, accounts, appsettings, findings_store, methodology,
+from recon import (__version__, accounts, appsettings, exports, findings_store, methodology,
                    pwhash, secretbox, store, tools)
 from recon.ai import DEFAULT_PROVIDER, provider_meta
 from recon.autonomous_routes import register_autonomous_routes
-from recon.report import build_html_report
+from recon.intercept_routes import register_intercept_routes
+from recon.report import build_html_report, build_markdown_report
 from recon.pdf_report import build_pdf_report
-from recon import assets as assets_mod
-from recon.workflows import meta as workflow_meta
 
 
 def _load_dotenv():
@@ -67,9 +64,10 @@ def _load_dotenv():
 _load_dotenv()
 
 
-def create_app():
+def create_app(port: int = 7878):
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
+    app.config["PORT"] = int(port or 7878)
     store.init_db()
     accounts.init_db()
     appsettings.init_db()
@@ -88,7 +86,7 @@ def create_app():
     # ----------------------------------------------------------------- auth
     COOKIE = accounts._COOKIE
     # Reachable without a session (serve the shell + the pre-auth endpoints).
-    PUBLIC = {"index", "static", "auth_status", "auth_setup", "auth_login"}
+    PUBLIC = {"index", "static", "auth_status", "auth_setup", "auth_login", "intercept_ingest"}
     # Require role == 'admin' (credential + user management).
     ADMIN_ONLY = {"settings_integrations_set", "settings_integrations_del",
                   "settings_integrations_test", "users_list", "users_create",
@@ -149,8 +147,6 @@ def create_app():
             for name, p in meta.items()
         }
         stored_keys = {name: bool(appsettings.get_key(name)) for name in meta}
-        wf = dict(workflow_meta())
-        wf["default"] = appsettings.get_setting("default_workflow") or wf.get("default")
         return jsonify(
             version=__version__,
             providers=meta,
@@ -159,8 +155,8 @@ def create_app():
             default_provider=appsettings.get_setting("default_provider") or DEFAULT_PROVIDER,
             default_model=appsettings.get_setting("default_model") or "",
             default_rate=appsettings.get_setting("default_rate") or 2,
+            default_timeout=appsettings.get_setting("default_timeout") or 8,
             me={"username": g.user["username"], "role": g.user["role"]} if g.user else None,
-            **wf,
         )
 
     # -------------------------------------------------------------- projects
@@ -185,14 +181,9 @@ def create_app():
         return jsonify(store.list_scans(pid))
 
     register_autonomous_routes(app, lock, state)
+    register_intercept_routes(app, state)
 
-    # ------------------------------------------------------------- docker tools
-    @app.get("/api/tools/health")
-    def tools_health():
-        resp = jsonify(tools.health())
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
-
+    # ------------------------------------------------------ assessment reports
     @app.get("/api/scans/<int:sid>")
     def get_scan(sid):
         sc = store.get_scan(sid)
@@ -203,6 +194,10 @@ def create_app():
     @app.delete("/api/scans/<int:sid>")
     def del_scan(sid):
         return jsonify(ok=store.delete_scan(sid))
+
+    @app.get("/api/methodology")
+    def methodology_summary():
+        return jsonify(methodology.recommend())
 
     @app.get("/api/scans/<int:sid>/report.html")
     def report_html(sid):
@@ -237,19 +232,52 @@ def create_app():
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
                          as_attachment=True, download_name=name)
 
-    @app.get("/api/scans/<int:sid>/assets")
-    def assets_index(sid):
+    @app.get("/api/scans/<int:sid>/report.md")
+    def report_markdown(sid):
         sc = store.get_scan(sid)
         if not sc:
             abort(404)
-        return jsonify(assets=assets_mod.asset_index(sc["results"]))
+        body = build_markdown_report(sc["results"])
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}.md"
+        return send_file(io.BytesIO(body.encode("utf-8")), mimetype="text/markdown",
+                         as_attachment=True, download_name=name)
 
-    @app.get("/api/scans/<int:sid>/asset/<path:name>")
-    def asset_profile(sid, name):
+    @app.get("/api/scans/<int:sid>/findings.csv")
+    def findings_csv(sid):
         sc = store.get_scan(sid)
         if not sc:
             abort(404)
-        return jsonify(assets_mod.profile(sc["results"], name))
+        body = exports.findings_csv(sc["results"])
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}_findings.csv"
+        return send_file(io.BytesIO(body.encode("utf-8")), mimetype="text/csv",
+                         as_attachment=True, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/findings.json")
+    def findings_json(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        body = json.dumps(sc["results"].get("assessment") or {}, indent=2, default=str)
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}_findings.json"
+        return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
+                         as_attachment=True, download_name=name)
+
+    @app.get("/api/scans/<int:sid>/exports/manifest")
+    def export_manifest(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        return jsonify(exports=exports.manifest(sc["results"]))
+
+    @app.get("/api/scans/<int:sid>/exports.zip")
+    def export_bundle(sid):
+        sc = store.get_scan(sid)
+        if not sc:
+            abort(404)
+        data = exports.bundle(sc["results"])
+        name = f"bountrex_{_safe(sc['results'].get('target', 'target'))}_{sid}_exports.zip"
+        return send_file(io.BytesIO(data), mimetype="application/zip",
+                         as_attachment=True, download_name=name)
 
     # ------------------------------------------------------------------ auth
     def _safe_user(u):
@@ -416,7 +444,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=7878)
     args = ap.parse_args()
-    app = create_app()
+    app = create_app(port=args.port)
     print(f"\n  Bountrex v{__version__}  →  http://{args.host}:{args.port}\n")
     print("  For AUTHORIZED security testing only.\n")
     app.run(host=args.host, port=args.port, threaded=True, debug=False)
