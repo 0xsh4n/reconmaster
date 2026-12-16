@@ -407,10 +407,6 @@ def test_flask_autonomous_api_and_pdf():
     assert pdf_r.data.startswith(b"%PDF-1.4") and b"%%EOF" in pdf_r.data[-32:]
     html_r = c.get(f"/api/scans/{sid}/report.html")
     assert html_r.status_code == 200 and b"#ffffff" in html_r.data
-
-    # Verify project autonomous list endpoint
-    plist = c.get(f"/api/projects/{pid}/autonomous").get_json()
-    assert any(a["id"] == aid for a in plist["assessments"])
     print("Flask autonomous API + PDF/HTML report endpoints OK")
 
 

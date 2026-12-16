@@ -8,7 +8,7 @@ from typing import Any
 
 from flask import jsonify, request
 
-from . import appsettings, autonomous_memory as mem_mod, store
+from . import apiimport, appsettings, store
 from .ai import DEFAULT_PROVIDER, PROVIDERS
 from .autonomous_engine import EXECUTION_MODES, AutonomousEngine
 from .autonomous_coordinator import AutonomousCoordinator
@@ -94,10 +94,6 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     state["batch_running"] = False
 
         threading.Thread(target=_worker, daemon=True).start()
-
-    @app.get("/api/autonomous/profiles")
-    def autonomous_profiles():
-        return jsonify(profiles=EXECUTION_MODES)
 
     def _manual_scope(data: dict[str, Any], *, resolve: bool = False) -> tuple[dict[str, Any], list[Target], dict[str, Any]]:
         raw_targets = data.get("targets", data.get("target", ""))
@@ -210,8 +206,32 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             return jsonify(error=str(exc)), 400
         return jsonify(ok=True, scope=scope)
 
+    @app.post("/api/autonomous/import-spec")
+    def autonomous_import_spec():
+        """Parse an OpenAPI/Swagger or Postman (JSON) spec into a seedable
+        endpoint surface. Scope is NOT enforced here — the engine's ScopeGuard
+        filters imported endpoints to authorized hosts before anything runs."""
+        data = request.get_json(force=True, silent=True) or {}
+        spec = data.get("spec")
+        if not spec:
+            return jsonify(error="Paste an OpenAPI/Swagger or Postman collection (JSON)."), 400
+        if isinstance(spec, str) and len(spec) > 4_000_000:
+            return jsonify(error="Spec too large (4 MB limit)."), 400
+        result = apiimport.parse(spec, base_url=(data.get("base_url") or "").strip() or None)
+        preview = [
+            {"method": e["method"], "url": e["url"], "path": e["path"],
+             "params": e["params"], "sensitive": e["sensitive"]}
+            for e in result["endpoints"][:200]
+        ]
+        return jsonify(
+            ok=result["ok"], kind=result["kind"], title=result["title"],
+            version=result["version"], base=result["base"], count=result["count"],
+            hosts=result["hosts"], endpoints=preview,
+            seed_urls=result["seed_urls"][:200], param_names=result["param_names"][:300],
+            errors=result["errors"],
+        )
+
     @app.post("/api/autonomous/start")
-    @app.post("/api/autonomous_scan")
     def autonomous_scan():
         data = request.get_json(force=True, silent=True) or {}
         pid = data.get("project_id")
@@ -294,6 +314,12 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             if not targets:
                 return jsonify(error="Every target was excluded; nothing can be assessed."), 400
         test_identities = [i for i in (data.get("test_identities") or []) if isinstance(i, dict)][:5]
+        imported_endpoints = [
+            {"url": str(e.get("url") or ""), "method": str(e.get("method") or "GET")[:8],
+             "params": [str(x) for x in (e.get("params") or [])][:40]}
+            for e in (data.get("imported_endpoints") or [])
+            if isinstance(e, dict) and e.get("url") and "://" in str(e.get("url"))
+        ][:500]
         require_approval = data.get("require_approval")
         if require_approval is None:
             require_approval = bool(appsettings.get_setting("autonomous_approval_required", True))
@@ -333,6 +359,7 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                 engine_options={
                     "profile": profile, "allow_private": allow_private,
                     "excluded_assets": excluded, "test_identities": test_identities,
+                    "imported_endpoints": imported_endpoints,
                     "require_approval": bool(require_approval), "rate_limit": rate_limit,
                     "timeout": timeout, "verify_ssl": bool(data.get("verify_ssl")),
                     "client_org": (data.get("client_org") or "").strip(),
@@ -394,32 +421,6 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             return jsonify(ok=True, state=getattr(eng.agent_state, "value", eng.agent_state))
         return jsonify(error="Assessment is not paused."), 400
 
-    @app.post("/api/autonomous/resume/<int:aid>")
-    def autonomous_resume_persisted(aid: int):
-        data = request.get_json(force=True, silent=True) or {}
-        with lock:
-            cur_eng = state.get("engine")
-            if state.get("batch_running") or (cur_eng and cur_eng.status in ("running", "awaiting_approval")):
-                return jsonify(error="An assessment is already running. Stop it first."), 409
-            row = mem_mod.get_assessment(aid)
-            if not row:
-                return jsonify(error="Assessment not found."), 404
-            ai_cfg = _resolve_ai_bundle(data)
-            eng = AutonomousEngine.from_assessment_id(
-                aid,
-                ai_key=ai_cfg["ai_key"],
-                ai_provider=ai_cfg["ai_provider"],
-                ai_model=ai_cfg["ai_model"],
-                ai_base_url=ai_cfg["ai_base_url"],
-                ai_verify_tls=ai_cfg["ai_verify_tls"],
-                role_configs=ai_cfg["role_configs"],
-                verify_ssl=bool(data.get("verify_ssl")),
-            )
-            if not eng:
-                return jsonify(error="Could not restore assessment."), 500
-            _launch_engine(eng)
-        return jsonify(ok=True, assessment_id=aid, scan_id=eng.scan_id, project_id=eng.project_id)
-
     @app.post("/api/autonomous/stop")
     def autonomous_stop():
         with lock:
@@ -460,14 +461,3 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
         if not updated:
             return jsonify(error="Candidate not found."), 404
         return jsonify(ok=True, candidate=updated)
-
-    @app.get("/api/projects/<int:pid>/autonomous")
-    def project_autonomous_list(pid: int):
-        return jsonify(assessments=mem_mod.list_assessments(pid))
-
-    @app.get("/api/autonomous/<int:aid>")
-    def get_autonomous(aid: int):
-        row = mem_mod.get_assessment(aid)
-        if not row:
-            return jsonify(error="Assessment not found."), 404
-        return jsonify(row)

@@ -262,13 +262,6 @@ def create_app(port: int = 7878):
         return send_file(io.BytesIO(body.encode("utf-8")), mimetype="application/json",
                          as_attachment=True, download_name=name)
 
-    @app.get("/api/scans/<int:sid>/exports/manifest")
-    def export_manifest(sid):
-        sc = store.get_scan(sid)
-        if not sc:
-            abort(404)
-        return jsonify(exports=exports.manifest(sc["results"]))
-
     @app.get("/api/scans/<int:sid>/exports.zip")
     def export_bundle(sid):
         sc = store.get_scan(sid)

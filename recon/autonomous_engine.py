@@ -34,6 +34,7 @@ import requests
 from . import active as active_mod
 from . import ai as ai_mod
 from . import autonomous_memory as mem_mod
+from . import baseline as baseline_mod
 from . import checklist as checklist_mod
 from . import content as content_mod
 from . import cvss as cvss_mod
@@ -48,6 +49,7 @@ from . import oob as oob_mod
 from . import params as params_mod
 from . import passive as passive_mod
 from . import authcrawl as authcrawl_mod
+from . import sandbox as sandbox_mod
 from . import search as search_mod
 from . import spider as spider_mod
 from . import sqli as sqli_mod
@@ -173,6 +175,10 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "traversal_check": CapabilitySpec("traversal_check", "advanced_authorized", True, "Safe path-traversal error-indicator check"),
     "authz_boundary_check": CapabilitySpec("authz_boundary_check", "advanced_authorized", True, "Authorized test-identity access-control boundary check"),
     "interactsh_oob": CapabilitySpec("interactsh_oob", "advanced_authorized", True, "Docker interactsh blind SSRF/OOB callback verification", docker=True),
+    "run_script": CapabilitySpec("run_script", "advanced_authorized", True,
+        "Run an AI-generated script in an isolated, scope-bound Docker sandbox "
+        "(destructive-command denylist, resource limits, hard timeout, never on the host)",
+        docker=True),
 }
 
 
@@ -1013,6 +1019,14 @@ class AutonomousExecutor:
             qs = parse_qs(parsed.query, keep_blank_values=True)
             if not qs:
                 continue
+            # Control request: the unmodified URL, so a random probe canary is
+            # provably absent at baseline and any reflection is attributable to
+            # the probe, not to pre-existing page content.
+            try:
+                control_resp = self.session.get(raw_url, timeout=self.timeout, verify=self.verify_ssl,
+                                                 allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+            except Exception:
+                control_resp = None
             for param in list(qs.keys())[:4]:
                 canary = f"rmprobe{_secrets.token_hex(3)}"
                 probe_val = f"{canary}<rm>"
@@ -1028,14 +1042,17 @@ class AutonomousExecutor:
                 ctype = (resp.headers.get("Content-Type") or "").lower()
                 body = resp.text[:100_000] if resp.text else ""
                 if "html" in ctype and probe_val in body:
+                    bl = baseline_mod.compare_responses(control_resp, resp, marker=probe_val,
+                                                        kind="reflection")
                     findings_out.append({
                         "url": raw_url,
                         "test_url": test_url,
                         "parameter": param,
                         "status": resp.status_code,
                         "content_type": ctype,
-                        "evidence": f"Unencoded angle-bracket canary '{probe_val}' reflected in HTML response (HTTP {resp.status_code}).",
+                        "evidence": f"Unencoded angle-bracket canary '{probe_val}' reflected in HTML response (HTTP {resp.status_code}), absent at baseline.",
                         "confidence": "high",
+                        "baseline": bl,
                     })
                 elif canary in body:
                     findings_out.append({
@@ -1091,12 +1108,15 @@ class AutonomousExecutor:
                     continue
                 m = error_sig.search(r.text or "")
                 if m and not base_has_sig:
+                    bl = baseline_mod.compare_responses(base_r, r, marker=m.group(0),
+                                                        kind="path-traversal")
                     findings_out.append({
                         "url": raw_url,
                         "test_url": test_url,
                         "parameter": p,
                         "evidence": f"Filesystem/include error signature '{m.group(0)}' triggered on relative path probe (HTTP {r.status_code}), absent at baseline.",
                         "confidence": "high",
+                        "baseline": bl,
                     })
         return {"tested": tested, "findings": findings_out}
 
@@ -1156,6 +1176,18 @@ class AutonomousExecutor:
         hits = oob_mod.correlate(targets, ev.get("events", []))
         tools_mod.interactsh_stop()
         return {"available": True, "payload_domain": domain, "probes_sent": sent, "targets": len(targets), "interactions": hits}
+
+    def _cap_run_script(self, args: dict) -> dict:
+        # Arbitrary generated code runs ONLY inside the hardened Docker sandbox,
+        # scope-bound and denylisted; it is never executed on the host. See
+        # recon/sandbox.py. execute() has already scope-checked args["target"].
+        return sandbox_mod.run(
+            args.get("script") or args.get("code") or "",
+            scope=self.scope,
+            interpreter=args.get("interpreter") or args.get("lang") or "sh",
+            timeout=args.get("timeout", sandbox_mod.DEFAULT_TIMEOUT),
+            purpose=args.get("purpose") or args.get("rationale") or "",
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -1593,6 +1625,7 @@ class AutonomousEngine:
         transport_send: Callable | None = None,
         client_org: str = "",
         classification: str = "CONFIDENTIAL",
+        imported_endpoints: list[dict[str, Any]] | None = None,
     ):
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
@@ -1608,6 +1641,7 @@ class AutonomousEngine:
         self.ai_verify_tls = bool(ai_verify_tls)
         self.client_org = client_org
         self.classification = classification
+        self.imported_endpoints = [e for e in (imported_endpoints or []) if isinstance(e, dict)]
 
         # Resolve role configs (Planner, Analysis, Classifier)
         self.planner_cfg = ai_mod.resolve_role_config(
@@ -1888,6 +1922,27 @@ class AutonomousEngine:
         if not self.scan_id:
             return []
         return subagents_mod.MANAGER.list(scan_id=self.scan_id, limit=50)
+
+    def _imported_seeds(self, base_url: str) -> list[str]:
+        """Scope-checked imported API endpoint URLs whose host matches base_url.
+        Imported OpenAPI/Postman endpoints seed the crawler so declared routes
+        are tested even when they are not linked from the live application."""
+        if not self.imported_endpoints:
+            return []
+        try:
+            host = urlparse(base_url).netloc
+        except Exception:
+            return []
+        out: list[str] = []
+        for ep in self.imported_endpoints:
+            url = str(ep.get("url") or "").strip()
+            if not url or "://" not in url or urlparse(url).netloc != host:
+                continue
+            if not self.scope.is_host_in_scope(url)[0]:
+                continue
+            if url not in out:
+                out.append(url)
+        return out[:200]
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -2321,8 +2376,13 @@ class AutonomousEngine:
             # Native scope-aware spider + Docker katana + URL intel
             crawl_urls = []
             base_u = live_base
+            extra_seeds = self._imported_seeds(base_u)
+            if extra_seeds:
+                self._emit("DECISION", p,
+                           f"Seeding crawl with {len(extra_seeds)} imported API endpoint(s).",
+                           rationale="Imported OpenAPI/Postman endpoints")
             sp = self._run_once(f"spider:{base_u}",
-                                ToolAction("spider", {"seeds": [base_u], "max_pages": 80,
+                                ToolAction("spider", {"seeds": [base_u] + extra_seeds, "max_pages": 80,
                                                       "max_depth": 3},
                                            rationale="Crawl the live application for paths, forms and JS endpoints"))
             if sp and sp.get("ok"):
@@ -2537,6 +2597,8 @@ class AutonomousEngine:
                             ],
                             "description": f["description"],
                             "remediation": f["remediation"],
+                            "baseline": baseline_mod.from_method(
+                                "sqli_validate", technique=f.get("technique", "")),
                             "source": "native-sqli",
                         })
 
@@ -2572,6 +2634,7 @@ class AutonomousEngine:
                                 "response_evidence": hit["evidence"],
                                 "reproduction_steps": [f"Request {hit['test_url']}", f"Observe unencoded reflection in HTML ({hit['content_type']})"],
                                 "remediation": "Apply context-aware HTML output encoding and enforce Content-Security-Policy.",
+                                "baseline": hit.get("baseline"),
                                 "source": "xss_validate",
                             })
 
@@ -2599,6 +2662,7 @@ class AutonomousEngine:
                             "request_evidence": f"GET {hit['test_url']}",
                             "response_evidence": hit["evidence"],
                             "remediation": "Validate file identifiers against an allow-list and avoid passing user input to filesystem APIs.",
+                            "baseline": hit.get("baseline"),
                             "source": "traversal_check",
                         })
 
@@ -2696,6 +2760,7 @@ class AutonomousEngine:
                 "remediation": cand.get("remediation") or "",
                 "references": cand.get("references") or [],
                 "cve": cand.get("cve"),
+                "baseline": cand.get("baseline"),
                 "source": cand.get("source") or "autonomous",
             }
             entry["cvss"] = cvss_mod.score_finding(entry)

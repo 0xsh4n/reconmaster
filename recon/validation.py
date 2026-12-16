@@ -140,11 +140,39 @@ def build_replay(f: dict) -> dict[str, str]:
     return {"curl": " ".join(parts), "note": note}
 
 
+def _baseline_block(f: dict, base: dict | None, reproduced: bool) -> dict:
+    """Prefer a captured/structured baseline (from recon/baseline.py) and fall
+    back to method-text inference so older findings still get a baseline note."""
+    if base:
+        return {
+            "present": bool(base.get("captured") or base.get("confirmed")),
+            "captured": bool(base.get("captured")),
+            "confirmed": bool(base.get("confirmed")),
+            "summary": str(base.get("summary") or ""),
+            "baseline_status": base.get("baseline_status"),
+            "probe_status": base.get("probe_status"),
+            "length_delta": base.get("length_delta"),
+            "marker_introduced": bool(base.get("marker_introduced")),
+            "time_delta_ms": base.get("time_delta_ms"),
+            "technique": str(base.get("technique") or ""),
+            "note": str(base.get("note") or ""),
+        }
+    return {
+        "present": reproduced,
+        "captured": False,
+        "confirmed": reproduced,
+        "summary": "",
+        "note": str(f.get("validation_method") or "") if reproduced else "",
+    }
+
+
 def enrich_finding(f: dict) -> dict:
     """Attach a consistent ``evidence_package`` to a finding, in place.
 
     Never raises on a malformed finding; missing evidence shows up as ``gaps``
     (which is the point — gaps are how validation coverage is made visible).
+    A structured ``f["baseline"]`` (from recon/baseline.py) is preferred over
+    method-text inference when present.
     """
     if not isinstance(f, dict):
         return f
@@ -156,7 +184,8 @@ def enrich_finding(f: dict) -> dict:
         if f.get("parameter"):
             request += f" param={f.get('parameter')}"
     response = redact(str(f.get("response_evidence") or f.get("evidence") or "").strip())
-    reproduced = _reproduced(f)
+    base = f.get("baseline") if isinstance(f.get("baseline"), dict) else None
+    reproduced = bool(base and base.get("confirmed")) or _reproduced(f)
     replay = build_replay(f)
     gaps: list[str] = []
     if not request:
@@ -171,11 +200,9 @@ def enrich_finding(f: dict) -> dict:
         "request": request,
         "response": response,
         "status": _status(f),
-        "baseline": {
-            "present": reproduced,
-            "note": str(f.get("validation_method") or "") if reproduced else "",
-        },
+        "baseline": _baseline_block(f, base, reproduced),
         "reproduced": reproduced,
+        "confirmed_by_baseline": bool(base and base.get("confirmed")),
         "replay": replay,
         "gaps": gaps,
         "complete": not gaps,
@@ -202,6 +229,14 @@ def summarize_validation(findings: list[dict] | None,
     complete = sum(1 for f in findings
                    if isinstance(f.get("evidence_package"), dict)
                    and f["evidence_package"].get("complete"))
+    baseline_confirmed = sum(1 for f in findings
+                             if isinstance(f.get("evidence_package"), dict)
+                             and f["evidence_package"].get("confirmed_by_baseline"))
+    baseline_measured = sum(
+        1 for f in findings
+        if isinstance(f.get("evidence_package"), dict)
+        and isinstance(f["evidence_package"].get("baseline"), dict)
+        and f["evidence_package"]["baseline"].get("captured"))
     by_category: dict[str, int] = {}
     for f in findings:
         cat = str(f.get("category") or f.get("title") or "other")
@@ -219,6 +254,8 @@ def summarize_validation(findings: list[dict] | None,
         "confirmed": confirmed,
         "needs_manual": total - confirmed,
         "reproduced": reproduced,
+        "baseline_confirmed": baseline_confirmed,
+        "baseline_measured": baseline_measured,
         "evidence_complete": complete,
         "evidence_incomplete": total - complete,
         "by_category": by_category,

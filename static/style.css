@@ -1242,6 +1242,19 @@ kbd{padding:2px 6px;border:1px solid var(--line);border-bottom-color:var(--line-
 .auto-ident-summary:hover{color:var(--text-2)}
 .auto-ident-count{color:var(--accent-2);font-weight:400;font-size:10.5px;font-variant-numeric:tabular-nums}
 .auto-ident-help{margin:8px 0 10px;color:var(--faint);font-size:11.5px;line-height:1.5;max-width:62ch}
+/* ---- API spec import ---- */
+.auto-import #auto-spec-base{width:100%;margin-top:8px}
+.auto-import-actions{display:flex;gap:8px;margin-top:8px}
+.auto-spec-result{margin-top:10px;line-height:1.55}
+.auto-spec-result code{font:500 10.5px var(--mono);color:var(--cyan);background:var(--bg-2);
+  border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+.auto-spec-list{margin-top:8px;display:flex;flex-direction:column;gap:3px}
+.spec-ep{display:flex;align-items:center;gap:8px;font:500 11px var(--mono);color:var(--text-2)}
+.spec-m{flex:none;min-width:48px;color:var(--accent-2);font-weight:700;font-size:10px}
+.spec-u{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spec-sens{flex:none;margin-left:auto;font:700 9px var(--mono);text-transform:uppercase;letter-spacing:.04em;
+  color:var(--sev-medium);border:1px solid rgba(223,169,46,.4);background:rgba(223,169,46,.08);
+  border-radius:999px;padding:1px 6px}
 .auto-identities{display:flex;flex-direction:column;gap:10px}
 .auto-identity{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);padding:11px 12px}
 .auto-identity-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -1426,3 +1439,6 @@ table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
 .repro-lbl{display:flex;align-items:center;gap:8px;margin:7px 0 3px;font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.03em;color:var(--muted)}
 .repro-lbl .mini{margin-left:auto}
 .repro-curl{color:var(--text)!important}
+.repro-baseline{font:500 11.5px var(--mono);line-height:1.5;color:var(--text-2);
+  border-left:2px solid var(--line);padding:4px 0 4px 9px;margin:1px 0 4px}
+.repro-baseline.ok{border-left-color:rgba(85,201,138,.5);color:var(--text)}

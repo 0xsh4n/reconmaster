@@ -757,6 +757,7 @@ const AUTO_PHASES = [
   ["report_generation", "15. Report generation"],
 ];
 let AUTO_POLL = null, AUTO_TERM_EXP = false, AUTO_LAST = null, AUTO_SCOPE_PREVIEW = null;
+let IMPORTED_ENDPOINTS = [];
 let METHODOLOGY_CACHE = null;
 function stopAutoPoll() { if (AUTO_POLL) { clearInterval(AUTO_POLL); AUTO_POLL = null; } }
 
@@ -885,6 +886,14 @@ async function loadAutonomousTab() {
           <div id="auto-identities" class="auto-identities"></div>
           <button class="btn ghost small" id="auto-ident-add" type="button">+ Add identity</button>
         </details>
+        <details class="auto-ident auto-import">
+          <summary class="auto-ident-summary">Import API spec <span class="muted">(OpenAPI / Postman, optional)</span><span class="auto-ident-count" id="auto-spec-count"></span></summary>
+          <p class="auto-ident-help">Paste an OpenAPI 3 / Swagger 2 or Postman collection (JSON). Declared endpoints seed the crawler so documented routes are tested even when nothing links to them &mdash; only in-scope hosts are used. YAML: export it as JSON first.</p>
+          <textarea id="auto-spec" class="auto-targets" rows="4" placeholder='{ "openapi": "3.0.0", "servers": [...], "paths": { ... } }'></textarea>
+          <input id="auto-spec-base" type="text" placeholder="Base URL override (optional, e.g. https://api.example.com)" autocomplete="off">
+          <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
+          <div id="auto-spec-result" class="auto-spec-result muted small"></div>
+        </details>
         <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
       </section>
       <section class="card auto-scope-review hidden" id="auto-scope-review">
@@ -926,6 +935,9 @@ async function loadAutonomousTab() {
       const sel = e.target.closest(".id-method");
       if (sel) toggleIdentityMethod(sel.closest("[data-identity]"), sel.value);
     };
+    $("#auto-spec-parse").onclick = parseApiSpec;
+    $("#auto-spec-clear").onclick = clearApiSpec;
+    IMPORTED_ENDPOINTS = [];
     $("#auto-method-refresh").onclick = () => loadMethodology(true);
     $("#auto-pause").onclick = pauseAutonomous;
     $("#auto-resume").onclick = resumeAutonomous;
@@ -1068,6 +1080,57 @@ function collectIdentities() {
   return out;
 }
 
+async function parseApiSpec() {
+  const spec = $("#auto-spec").value.trim();
+  const out = $("#auto-spec-result");
+  if (!spec) { out.innerHTML = '<span class="warn">Paste an OpenAPI or Postman spec (JSON) first.</span>'; return; }
+  out.textContent = "Parsing…";
+  let j;
+  try {
+    const r = await fetch("/api/autonomous/import-spec", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spec, base_url: $("#auto-spec-base").value.trim() }),
+    });
+    j = await r.json();
+    if (!r.ok) { out.innerHTML = `<span class="warn">${esc(j.error || "Could not parse spec.")}</span>`; return; }
+  } catch { out.innerHTML = '<span class="warn">Request failed.</span>'; return; }
+  if ((!j.count) && (j.errors || []).length) {
+    out.innerHTML = `<span class="warn">${esc(j.errors.join("; "))}</span>`;
+    IMPORTED_ENDPOINTS = []; updateSpecCount(); return;
+  }
+  IMPORTED_ENDPOINTS = (j.endpoints || [])
+    .filter((e) => e.url && e.url.includes("://"))
+    .map((e) => ({ url: e.url, method: e.method, params: e.params || [] }));
+  updateSpecCount();
+  const tgt = $("#auto-targets");
+  if (!tgt.value.trim() && (j.hosts || []).length) {
+    tgt.value = j.hosts.join("\n");
+    tgt.dispatchEvent(new Event("input"));
+  }
+  const kind = j.kind === "openapi" ? "OpenAPI 3" : j.kind === "swagger" ? "Swagger 2" : j.kind === "postman" ? "Postman" : "spec";
+  const sens = (j.endpoints || []).filter((e) => e.sensitive).length;
+  out.innerHTML = `<b>${esc(j.title || kind)}</b> ${esc(j.version || "")} &middot; <b>${j.count}</b> endpoint(s) from ${kind}`
+    + (IMPORTED_ENDPOINTS.length !== j.count ? ` (${IMPORTED_ENDPOINTS.length} seedable)` : "")
+    + (j.base ? ` &middot; base <code>${esc(j.base)}</code>` : "")
+    + ` &middot; ${(j.param_names || []).length} parameter(s)`
+    + (sens ? ` &middot; <span class="warn">${sens} sensitive</span>` : "")
+    + `<div class="auto-spec-list">${(j.endpoints || []).slice(0, 12).map((e) =>
+        `<div class="spec-ep"><span class="spec-m">${esc(e.method)}</span><span class="spec-u">${esc(e.path || e.url)}</span>${e.sensitive ? '<span class="spec-sens">sensitive</span>' : ""}</div>`).join("")}`
+    + ((j.endpoints || []).length > 12 ? `<div class="muted">…and ${j.endpoints.length - 12} more</div>` : "")
+    + `</div>`;
+  $("#auto-spec-clear").classList.remove("hidden");
+}
+function clearApiSpec() {
+  IMPORTED_ENDPOINTS = [];
+  $("#auto-spec").value = ""; $("#auto-spec-base").value = "";
+  $("#auto-spec-result").textContent = "";
+  $("#auto-spec-clear").classList.add("hidden");
+  updateSpecCount();
+}
+function updateSpecCount() {
+  const el = $("#auto-spec-count");
+  if (el) el.textContent = IMPORTED_ENDPOINTS.length ? `${IMPORTED_ENDPOINTS.length} seeded` : "";
+}
 async function startAutonomous() {
   if (!AUTO_SCOPE_PREVIEW) { $("#auto-msg").textContent = "Load and review program scope first."; return; }
   $("#auto-msg").textContent = "Starting autonomous assessment…";
@@ -1083,13 +1146,15 @@ async function startAutonomous() {
     require_approval: true,
   };
   if (identities.length) body.test_identities = identities;
+  if (IMPORTED_ENDPOINTS.length) body.imported_endpoints = IMPORTED_ENDPOINTS;
   const r = await fetch("/api/autonomous/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not start assessment."; return; }
   SCAN_ID = j.scan_id; VIEW = "live";
   $("#curtarget").textContent = j.target || "";
   $("#auto-msg").textContent = `Running ${j.targets.length} target worker(s) in assessment #${j.scan_id}…`
-    + (identities.length ? ` Authenticated crawl with ${identities.length} identity(ies).` : "");
+    + (identities.length ? ` Authenticated crawl with ${identities.length} identity(ies).` : "")
+    + (IMPORTED_ENDPOINTS.length ? ` ${IMPORTED_ENDPOINTS.length} imported endpoint(s) seeded.` : "");
   await loadScans();
   startAutoPoll();
 }
@@ -1177,7 +1242,8 @@ function valSummary(cands) {
   const conf = cands.filter((c) => (c.validation_status || c.state) === "confirmed").length;
   const rep = cands.filter((c) => (c.evidence_package || {}).reproduced).length;
   const comp = cands.filter((c) => (c.evidence_package || {}).complete).length;
-  return `<div class="auto-val-summary"><b>${conf}/${n}</b> confirmed · <b>${rep}</b> reproduced · <b>${comp}</b> with full evidence</div>`;
+  const bl = cands.filter((c) => (c.evidence_package || {}).confirmed_by_baseline).length;
+  return `<div class="auto-val-summary"><b>${conf}/${n}</b> confirmed · <b>${bl}</b> baseline-confirmed · <b>${rep}</b> reproduced · <b>${comp}</b> with full evidence</div>`;
 }
 function renderAutonomous(st) {
   if (!$("#auto-shell")) return;
@@ -1316,14 +1382,17 @@ function renderAutonomous(st) {
           const curl = ep ? (ep.replay || {}).curl : "";
           const req = (ep && ep.request) || c.request_evidence || "";
           const resp = (ep && ep.response) || c.response_evidence || "";
-          const hasDetail = c.reproduction_steps?.length || req || resp || curl;
+          const bl = ep ? (ep.baseline || null) : null;
+          const blText = bl ? (bl.summary || bl.note || "") : "";
+          const hasDetail = c.reproduction_steps?.length || req || resp || curl || blText;
           return `<div class="auto-fcard">
           <div class="auto-fcard-head">${sevChip(c.severity || "info")}<b>${esc(c.title)}</b><span class="tag">${esc(c.state)}</span></div>
           <div class="auto-fcard-meta">${esc(c.endpoint || c.asset || "")}</div>
           ${c.evidence ? `<div class="auto-fcard-meta">${esc(c.evidence.slice(0, 140))}</div>` : ""}
-          ${ep ? `<div class="auto-fval"><span class="fval ${ep.reproduced ? "ok" : "warn"}">${ep.reproduced ? "reproduced" : "needs manual repeat"}</span><span class="fval ${gaps ? "warn" : "ok"}">${gaps ? gaps + " evidence gap" + (gaps > 1 ? "s" : "") : "evidence complete"}</span></div>` : ""}
+          ${ep ? `<div class="auto-fval">${bl && bl.confirmed ? '<span class="fval ok">baseline ✓</span>' : (bl && bl.captured ? '<span class="fval warn">no baseline diff</span>' : "")}<span class="fval ${ep.reproduced ? "ok" : "warn"}">${ep.reproduced ? "reproduced" : "needs manual repeat"}</span><span class="fval ${gaps ? "warn" : "ok"}">${gaps ? gaps + " evidence gap" + (gaps > 1 ? "s" : "") : "evidence complete"}</span></div>` : ""}
           ${hasDetail ? `<details class="auto-repro"><summary>Evidence &amp; manual replay</summary>
             ${c.reproduction_steps?.length ? `<ol>${c.reproduction_steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>` : ""}
+            ${blText ? `<div class="repro-lbl">Baseline comparison</div><div class="repro-baseline ${bl && bl.confirmed ? "ok" : ""}">${esc(blText)}</div>` : ""}
             ${req ? `<div class="repro-lbl">Request</div><pre>${esc(req)}</pre>` : ""}
             ${resp ? `<div class="repro-lbl">Response</div><pre>${esc(resp)}</pre>` : ""}
             ${curl ? `<div class="repro-lbl">Replay (curl)<button class="mini" type="button" data-copy-curl>Copy</button></div><pre class="repro-curl">${esc(curl)}</pre>` : ""}

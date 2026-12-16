@@ -162,12 +162,14 @@ class AssessmentMemory:
             "references": list(cand.get("references") or []),
             "reproduction_steps": list(cand.get("reproduction_steps") or []),
             "cve": cand.get("cve"),
+            "baseline": cand.get("baseline"),
             "source": cand.get("source", "autonomous"),
             "updated": _now(),
         }
         if prev:
             for k in ("why_suspicious", "validation_method", "evidence", "request_evidence",
-                      "response_evidence", "false_positive_notes", "description", "remediation", "cve"):
+                      "response_evidence", "false_positive_notes", "description", "remediation",
+                      "cve", "baseline"):
                 if not entry[k] and prev.get(k):
                     entry[k] = prev[k]
             if not entry["reproduction_steps"] and prev.get("reproduction_steps"):
