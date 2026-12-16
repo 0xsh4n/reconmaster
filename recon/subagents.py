@@ -142,6 +142,16 @@ def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _elapsed(started: str, finished: str = "") -> int:
+    """Whole seconds between two ``%Y-%m-%d %H:%M:%S`` stamps (0 on parse error)."""
+    try:
+        a = datetime.strptime(started, "%Y-%m-%d %H:%M:%S")
+        b = datetime.strptime(finished, "%Y-%m-%d %H:%M:%S") if finished else datetime.now()
+        return max(0, int((b - a).total_seconds()))
+    except Exception:
+        return 0
+
+
 def _empty_usage() -> dict:
     return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
             "estimated_cost_usd": 0.0}
@@ -208,7 +218,11 @@ class SubagentManager:
         if scan_id is not None:
             rows = [r for r in rows if r.get("scan_id") == scan_id]
         rows.sort(key=lambda r: r.get("created") or "", reverse=True)
-        return [dict(r) for r in rows[:max(1, min(MAX_AGENTS, int(limit)))]]
+        out = [dict(r) for r in rows[:max(1, min(MAX_AGENTS, int(limit)))]]
+        for row in out:
+            row["elapsed"] = _elapsed(row.get("started") or row.get("created") or "",
+                                      row.get("finished") or "")
+        return out
 
     def usage_for_scan(self, scan_id: int | None) -> dict:
         total = _empty_usage()
@@ -271,6 +285,9 @@ class SubagentManager:
                     "category": finding.get("category") or "",
                     "severity": finding.get("severity") or "info",
                     "confidence": finding.get("confidence") or "needs-validation",
+                    "activity": "Queued — waiting for a worker slot",
+                    "progress": 0,
+                    "events": [],
                     "fingerprint": finding.get("fingerprint") or "",
                     "asset": finding.get("asset") or target,
                     "endpoint": _safe_endpoint(finding.get("endpoint") or ""),
@@ -311,14 +328,30 @@ class SubagentManager:
                 return
             row.update(fields)
 
+    def _step(self, agent_id: str, message: str, progress: int | None = None) -> None:
+        """Record what the agent is doing right now for the live UI."""
+        with self._lock:
+            row = self._agents.get(agent_id)
+            if not row:
+                return
+            row["activity"] = message[:240]
+            if progress is not None:
+                row["progress"] = max(0, min(100, int(progress)))
+            events = row.setdefault("events", [])
+            events.append({"t": _now(), "msg": message[:240], "progress": row.get("progress", 0)})
+            row["events"] = events[-30:]
+
     def _work(self, agent_id: str, finding: dict, ai_cfg: dict, role: str) -> None:
         with self._sem:
             self._update(agent_id, status="running", started=_now())
+            self._step(agent_id, "Worker slot acquired", 10)
             try:
-                out = self._analyse(finding, ai_cfg, role)
+                out = self._analyse(finding, ai_cfg, role, agent_id=agent_id)
                 usage = out.pop("usage", None)
+                self._step(agent_id, "Writing the brief", 90)
                 self._update(
-                    agent_id, status="done", finished=_now(),
+                    agent_id, status="done", finished=_now(), progress=100,
+                    activity="Completed — brief ready",
                     summary=out.get("summary") or "",
                     steps=out.get("steps") or [],
                     impact=out.get("impact") or "",
@@ -329,8 +362,14 @@ class SubagentManager:
                     ai_used=bool(out.pop("ai_used", False)),
                     usage=usage or _empty_usage(),
                 )
+                with self._lock:
+                    row = self._agents.get(agent_id)
+                    if row is not None:
+                        row.setdefault("events", []).append(
+                            {"t": _now(), "msg": "Completed — brief ready", "progress": 100})
             except Exception as exc:  # noqa: BLE001 - a subagent must never break a scan
                 self._update(agent_id, status="error", finished=_now(),
+                             activity="Failed — see error",
                              error=f"{type(exc).__name__}: {exc}"[:300])
             finally:
                 self._save()
@@ -339,7 +378,9 @@ class SubagentManager:
         with self._lock:
             return dict(self._agents.get(agent_id) or {})
 
-    def _analyse(self, finding: dict, ai_cfg: dict, role: str = "verifier") -> dict:
+    def _analyse(self, finding: dict, ai_cfg: dict, role: str = "verifier",
+                 agent_id: str = "") -> dict:
+        self._step(agent_id, "Reading the finding evidence", 20)
         payload = {
             "role": role,
             "finding": {
@@ -357,6 +398,8 @@ class SubagentManager:
         provider = ai_cfg.get("provider") or ai_cfg.get("ai_provider") or ""
         if provider and (not (ai_mod.PROVIDERS.get(provider) or {}).get("needs_key", True)
                          or ai_cfg.get("api_key") or ai_cfg.get("ai_key")):
+            model = ai_cfg.get("model") or ai_cfg.get("ai_model") or "default"
+            self._step(agent_id, f"Asking {provider} / {model} to review the finding", 45)
             res = ai_mod.structured_chat(
                 ROLE_SYSTEM.get(role, ROLE_SYSTEM["verifier"]),
                 payload, role="analysis", provider=provider,
@@ -367,6 +410,8 @@ class SubagentManager:
                 timeout=45.0, max_tokens=700,
             )
             data = res.get("data") if isinstance(res.get("data"), dict) else None
+            self._step(agent_id, "Parsing the model response" if data else
+                       f"Model unavailable — using deterministic checks ({str(res.get('error') or '')[:80]})", 70)
             if data:
                 out = {
                     "summary": str(data.get("summary") or data.get("title") or "")[:1500],
@@ -382,6 +427,7 @@ class SubagentManager:
                 if role == "reporter" and not out["report"]:
                     out["report"] = out["summary"]
                 return out
+        self._step(agent_id, "AI not configured — using the deterministic checklist", 55)
         return self._fallback(finding, role)
 
     def _fallback(self, finding: dict, role: str) -> dict:

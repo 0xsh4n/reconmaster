@@ -15,6 +15,21 @@ services:
     container_name: reconmaster-tools
     command: ["sleep", "infinity"]
     restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD-SHELL", "install-tools.sh check >/dev/null"]
+      interval: 5m
+      timeout: 30s
+      retries: 2
+      start_period: 30s
+    # Keep startup and health diagnostics available without allowing an
+    # unattended toolbox to grow Docker's local log files indefinitely.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Optional API keys for shodan / censys (set them in docker/.env or the host env)
     environment:
       - SHODAN_API_KEY=${SHODAN_API_KEY:-}

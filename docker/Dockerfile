@@ -58,6 +58,14 @@ RUN nuclei -update-templates || true
 # pip/git/apt tools added above). Fails the build if any is missing.
 RUN install-tools.sh check
 
+# Report toolbox readiness and the installed tool versions to `docker logs` at
+# each container start. Scan commands themselves are launched with `docker exec`
+# and their live output is shown in the Bountrex assessment activity panel.
+COPY toolbox-entrypoint.sh /usr/local/bin/toolbox-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/toolbox-entrypoint.sh \
+ && chmod +x /usr/local/bin/toolbox-entrypoint.sh
+
 WORKDIR /work
 # Keep the container alive so the app can `docker exec` into it on demand.
+ENTRYPOINT ["/usr/local/bin/toolbox-entrypoint.sh"]
 CMD ["sleep", "infinity"]

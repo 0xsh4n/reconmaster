@@ -118,6 +118,16 @@
         </div>
         <ul class="slist" id="scanlist"><li class="muted small">Choose a project.</li></ul>
       </section>
+
+      <section class="side-sec" id="sec-subagents">
+        <div class="shead">
+          <button class="sheadd" data-collapse="sec-subagents" aria-expanded="true" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg> Subagents
+          </button>
+          <span id="subagent-count" class="count" aria-live="polite"></span>
+        </div>
+        <ul class="slist sagentlist" id="subagentlist"><li class="muted small">No subagents yet.</li></ul>
+      </section>
     </div>
 
     <div class="side-mobile" id="side-mobile">
@@ -177,10 +187,12 @@
 
     <nav class="tabs" id="tabs" role="tablist" aria-label="Workspace sections">
       <button data-tab="autonomous" role="tab" aria-selected="true">Autonomous Pentester</button>
+      <button data-tab="browser" role="tab" aria-selected="false">AI Browser</button>
     </nav>
 
     <section class="panels" id="panels" tabindex="-1">
       <div class="tabpanel" id="tab-autonomous" role="tabpanel" aria-label="Autonomous Pentester"><div class="empty"><strong>Autonomous Pentester</strong><p>Select a project to configure and run an autonomous assessment.</p></div></div>
+      <div class="tabpanel hidden" id="tab-browser" role="tabpanel" aria-label="AI Browser"><div class="empty"><strong>AI Browser</strong><p>Launch a Playwright Chromium agent against an authorized target.</p></div></div>
     </section>
   </main>
 </div>

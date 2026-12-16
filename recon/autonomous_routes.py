@@ -13,6 +13,7 @@ from .ai import DEFAULT_PROVIDER, PROVIDERS
 from .autonomous_engine import EXECUTION_MODES, AutonomousEngine
 from .autonomous_coordinator import AutonomousCoordinator
 from .program_scope import ScopeImportError, fetch_program_scope
+from .subagents import MANAGER as SUBAGENT_MANAGER
 from .utils import MAX_TARGETS, Target, dedupe, parse_targets
 
 
@@ -400,6 +401,24 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                 results={},
             )
         return jsonify(eng.snapshot())
+
+    @app.get("/api/subagents")
+    def subagents_list():
+        """Live subagent roster for the sidebar and the assessment subagent tab."""
+        project_id = request.args.get("project_id", type=int)
+        scan_id = request.args.get("scan_id", type=int)
+        limit = max(1, min(100, request.args.get("limit", default=40, type=int)))
+        rows = SUBAGENT_MANAGER.list(project_id=project_id, scan_id=scan_id, limit=limit)
+        counts = {"queued": 0, "running": 0, "done": 0, "error": 0}
+        for row in rows:
+            status = row.get("status") or "queued"
+            counts[status] = counts.get(status, 0) + 1
+        return jsonify(
+            ok=True,
+            items=rows,
+            counts=counts,
+            active=counts.get("queued", 0) + counts.get("running", 0),
+        )
 
     @app.post("/api/autonomous/pause")
     def autonomous_pause():

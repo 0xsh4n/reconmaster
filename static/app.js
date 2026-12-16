@@ -214,6 +214,66 @@ function initSidebar() {
   if (window.matchMedia("(min-width: 981px)").matches) $("#nav-scrim").hidden = true;
 }
 
+// ------------------------------------------------------- live subagent roster
+let SIDEBAR_AGENTS = [];
+async function loadSidebarSubagents() {
+  const list = $("#subagentlist"), count = $("#subagent-count");
+  if (!list) return;
+  if (!PROJECT) {
+    SIDEBAR_AGENTS = [];
+    list.innerHTML = '<li class="muted small">Select a project to see subagents.</li>';
+    if (count) count.textContent = "";
+    return;
+  }
+  const qs = new URLSearchParams({ project_id: PROJECT, limit: "12" });
+  if (SCAN_ID) qs.set("scan_id", SCAN_ID);
+  try {
+    const j = await (await fetch("/api/subagents?" + qs.toString())).json();
+    SIDEBAR_AGENTS = j.items || [];
+    renderSidebarSubagents(SIDEBAR_AGENTS, j.counts || {});
+  } catch { }
+}
+function agentElapsed(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60);
+  return m + "m " + (s % 60) + "s";
+}
+function renderSidebarSubagents(items, counts) {
+  const list = $("#subagentlist"), count = $("#subagent-count");
+  if (!list) return;
+  const active = (counts.running || 0) + (counts.queued || 0);
+  if (count) count.textContent = items.length ? `${active}/${items.length}` : "";
+  if (!items.length) {
+    list.innerHTML = '<li class="muted small">No subagents yet. Start an assessment — new findings spawn verifiers automatically.</li>';
+    return;
+  }
+  list.innerHTML = items.map((a) => {
+    const status = a.status || "queued";
+    const role = (a.role_label || a.role || "agent").replace(/ subagent$/i, "");
+    const pct = Math.max(0, Math.min(100, Number(a.progress) || 0));
+    const activity = a.activity || (status === "queued" ? "Queued" : status);
+    return `<li class="sagent st-${esc(status)}" data-agent="${esc(a.id)}" tabindex="0" title="${esc(a.title || "")}">
+      <div class="srow-top"><span class="st ${esc(status)}"></span><span class="sagent-role">${esc(role)}</span>
+        <span class="sagent-time">${esc(agentElapsed(a.elapsed))}</span></div>
+      <b class="sagent-title">${esc(a.title || "Finding")}</b>
+      <div class="sagent-act">${esc(activity)}</div>
+      <div class="sagent-track"><i style="transform:scaleX(${pct / 100})"></i></div>
+    </li>`;
+  }).join("");
+  list.querySelectorAll(".sagent").forEach((li) => {
+    const open = () => {
+      if (typeof selectAutoSubtab === "function") {
+        if (location.hash !== "#new" && !location.hash.startsWith("#scan")) go("#new");
+        showTab("autonomous");
+        setTimeout(() => selectAutoSubtab("subagents"), 30);
+      }
+    };
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
+}
+
 // ------------------------------------------------------------ command palette
 const CMDK = { items: [], index: 0, data: null };
 async function loadPaletteData() {
@@ -432,6 +492,8 @@ async function init() {
   $("#dljson").onclick = () => SCAN_ID && (location.href = `/api/scans/${SCAN_ID}/report.json`);
   await loadProjects();
   initSidebar();
+  loadSidebarSubagents();
+  setInterval(() => { if (PROJECT) loadSidebarSubagents(); }, 3000);
   // Re-attach to an already-running autonomous assessment if any.
   let ast = {};
   try { ast = await (await fetch("/api/autonomous/status")).json(); } catch { }
@@ -599,7 +661,7 @@ function adopt(st) {
 }
 
 // ---------------------------------------------------------- tabs + routing
-const TAB_LABELS = { autonomous: "Autonomous Pentester" };
+const TAB_LABELS = { autonomous: "Autonomous Pentester", browser: "AI Browser" };
 function bindTabs() {
   const tablist = $("#tabs");
   const buttons = Array.from(tablist.querySelectorAll("button"));
@@ -630,6 +692,7 @@ function bindTabs() {
 function openTab(tab) {
   if (tab === "scan") go("#new");
   else if (tab === "autonomous") showTab("autonomous");
+  else if (tab === "browser") { if (location.hash !== "#browser") location.hash = "browser"; else showTab("browser"); }
   else if (SCAN_ID) go(`#scan/${SCAN_ID}/${tab}`);
   else showTab(tab);
 }
@@ -641,6 +704,7 @@ function go(hash) {
 async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   if (!parts.length || parts[0] === "new") { showTab("autonomous"); return; }
+  if (parts[0] === "browser") { showTab("browser"); return; }
   if (parts[0] === "scan" && parts[1]) {
     const sid = +parts[1];
     if (sid && sid !== SCAN_ID) await openScan(sid, { noTab: true });
@@ -688,6 +752,7 @@ function showTab(name, opts = {}) {
   setBreadcrumb(name);
   requestAnimationFrame(updateTabShadow);
   if (name === "autonomous") loadAutonomousTab();
+  else if (name === "browser") loadBrowserTab();
 }
 
 // ---------------------------------------------------------------- render
@@ -761,7 +826,48 @@ let IMPORTED_ENDPOINTS = [];
 let METHODOLOGY_CACHE = null;
 function stopAutoPoll() { if (AUTO_POLL) { clearInterval(AUTO_POLL); AUTO_POLL = null; } }
 
-function assessmentPanelsMarkup() {
+const AUTO_SUBTABS = [
+  ["run", "Run"], ["findings", "Findings"], ["subagents", "Subagents"],
+  ["traffic", "Traffic"], ["intel", "Intel"], ["logs", "Logs"], ["reports", "Reports"],
+];
+let AUTO_SUBTAB = "run";
+function autoSubtabsMarkup() {
+  return `<nav class="auto-subtabs" id="auto-subtabs" role="tablist" aria-label="Assessment sections">${AUTO_SUBTABS.map(([key, label]) => {
+    const badge = key === "findings" ? `<span class="badge" id="autotab-findings"></span>`
+      : key === "subagents" ? `<span class="badge" id="autotab-subagents"></span>`
+      : key === "logs" ? `<span class="badge" id="autotab-logs"></span>` : "";
+    return `<button type="button" role="tab" data-subtab="${key}" aria-selected="${key === AUTO_SUBTAB ? "true" : "false"}">${label}${badge}</button>`;
+  }).join("")}</nav>`;
+}
+function selectAutoSubtab(name, opts = {}) {
+  const known = AUTO_SUBTABS.some(([key]) => key === name);
+  AUTO_SUBTAB = known ? name : "run";
+  const bar = $("#auto-subtabs");
+  if (bar) {
+    bar.querySelectorAll("button[data-subtab]").forEach((b) => {
+      const on = b.dataset.subtab === AUTO_SUBTAB;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+  $$("#auto-shell .auto-subpanel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.autoPanel !== AUTO_SUBTAB);
+  });
+  if (!opts.keepScroll) {
+    const panels = $("#panels");
+    if (panels) panels.scrollTop = 0;
+  }
+}
+function bindAutoSubtabs() {
+  const bar = $("#auto-subtabs");
+  if (!bar) return;
+  bar.querySelectorAll("button[data-subtab]").forEach((b) => {
+    b.onclick = () => selectAutoSubtab(b.dataset.subtab);
+  });
+  selectAutoSubtab(AUTO_SUBTAB, { keepScroll: true });
+}
+
+function reportsMarkup() {
   return `<section class="card auto-report-card"><div class="auto-traffic-head"><div><h3>Reports &amp; exports</h3><div class="muted small">Evidence report, finding data, and a complete assessment bundle.</div></div></div>
     <div class="auto-export-actions">
       <button class="btn ghost small" data-export="report.html">HTML report</button><button class="btn ghost small" data-export="report.pdf">PDF report</button>
@@ -769,18 +875,88 @@ function assessmentPanelsMarkup() {
       <button class="btn ghost small" data-export="findings.csv">Findings CSV</button><button class="btn ghost small" data-export="findings.json">Findings JSON</button>
       <button class="btn primary small" data-export="exports.zip">Download ZIP bundle</button>
     </div></section>
-  <section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked — and why.</div></div></div>
-    <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
-  <section class="card auto-authcrawl-card"><div class="auto-traffic-head"><div><h3>Authenticated crawl</h3><div id="auto-ac-meta" class="muted small">Pages and URLs reached behind login.</div></div></div>
-    <div id="auto-authcrawl" class="auto-authcrawl"><div class="muted small">Add testing identities in the scope form to crawl behind login.</div></div></section>
   <section class="card auto-aiusage-card"><div class="auto-traffic-head"><div><h3>AI usage</h3><div id="auto-ai-meta" class="muted small">Model, token totals, and estimated spend for this assessment.</div></div></div>
-    <div id="auto-aiusage" class="auto-aiusage"><div class="muted small">AI usage appears once the planner and analyzers run.</div></div></section>
+    <div id="auto-aiusage" class="auto-aiusage"><div class="muted small">AI usage appears once the planner and analyzers run.</div></div></section>`;
+}
+function intelMarkup() {
+  return `<section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked — and why.</div></div></div>
+    <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
   <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
-    <div id="auto-method-chart" class="auto-method-chart"><div class="muted small">Loading assessment history…</div></div><div id="auto-method-signals" class="auto-graph-pills"></div></section>
-  <section class="card auto-logs-card"><div class="auto-traffic-head"><div><h3>Worker logs</h3><span id="auto-log-count" class="muted small"></span></div></div><div id="auto-logs" class="auto-logs"><div class="muted small">Worker logs appear when the assessment starts.</div></div></section>
+    <div id="auto-method-chart" class="auto-method-chart"><div class="muted small">Loading assessment history…</div></div><div id="auto-method-signals" class="auto-graph-pills"></div></section>`;
+}
+function logsMarkup() {
+  return `<section class="card auto-logs-card"><div class="auto-traffic-head"><div><h3>Worker logs</h3><span id="auto-log-count" class="muted small"></span></div></div><div id="auto-logs" class="auto-logs"><div class="muted small">Worker logs appear when the assessment starts.</div></div></section>
   <section class="card auto-tools-card"><div class="auto-traffic-head"><div><h3>Tool runs</h3><span id="auto-term-meta" class="muted small"></span></div></div><div id="auto-term-body" class="auto-term-body"><div class="muted small">No tool runs yet.</div></div></section>`;
+}
+function subagentsPanelMarkup() {
+  return `<section class="card auto-subagents-card">
+    <div class="auto-traffic-head"><div><h3>Subagents</h3><div class="muted small">Background AI workers that verify and report each new finding. Live status updates every second.</div></div><span id="auto-subagent-summary" class="muted small"></span></div>
+    <div id="auto-subagents" class="auto-subagents"><div class="muted small">No subagents yet. New findings spawn verifiers automatically.</div></div></section>`;
+}
+function scopeFormMarkup() {
+  return `<section class="card auto-scope-form">
+        <label for="auto-engagement-url">Bug bounty program URL <span class="muted">(optional)</span></label>
+        <div class="auto-url-row"><input id="auto-engagement-url" placeholder="HackerOne or Bugcrowd engagement URL" autocomplete="url">
+          <button class="btn primary" id="auto-scope-load" type="button">Review targets</button></div>
+        <label for="auto-targets" style="margin-top:14px">Manual targets</label>
+        <textarea id="auto-targets" class="auto-targets" rows="4" placeholder="example.com&#10;api.example.com&#10;https://app.example.com&#10;203.0.113.0/29"></textarea>
+        <div class="auto-target-options">
+          <label class="chk"><input id="auto-expand-subs" type="checkbox"> Discover and assess in-scope subdomains</label>
+          <label class="chk"><input id="auto-allow-private" type="checkbox"> Allow private / lab IP ranges</label>
+        </div>
+        <label for="auto-exclusions" style="margin-top:12px">Excluded hosts or domains <span class="muted">(optional)</span></label>
+        <textarea id="auto-exclusions" class="auto-targets auto-exclusions" rows="2" placeholder="admin.example.com"></textarea>
+        <details class="auto-ident">
+          <summary class="auto-ident-summary">Authenticated testing identities <span class="muted">(optional)</span><span class="auto-ident-count" id="auto-ident-count"></span></summary>
+          <p class="auto-ident-help">Let the agent sign in and crawl behind login on in-scope targets. Session token, cookie, or form login &mdash; used only against authorized targets, and secrets are redacted in evidence.</p>
+          <div id="auto-identities" class="auto-identities"></div>
+          <button class="btn ghost small" id="auto-ident-add" type="button">+ Add identity</button>
+        </details>
+        <details class="auto-ident auto-import">
+          <summary class="auto-ident-summary">Import API spec <span class="muted">(OpenAPI / Postman, optional)</span><span class="auto-ident-count" id="auto-spec-count"></span></summary>
+          <p class="auto-ident-help">Paste an OpenAPI 3 / Swagger 2 or Postman collection (JSON). Declared endpoints seed the crawler so documented routes are tested even when nothing links to them &mdash; only in-scope hosts are used. YAML: export it as JSON first.</p>
+          <textarea id="auto-spec" class="auto-targets" rows="4" placeholder='{ "openapi": "3.0.0", "servers": [...], "paths": { ... } }'></textarea>
+          <input id="auto-spec-base" type="text" placeholder="Base URL override (optional, e.g. https://api.example.com)" autocomplete="off">
+          <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
+          <div id="auto-spec-result" class="auto-spec-result muted small"></div>
+        </details>
+        <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
+      </section>
+      <section class="card auto-scope-review hidden" id="auto-scope-review">
+        <div class="auto-scope-title"><div><h3 id="auto-scope-name"></h3><div class="muted small" id="auto-scope-meta"></div></div><button class="btn run" id="auto-start" type="button" disabled>Start assessment</button></div>
+        <div class="auto-scope-columns"><div><h4>In scope</h4><div id="auto-scope-in"></div></div><div><h4>Out of scope / excluded</h4><div id="auto-scope-out"></div></div></div>
+        <div id="auto-scope-rules" class="auto-scope-rules hidden"></div>
+      </section>`;
+}
+function autoShellMarkup(stored) {
+  return `<div class="auto-shell" id="auto-shell">
+      <header class="auto-min-head"><div><h2>${stored ? `Assessment #${esc(CUR.scan_id)}` : "Autonomous assessment"}</h2><div class="muted small">${stored ? esc((CUR.results || {}).target || "") + " · stored result" : esc(projName(PROJECT))}</div></div>
+        <div style="display:flex;gap:8px;align-items:center"><span id="auto-state-pill" class="auto-state">${stored ? esc((CUR.status || "done").toUpperCase()) : "IDLE"}</span>${stored ? '<button class="btn ghost small" id="auto-new" type="button">New assessment</button>' : ""}</div></header>
+      ${autoSubtabsMarkup()}
+      <div class="auto-subpanels">
+        <section class="auto-subpanel" data-auto-panel="run">
+          ${stored ? "" : scopeFormMarkup()}
+          <section class="card auto-target-card"><h3>Target workers</h3><div id="auto-target-status" class="muted small">Review targets to see the work queue.</div></section>
+          <div class="auto-grid auto-run-grid">
+            <section class="card auto-plan-card"><h3>Assessment plan</h3><ul id="auto-phases" class="auto-phases"></ul><div id="auto-plan-meta" class="muted small"></div><div id="auto-tasks" class="small" style="margin-top:8px"></div></section>
+            <section class="card"><h3>Activity <span class="muted small" id="auto-ev-count"></span></h3><div id="auto-feed" class="auto-feed"><div class="muted small">${stored ? "No agent events recorded." : "Assessment decisions and evidence will appear here."}</div></div></section>
+          </div>
+          <div id="auto-approval-box"></div>
+          ${stored ? "" : '<div class="auto-controls"><button class="btn ghost" id="auto-pause" type="button" disabled>Pause</button><button class="btn ghost" id="auto-resume" type="button" disabled>Resume</button><button class="btn stop" id="auto-stop" type="button" disabled>Cancel</button></div>'}
+        </section>
+        <section class="auto-subpanel hidden" data-auto-panel="findings"><section class="card auto-findings-card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings yet.</div></div></section></section>
+        <section class="auto-subpanel hidden" data-auto-panel="subagents">${subagentsPanelMarkup()}</section>
+        <section class="auto-subpanel hidden" data-auto-panel="traffic">
+          <section class="card auto-traffic-card"><div class="auto-traffic-head"><h3>HTTP traffic</h3><span id="auto-proxy-status" class="muted small">Proxy starts with the assessment.</span></div><div id="auto-traffic" class="auto-traffic muted small">No captured requests yet.</div></section>
+          <section class="card auto-authcrawl-card"><div class="auto-traffic-head"><div><h3>Authenticated crawl</h3><div id="auto-ac-meta" class="muted small">Pages and URLs reached behind login.</div></div></div><div id="auto-authcrawl" class="auto-authcrawl"><div class="muted small">Add testing identities in the scope form to crawl behind login.</div></div></section>
+        </section>
+        <section class="auto-subpanel hidden" data-auto-panel="intel">${intelMarkup()}</section>
+        <section class="auto-subpanel hidden" data-auto-panel="logs">${logsMarkup()}</section>
+        <section class="auto-subpanel hidden" data-auto-panel="reports">${reportsMarkup()}</section>
+      </div>
+    </div>`;
 }
 
 async function loadMethodology(refresh = false) {
@@ -849,66 +1025,18 @@ async function loadAutonomousTab() {
   const mode = stored ? "stored" : "live";
   if (!$("#auto-shell") || el.dataset.mode !== mode) {
     el.dataset.mode = mode;
+    el.innerHTML = autoShellMarkup(stored);
+    bindAutoSubtabs();
+    $("#auto-method-refresh").onclick = () => loadMethodology(true);
     if (stored) {
-      el.innerHTML = `<div class="auto-shell" id="auto-shell">
-        <header class="auto-min-head"><div><h2>Assessment #${esc(CUR.scan_id)}</h2><div class="muted small">${esc((CUR.results || {}).target || "")} · stored result</div></div>
-          <div style="display:flex;gap:8px;align-items:center"><span id="auto-state-pill" class="auto-state">${esc((CUR.status || "done").toUpperCase())}</span><button class="btn ghost small" id="auto-new" type="button">New assessment</button></div></header>
-        <div class="auto-grid auto-grid-simple">
-          <section class="card"><h3>Activity <span class="muted small" id="auto-ev-count"></span></h3><div id="auto-feed" class="auto-feed"><div class="muted small">No agent events recorded.</div></div></section>
-          <section class="card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings.</div></div></section>
-        </div>${assessmentPanelsMarkup()}</div>`;
       $("#auto-new").onclick = () => {
         VIEW = "live"; CUR = null; SCAN_ID = null; el.dataset.mode = "";
         $("#curtarget").textContent = ""; render(); loadAutonomousTab();
       };
-      $("#auto-method-refresh").onclick = () => loadMethodology(true);
       renderAutonomous(autoStatusFromResults(CUR));
       loadMethodology();
       return;
     }
-    el.innerHTML = `<div class="auto-shell" id="auto-shell">
-      <header class="auto-min-head"><div><h2>Autonomous assessment</h2><div class="muted small">${esc(projName(PROJECT))}</div></div><span id="auto-state-pill" class="auto-state">IDLE</span></header>
-      <section class="card auto-scope-form">
-        <label for="auto-engagement-url">Bug bounty program URL <span class="muted">(optional)</span></label>
-        <div class="auto-url-row"><input id="auto-engagement-url" placeholder="HackerOne or Bugcrowd engagement URL" autocomplete="url">
-          <button class="btn primary" id="auto-scope-load" type="button">Review targets</button></div>
-        <label for="auto-targets" style="margin-top:14px">Manual targets</label>
-        <textarea id="auto-targets" class="auto-targets" rows="4" placeholder="example.com&#10;api.example.com&#10;https://app.example.com&#10;203.0.113.0/29"></textarea>
-        <div class="auto-target-options">
-          <label class="chk"><input id="auto-expand-subs" type="checkbox"> Discover and assess in-scope subdomains</label>
-          <label class="chk"><input id="auto-allow-private" type="checkbox"> Allow private / lab IP ranges</label>
-        </div>
-        <label for="auto-exclusions" style="margin-top:12px">Excluded hosts or domains <span class="muted">(optional)</span></label>
-        <textarea id="auto-exclusions" class="auto-targets auto-exclusions" rows="2" placeholder="admin.example.com"></textarea>
-        <details class="auto-ident">
-          <summary class="auto-ident-summary">Authenticated testing identities <span class="muted">(optional)</span><span class="auto-ident-count" id="auto-ident-count"></span></summary>
-          <p class="auto-ident-help">Let the agent sign in and crawl behind login on in-scope targets. Session token, cookie, or form login &mdash; used only against authorized targets, and secrets are redacted in evidence.</p>
-          <div id="auto-identities" class="auto-identities"></div>
-          <button class="btn ghost small" id="auto-ident-add" type="button">+ Add identity</button>
-        </details>
-        <details class="auto-ident auto-import">
-          <summary class="auto-ident-summary">Import API spec <span class="muted">(OpenAPI / Postman, optional)</span><span class="auto-ident-count" id="auto-spec-count"></span></summary>
-          <p class="auto-ident-help">Paste an OpenAPI 3 / Swagger 2 or Postman collection (JSON). Declared endpoints seed the crawler so documented routes are tested even when nothing links to them &mdash; only in-scope hosts are used. YAML: export it as JSON first.</p>
-          <textarea id="auto-spec" class="auto-targets" rows="4" placeholder='{ "openapi": "3.0.0", "servers": [...], "paths": { ... } }'></textarea>
-          <input id="auto-spec-base" type="text" placeholder="Base URL override (optional, e.g. https://api.example.com)" autocomplete="off">
-          <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
-          <div id="auto-spec-result" class="auto-spec-result muted small"></div>
-        </details>
-        <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
-      </section>
-      <section class="card auto-scope-review hidden" id="auto-scope-review">
-        <div class="auto-scope-title"><div><h3 id="auto-scope-name"></h3><div class="muted small" id="auto-scope-meta"></div></div><button class="btn run" id="auto-start" type="button" disabled>Start assessment</button></div>
-        <div class="auto-scope-columns"><div><h4>In scope</h4><div id="auto-scope-in"></div></div><div><h4>Out of scope / excluded</h4><div id="auto-scope-out"></div></div></div>
-        <div id="auto-scope-rules" class="auto-scope-rules hidden"></div>
-      </section>
-      <section class="card auto-target-card"><h3>Target workers</h3><div id="auto-target-status" class="muted small">Review targets to see the work queue.</div></section>
-      <section class="card auto-traffic-card"><div class="auto-traffic-head"><h3>HTTP traffic</h3><span id="auto-proxy-status" class="muted small">Proxy starts with the assessment.</span></div><div id="auto-traffic" class="auto-traffic muted small">No captured requests yet.</div></section>
-      ${assessmentPanelsMarkup()}
-      <div id="auto-approval-box"></div>
-      <div class="auto-controls"><button class="btn ghost" id="auto-pause" type="button" disabled>Pause</button><button class="btn ghost" id="auto-resume" type="button" disabled>Resume</button><button class="btn stop" id="auto-stop" type="button" disabled>Cancel</button></div>
-      <div class="auto-grid auto-grid-simple"><section class="card"><h3>Activity <span class="muted small" id="auto-ev-count"></span></h3><div id="auto-feed" class="auto-feed"><div class="muted small">Assessment decisions and evidence will appear here.</div></div></section>
-      <section class="card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings yet.</div></div></section></div>
-    </div>`;
     $("#auto-scope-load").onclick = previewAutonomousScope;
     ["#auto-engagement-url", "#auto-targets", "#auto-exclusions", "#auto-expand-subs", "#auto-allow-private"].forEach((sel) => {
       const invalidate = () => {
@@ -938,7 +1066,6 @@ async function loadAutonomousTab() {
     $("#auto-spec-parse").onclick = parseApiSpec;
     $("#auto-spec-clear").onclick = clearApiSpec;
     IMPORTED_ENDPOINTS = [];
-    $("#auto-method-refresh").onclick = () => loadMethodology(true);
     $("#auto-pause").onclick = pauseAutonomous;
     $("#auto-resume").onclick = resumeAutonomous;
     $("#auto-stop").onclick = stopAutonomous;
@@ -1245,6 +1372,40 @@ function valSummary(cands) {
   const bl = cands.filter((c) => (c.evidence_package || {}).confirmed_by_baseline).length;
   return `<div class="auto-val-summary"><b>${conf}/${n}</b> confirmed · <b>${bl}</b> baseline-confirmed · <b>${rep}</b> reproduced · <b>${comp}</b> with full evidence</div>`;
 }
+function renderSubagents(items) {
+  const host = $("#auto-subagents");
+  if (!host) return;
+  if (!items.length) {
+    host.innerHTML = '<div class="muted small">No subagents yet. New findings spawn verifiers automatically.</div>';
+    return;
+  }
+  host.innerHTML = items.slice(0, 40).map((a) => {
+    const status = a.status || "queued";
+    const pct = Math.max(0, Math.min(100, Number(a.progress) || 0));
+    const events = (a.events || []).slice(-8).reverse();
+    const available = a.steps?.length || a.summary || a.report || a.impact;
+    return `<div class="sagent-card st-${esc(status)}">
+      <div class="sagent-card-head">
+        <span class="st ${esc(status)}"></span>
+        <b>${esc(a.title || "Finding")}</b>
+        <span class="tag">${esc(a.role_label || a.role || "agent")}</span>
+        ${a.severity ? `<span class="tag sev ${esc(a.severity)}">${esc(a.severity)}</span>` : ""}
+        <span class="sagent-time" style="margin-left:auto">${esc(agentElapsed(a.elapsed))}</span>
+      </div>
+      <div class="sagent-activity">${esc(a.activity || status)}</div>
+      <div class="sagent-track"><i style="transform:scaleX(${pct / 100})"></i></div>
+      <div class="sagent-meta2"><span>${esc(status)}</span><span>${pct}%</span><span>${esc(a.ai_used ? "AI" : "deterministic")}</span>${a.usage?.total_tokens ? `<span>${Number(a.usage.total_tokens).toLocaleString()} tok</span>` : ""}${a.confidence ? `<span>${esc(a.confidence)}</span>` : ""}</div>
+      ${events.length ? `<details class="sagent-log"><summary>Live activity log (${events.length})</summary>${events.map((ev) => `<div><time>${esc(ev.t || "")}</time> ${esc(ev.msg || "")}</div>`).join("")}</details>` : ""}
+      ${available ? `<details class="sagent-brief"><summary>${a.report ? "Draft report" : "Verification brief"}</summary>
+        ${a.summary ? `<p>${esc(a.summary)}</p>` : ""}
+        ${a.steps?.length ? `<ol>${a.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+        ${a.impact ? `<p class="muted small"><b>Impact:</b> ${esc(a.impact)}</p>` : ""}
+        ${a.remediation ? `<p class="muted small"><b>Fix:</b> ${esc(a.remediation)}</p>` : ""}
+        ${a.report ? `<pre class="sagent-report">${esc(a.report)}</pre>` : ""}
+      </details>` : ""}
+    </div>`;
+  }).join("");
+}
 function renderAutonomous(st) {
   if (!$("#auto-shell")) return;
   const state = st.state || st.status || "idle";
@@ -1412,6 +1573,30 @@ function renderAutonomous(st) {
     });
   }
 
+  // Subagents + tab badges
+  const subagents = st.subagents || (st.results || {}).subagents || [];
+  renderSubagents(subagents);
+  const subActive = subagents.filter((a) => a.status === "running" || a.status === "queued").length;
+  if ($("#auto-subagent-summary")) {
+    $("#auto-subagent-summary").textContent = subagents.length
+      ? `${subActive} active · ${subagents.length} total`
+      : "No subagents yet";
+  }
+  const setBadge = (id, value) => {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = value ? String(value) : "";
+    el.hidden = !value;
+  };
+  setBadge("#autotab-findings", cands.length);
+  setBadge("#autotab-subagents", subagents.length ? `${subActive}/${subagents.length}` : "");
+  setBadge("#autotab-logs", logs.length);
+  if (Array.isArray(st.subagents)) {
+    const counts = { queued: 0, running: 0, done: 0, error: 0 };
+    st.subagents.forEach((a) => { const k = a.status || "queued"; counts[k] = (counts[k] || 0) + 1; });
+    renderSidebarSubagents(st.subagents, counts);
+  }
+
   // Bottom: Terminal
   const runs = ((st.results || {}).tool_runs) || [];
   if ($("#auto-term-meta")) $("#auto-term-meta").textContent = `${runs.length} tool run(s)`;
@@ -1461,6 +1646,251 @@ function renderAttackGraph(graph) {
     return `<g class="ag-node k-${esc(node.kind)}" transform="translate(${p.x},${p.y})"><title>${esc(node.label || node.key)} · ${esc((node.evidence || []).join(", "))}</title><circle r="7"/><text x="12" y="4">${esc(label)}</text></g>`;
   }).join("");
   return `<div class="auto-graph-scroll"><svg class="auto-graph-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Evidence-backed attack surface graph">${links}${marks}</svg></div>${allNodes.length > nodes.length ? `<small class="muted small">Showing ${nodes.length} of ${allNodes.length} entities; full graph is in the ZIP export.</small>` : ""}`;
+}
+
+// ------------------------------------------------------------ AI Browser tab
+let BROWSER_POLL = null, BROWSER_LAST = null;
+function stopBrowserPoll() { if (BROWSER_POLL) { clearInterval(BROWSER_POLL); BROWSER_POLL = null; } }
+function randomBrowserPassword() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+  const a = new Uint32Array(20);
+  if (window.crypto?.getRandomValues) crypto.getRandomValues(a);
+  else for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 1e6);
+  return "Btx!" + Array.from(a, (n) => alphabet[n % alphabet.length]).join("");
+}
+function browserShellMarkup() {
+  return `<div class="auto-shell" id="browser-shell">
+    <header class="auto-min-head"><div><h2>AI Browser</h2><div class="muted small">Playwright Chromium · AI-picked safe checks · confirmed findings only</div></div><span id="br-state" class="auto-state">IDLE</span></header>
+    <div class="br-layout">
+      <section class="card br-form-card">
+        <h3>Authorized target</h3>
+        <label for="br-target">Target URL</label>
+        <input id="br-target" type="url" placeholder="https://app.example.com" autocomplete="off" spellcheck="false">
+        <div class="br-grid3">
+          <label>Max pages<input id="br-pages" type="number" min="1" max="60" value="35"></label>
+          <label>Depth<input id="br-depth" type="number" min="0" max="3" value="2"></label>
+          <label>Requests / sec<input id="br-rate" type="number" min="1" max="10" value="3"></label>
+        </div>
+        <details class="auto-ident" open>
+          <summary class="auto-ident-summary">Create a test account <span class="muted">(optional)</span></summary>
+          <p class="auto-ident-help">The agent opens the signup page, fills it, and pauses so you can supply the OTP or email-verification link. The password is used once and never stored.</p>
+          <label class="chk"><input id="br-signup" type="checkbox"> Sign up and crawl authenticated</label>
+          <div class="br-signup-fields">
+            <label>Signup URL <span class="muted">(blank = target root)</span><input id="br-signup-url" type="url" placeholder="https://app.example.com/signup" autocomplete="off"></label>
+            <label>Email<input id="br-email" type="email" value="mrshan@bugcrowdninja.com" autocomplete="off"></label>
+            <label>Password <button class="mini" id="br-genpass" type="button">Generate</button><input id="br-password" type="text" autocomplete="off" spellcheck="false"></label>
+            <label>Username <span class="muted">(optional)</span><input id="br-username" type="text" placeholder="auto from email" autocomplete="off"></label>
+            <label>Display name <span class="muted">(optional)</span><input id="br-name" type="text" value="Alex Tester" autocomplete="off"></label>
+          </div>
+        </details>
+        <details class="auto-ident">
+          <summary class="auto-ident-summary">Use existing login <span class="muted">(optional)</span></summary>
+          <div class="br-signup-fields">
+            <label>Login URL<input id="br-login-url" type="url" placeholder="https://app.example.com/login" autocomplete="off"></label>
+            <label>Username / email<input id="br-login-user" type="text" autocomplete="off"></label>
+            <label>Password<input id="br-login-pass" type="password" autocomplete="off"></label>
+          </div>
+        </details>
+        <details class="auto-ident">
+          <summary class="auto-ident-summary">Existing session <span class="muted">(optional)</span></summary>
+          <div class="br-signup-fields">
+            <label>Bearer token<input id="br-token" type="password" autocomplete="off"></label>
+            <label>Cookie header<input id="br-cookie" type="text" placeholder="SESSION=abc; csrftoken=…" autocomplete="off"></label>
+          </div>
+        </details>
+        <label class="chk br-auth"><input id="br-authorized" type="checkbox"> I am authorized to test this target</label>
+        <div class="br-actions"><button class="btn primary" id="br-start" type="button">Start AI browser assessment</button><button class="btn stop small" id="br-stop" type="button" disabled>Stop</button><button class="btn ghost small" id="br-settings" type="button">AI settings</button></div>
+        <div id="br-msg" class="muted small" role="status">Playwright Chromium is installed. Findings are only reported after a differential probe confirms them.</div>
+      </section>
+
+      <section class="card br-live-card">
+        <div class="br-live-head"><div><h3>Live agent</h3><div id="br-activity" class="muted small">Idle — configure a target and start.</div></div><span id="br-elapsed" class="muted small"></span></div>
+        <div class="br-progress"><i id="br-progress" style="transform:scaleX(0)"></i></div>
+        <div id="br-stats" class="br-stats"></div>
+        <div id="br-ai-note" class="br-ai-note muted small"></div>
+        <div id="br-verify-box" class="br-verify hidden">
+          <b>Email verification required</b>
+          <p id="br-verify-hint" class="muted small">Enter the OTP or paste the verification link.</p>
+          <div class="br-verify-row"><input id="br-verify-input" type="text" placeholder="123456 or https://…/verify?token=…" autocomplete="one-time-code"><button class="btn primary small" id="br-verify-send" type="button">Submit verification</button></div>
+        </div>
+        <div class="br-actions br-live-actions"><button class="btn ghost small" id="br-copy-report" type="button" disabled>Copy report</button><button class="btn ghost small" id="br-download-report" type="button" disabled>Download Markdown</button><button class="btn ghost small" id="br-copy-findings" type="button" disabled>Copy findings JSON</button><button class="btn ghost small" id="br-reset" type="button">New run</button></div>
+        <section class="br-section"><h3>Confirmed findings <span id="br-f-count" class="muted small"></span></h3><div id="br-findings" class="br-findings"><div class="muted small">No confirmed findings yet. Unconfirmed signals are withheld.</div></div></section>
+        <details class="br-section br-discovery"><summary><h3 style="display:inline;font-size:14px">Discovered surface</h3> <span id="br-surface-meta" class="muted small"></span></summary><div id="br-pages" class="br-pages muted small">No crawl yet.</div></details>
+        <details class="br-section br-discovery"><summary><h3 style="display:inline;font-size:14px">Agent log</h3></summary><div id="br-logs" class="auto-logs muted small">No activity yet.</div></details>
+      </section>
+    </div>
+  </div>`;
+}
+async function loadBrowserTab() {
+  const el = $("#tab-browser");
+  if (!el) return;
+  if (!$("#browser-shell")) {
+    el.innerHTML = browserShellMarkup();
+    $("#br-start").onclick = startBrowserAgent;
+    $("#br-stop").onclick = stopBrowserAgent;
+    $("#br-reset").onclick = resetBrowserAgent;
+    $("#br-verify-send").onclick = submitBrowserVerification;
+    $("#br-verify-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitBrowserVerification(); });
+    $("#br-settings").onclick = () => { if (typeof openSettings === "function") openSettings("ai"); };
+    $("#br-genpass").onclick = () => { $("#br-password").value = randomBrowserPassword(); };
+    $("#br-signup").onchange = () => {
+      document.querySelectorAll(".br-signup-fields").forEach((f) => f.classList.toggle("muted", !$("#br-signup").checked));
+    };
+    $("#br-copy-report").onclick = () => {
+      const job = BROWSER_LAST || {};
+      if (job.report_markdown) copyText(job.report_markdown, "Report copied.");
+    };
+    $("#br-download-report").onclick = () => {
+      const job = BROWSER_LAST || {};
+      if (!job.report_markdown) return;
+      downloadText(`ai-browser-${job.id || "report"}.md`, job.report_markdown, "text/markdown");
+    };
+    $("#br-copy-findings").onclick = () => {
+      const job = BROWSER_LAST || {};
+      copyText(JSON.stringify(job.findings || [], null, 2), "Findings JSON copied.");
+    };
+    if (!$("#br-password").value) $("#br-password").value = randomBrowserPassword();
+  }
+  await pollBrowserOnce();
+  stopBrowserPoll();
+  BROWSER_POLL = setInterval(pollBrowserOnce, 1600);
+}
+async function pollBrowserOnce() {
+  let st;
+  try { st = await (await fetch("/api/browser/status")).json(); } catch { return; }
+  const job = st && st.id ? st : null;
+  BROWSER_LAST = job;
+  renderBrowser(job);
+  if (job && ["done", "stopped", "error"].includes(job.status)) stopBrowserPoll();
+}
+function renderBrowser(job) {
+  const state = job ? (job.status || "idle") : "idle";
+  const pill = $("#br-state");
+  if (pill) { pill.textContent = state.replace(/_/g, " ").toUpperCase(); pill.className = `auto-state st-${esc(state)}`; }
+  if ($("#br-activity")) $("#br-activity").textContent = job ? (job.activity || state) : "Idle — configure a target and start.";
+  const pct = job ? Math.max(0, Math.min(100, Number(job.progress) || 0)) : 0;
+  if ($("#br-progress")) $("#br-progress").style.transform = `scaleX(${pct / 100})`;
+  if ($("#br-elapsed")) $("#br-elapsed").textContent = job ? agentElapsed(job.elapsed) : "";
+  const stats = job?.stats || {};
+  if ($("#br-stats")) {
+    $("#br-stats").innerHTML = job ? [
+      ["Pages", stats.pages || 0], ["Requests", stats.requests || 0], ["Forms", stats.forms || 0],
+      ["Checks", stats.checks || 0], ["Confirmed", stats.confirmed || 0],
+      ["Withheld", stats.signals || 0],
+    ].map(([k, v]) => `<span><b>${Number(v).toLocaleString()}</b>${k}</span>`).join("") : "";
+  }
+  const ai = job?.ai || {};
+  if ($("#br-ai-note")) {
+    const notes = (ai.notes || []).map((n) => `<span>${esc(n)}</span>`).join("");
+    $("#br-ai-note").innerHTML = ai.assessment
+      ? `<b>AI test lead:</b> ${esc(ai.assessment)}${notes ? `<div class="br-ai-notes">${notes}</div>` : ""}`
+      : ai.error ? `<b>AI test lead unavailable:</b> ${esc(ai.error)}. Deterministic checks were used.` : "";
+  }
+  const verifying = job && job.status === "awaiting_verification";  $("#br-verify-box")?.classList.toggle("hidden", !verifying);
+  if (verifying && $("#br-verify-hint")) {
+    const v = job.verification || {};
+    const email = job.signup?.email ? ` Verification email: ${job.signup.email}.` : "";
+    const where = v.page_url ? ` Waiting on ${v.page_url}.` : "";
+    $("#br-verify-hint").textContent = (v.hint || "Enter the OTP or paste the verification link.") + email + where;
+  }
+  if ($("#br-stop")) $("#br-stop").disabled = !job || ["done", "stopped", "error", "idle"].includes(job.status);
+  if ($("#br-start")) $("#br-start").disabled = !!job && !["done", "stopped", "error"].includes(job.status);
+  const findings = (job?.findings || []).filter((f) => f.confirmed !== false);
+  if ($("#br-f-count")) $("#br-f-count").textContent = job ? `(${findings.length})` : "";
+  if ($("#br-findings")) {
+    $("#br-findings").innerHTML = findings.length ? findings.map((f) => `
+      <div class="br-finding">
+        <div class="br-finding-head">${sevChip(f.severity || "info")}<b>${esc(f.title)}</b><span class="tag">confirmed</span><span class="tag">${esc(f.category || "")}</span></div>
+        <div class="br-finding-meta">${esc(f.method || "GET")} <code>${esc(f.endpoint || "")}</code>${f.parameter ? ` · param <code>${esc(f.parameter)}</code>` : ""}</div>
+        <div class="br-finding-evidence">${esc(f.evidence || "")}</div>
+        <details class="br-finding-more"><summary>Request, response &amp; reproduction</summary>
+          ${f.request ? `<div class="repro-lbl">Request</div><pre>${esc(f.request)}</pre>` : ""}
+          ${f.response ? `<div class="repro-lbl">Response</div><pre>${esc(f.response)}</pre>` : ""}
+          ${f.baseline ? `<div class="repro-lbl">Baseline</div><div class="repro-baseline">${esc(f.baseline)}</div>` : ""}
+          ${f.reproduction_steps?.length ? `<div class="repro-lbl">Reproduction</div><ol>${f.reproduction_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+          ${f.impact ? `<div class="repro-lbl">Impact</div><p class="muted small">${esc(f.impact)}</p>` : ""}
+          ${f.remediation ? `<div class="repro-lbl">Remediation</div><p class="muted small">${esc(f.remediation)}</p>` : ""}
+        </details>
+      </div>`).join("") : '<div class="muted small">No confirmed findings yet. Unconfirmed signals are withheld.</div>';
+  }
+  const pages = job?.pages || [];
+  const endpoints = job?.endpoints || [];
+  if ($("#br-surface-meta")) $("#br-surface-meta").textContent = job ? `${pages.length} page(s) · ${endpoints.length} request(s)` : "";
+  if ($("#br-pages")) {
+    $("#br-pages").innerHTML = pages.length || endpoints.length ? `
+      ${pages.length ? `<div class="br-subhead">Pages</div>${pages.slice(0, 40).map((p) => `<div class="br-row"><b>${esc(p.title || "(untitled)")}</b><span>${esc(p.url)}</span></div>`).join("")}` : ""}
+      ${endpoints.length ? `<div class="br-subhead">Network</div>${endpoints.slice(0, 60).map((e) => `<div class="br-row"><code>${esc(e.method || "GET")}</code><span>${esc(e.url)}</span><em>${esc(e.status || "")}</em></div>`).join("")}` : ""}` : "No crawl yet.";
+  }
+  if ($("#br-logs")) {
+    const logs = job?.logs || [];
+    $("#br-logs").innerHTML = logs.length ? [...logs].reverse().slice(0, 200).map((l) => `<div class="auto-log"><time>${esc(l.t || "")}</time><span>${esc(l.msg || "")}</span></div>`).join("") : "No activity yet.";
+  }
+  const ready = !!(job && job.report_markdown);
+  ["#br-copy-report", "#br-download-report"].forEach((sel) => { const b = $(sel); if (b) b.disabled = !ready; });
+  const cf = $("#br-copy-findings"); if (cf) cf.disabled = !(job && findings.length);
+}
+async function startBrowserAgent() {
+  const msg = $("#br-msg");
+  if (!$("#br-authorized").checked) { msg.textContent = "Confirm that you are authorized to test this target."; return; }
+  const target = $("#br-target").value.trim();
+  if (!target) { msg.textContent = "Enter the target URL."; return; }
+  const body = {
+    target, project_id: PROJECT || null, authorized: true,
+    max_pages: +$("#br-pages").value || 35,
+    max_depth: +$("#br-depth").value || 2,
+    rate_limit: +$("#br-rate").value || 3,
+    token: $("#br-token").value.trim(),
+    cookie: $("#br-cookie").value.trim(),
+  };
+  if ($("#br-signup").checked) {
+    body.signup = {
+      signup_url: $("#br-signup-url").value.trim(),
+      email: $("#br-email").value.trim(),
+      password: $("#br-password").value,
+      username: $("#br-username").value.trim(),
+      name: $("#br-name").value.trim(),
+    };
+  }
+  if ($("#br-login-url").value.trim()) {
+    body.login = { login_url: $("#br-login-url").value.trim(), username: $("#br-login-user").value.trim(), password: $("#br-login-pass").value };
+  }
+  $("#br-start").disabled = true;
+  msg.textContent = "Starting Chromium and validating scope…";
+  try {
+    const r = await fetch("/api/browser/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) { msg.textContent = j.error || "Could not start the browser agent."; $("#br-start").disabled = false; return; }
+    msg.textContent = "Agent started. Follow the live activity panel.";
+    BROWSER_LAST = j.job || null;
+    renderBrowser(BROWSER_LAST);
+    stopBrowserPoll();
+    BROWSER_POLL = setInterval(pollBrowserOnce, 1600);
+  } catch (e) {
+    msg.textContent = "Failed to reach the app: " + e;
+    $("#br-start").disabled = false;
+  }
+}
+async function submitBrowserVerification() {
+  const value = $("#br-verify-input").value.trim();
+  if (!value) return;
+  const r = await fetch("/api/browser/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#br-msg").textContent = j.error || "Could not submit verification."; return; }
+  $("#br-verify-input").value = "";
+  $("#br-verify-box").classList.add("hidden");
+  $("#br-msg").textContent = "Verification submitted — the agent is resuming.";
+  await pollBrowserOnce();
+}
+async function stopBrowserAgent() {
+  await fetch("/api/browser/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  await pollBrowserOnce();
+}
+function resetBrowserAgent() {
+  stopBrowserPoll();
+  BROWSER_LAST = null;
+  renderBrowser(null);
+  $("#br-msg").textContent = "Ready for a new run.";
+  $("#br-start").disabled = false;
 }
 
 $("#auth-form")?.addEventListener("submit", submitAuth);

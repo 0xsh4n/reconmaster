@@ -59,6 +59,17 @@ docker compose -f docker/docker-compose.yml up -d
 
 The app attempts to start the toolbox in the background. Tools run inside the `reconmaster-tools` container. mitmproxy listens on the toolbox's published port 8080 and sends scope-filtered flow records to the local app using a per-assessment token. This captures Bountrex's own assessment traffic; it is not a browser extension or a general-purpose user traffic proxy.
 
+The toolbox writes a tool-version and readiness snapshot to Docker's log when it starts. Check its state and recent startup/health output with:
+
+```powershell
+docker compose -f docker/docker-compose.yml ps
+docker compose -f docker/docker-compose.yml logs --tail 100
+docker compose -f docker/docker-compose.yml logs --follow
+docker exec reconmaster-tools install-tools.sh check
+```
+
+Docker logs cover container startup and health checks. Scan commands run as `docker exec` processes, so their live stdout, stderr, status, and duration appear in the assessment **Activity** panel and exported scan logs. Docker's local log files are capped at 10 MB per file with three files retained.
+
 The Docker build supports trusted custom CA certificates in [`docker/certs/`](docker/certs/). See [`docker/certs/README.md`](docker/certs/README.md) if a corporate proxy or antivirus re-signs TLS traffic.
 
 ## Configure an engagement
@@ -74,6 +85,16 @@ The Docker build supports trusted custom CA certificates in [`docker/certs/`](do
 
 Settings include the default request rate and timeout, AI provider configuration, appearance, and whether intrusive validation requires approval. API credentials are encrypted at rest. Set `RECONMASTER_SECRET_KEY` to provide the encryption key through the environment, or let Bountrex create `instance/secret.key`. Set `RECONMASTER_DB` to use a different database file.
 
+## AI Browser
+
+**AI Browser** is a separate, single-target workspace. It drives a headless Chromium session with Playwright against one authorized URL, optionally creates a test account with the email you supply, and pauses so you can paste the OTP or verification link. It then crawls the authenticated application, asks the configured AI provider which safe checks are worth running, and treats the model's answer as hypotheses only. A finding appears only after a deterministic differential probe confirms it; everything else is withheld.
+
+- Install the browser once: `venv\Scripts\python.exe -m playwright install chromium`
+- The signup password is used for the run and is never written to the job state or the report.
+- Only GET requests and benign form probes are sent. State-changing routes are skipped.
+- The target must be in scope and you must tick the authorization checkbox.
+- Download the Markdown report from the live panel when the run finishes.
+
 ## Project map
 
 ```text
@@ -82,6 +103,8 @@ recon/autonomous_routes.py     Scope review and assessment controls
 recon/autonomous_coordinator.py Per-target workers and aggregate assessment
 recon/autonomous_engine.py     Scope guard, planning, DAST validation and evidence gate
 recon/authcrawl.py             Test-identity sign-in and authenticated crawl
+recon/browser_agent.py         Playwright crawl, OTP pause, AI check selection, confirmed probes
+recon/browser_routes.py        AI Browser start/status/verify/stop endpoints
 recon/apiimport.py             OpenAPI/Swagger/Postman spec import and endpoint seeding
 recon/sandbox.py               Hardened Docker sandbox for AI-generated scripts
 recon/baseline.py              Differential baseline-vs-probe comparison for validation

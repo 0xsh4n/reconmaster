@@ -44,6 +44,7 @@ from recon import (__version__, accounts, appsettings, exports, findings_store, 
                    pwhash, secretbox, store, tools)
 from recon.ai import DEFAULT_PROVIDER, provider_meta
 from recon.autonomous_routes import register_autonomous_routes
+from recon.browser_routes import register_browser_routes
 from recon.intercept_routes import register_intercept_routes
 from recon.report import build_html_report, build_markdown_report
 from recon.pdf_report import build_pdf_report
@@ -181,6 +182,7 @@ def create_app(port: int = 7878):
         return jsonify(store.list_scans(pid))
 
     register_autonomous_routes(app, lock, state)
+    register_browser_routes(app, lock, state)
     register_intercept_routes(app, state)
 
     # ------------------------------------------------------ assessment reports
