@@ -88,15 +88,38 @@ With no AI key the engine runs only its deterministic surface — the harness
 still prints a valid baseline scorecard (mostly `reachable` bugs; auth- and
 client-side bugs show as honest misses). That is Phase 0 and costs nothing.
 
-To let the reasoning loop run (Phase 1), set:
+To let the reasoning loop run (Phase 1), set a key **and** use the advanced
+profile (the ReAct brain only engages on `advanced_authorized` with a model):
 
 ```powershell
-$env:RECON_EVAL_AI_KEY      = "..."            # required to enable the model
-$env:RECON_EVAL_AI_PROVIDER = "deepseek"       # optional
-$env:RECON_EVAL_AI_MODEL    = "deepseek-chat"  # optional
-$env:RECON_EVAL_AI_BASE_URL = "..."            # optional (OpenRouter etc.)
-python -m eval.harness
+$env:RECON_EVAL_AI_KEY      = "..."                # required to enable the model
+$env:RECON_EVAL_AI_PROVIDER = "deepseek"           # optional (default deepseek)
+$env:RECON_EVAL_AI_MODEL    = "deepseek-reasoner"  # optional
+$env:RECON_EVAL_AI_BASE_URL = "..."                # optional (OpenRouter etc.)
+python -m eval.harness --no-up --profile advanced_authorized --budget 300
 ```
+
+### Phase 1 — the ReAct reasoning brain
+
+With the advanced profile + a model, the engine's `targeted_vuln_testing` phase
+is driven by `recon/react_brain.py`: a bounded **observe → reason → act →
+reflect** loop. The model forms hypotheses over the discovered surface and picks
+one guarded capability call at a time (strict JSON, never shell); validator
+evidence — not the model's say-so — is what turns a hypothesis into a *confirmed*
+candidate. The loop has a step + wall-clock budget, dead-end backtracking, and
+malformed-call self-repair, and every step logs `DECISION` / `ACTION` /
+`OBSERVATION` events. With no key it stays off and the deterministic pipeline is
+the whole assessment.
+
+Prove the loop mechanics offline (no model, no Docker):
+
+```powershell
+python -m eval._brain_selftest
+```
+
+Hermes (Nous) and other OpenRouter models work as drop-in reasoning models via
+`RECON_EVAL_AI_PROVIDER=openrouter` + `RECON_EVAL_AI_MODEL=<slug>`; DeepSeek is
+the default because its strict-JSON adherence is the most reliable.
 
 ## Layout
 

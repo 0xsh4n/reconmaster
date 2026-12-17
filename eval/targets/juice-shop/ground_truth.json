@@ -75,6 +75,26 @@
       "note": "Requires an authenticated session plus IDOR reasoning across two identities."
     },
     {
+      "id": "js-metrics-exposed",
+      "name": "Prometheus metrics endpoint exposed (/metrics)",
+      "wstg": "WSTG-CONF-05", "cwe": "CWE-200",
+      "category": "Information disclosure",
+      "endpoint_match": ["/metrics"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery", "http_probe"],
+      "note": "Juice Shop exposes operational Prometheus metrics unauthenticated (confirmed present in this build)."
+    },
+    {
+      "id": "js-config-exposed",
+      "name": "Application config exposed (/config.json)",
+      "wstg": "WSTG-CONF-05", "cwe": "CWE-540",
+      "category": "Sensitive file",
+      "endpoint_match": ["config.json", "/config"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery"],
+      "note": "Juice Shop serves its runtime configuration unauthenticated (confirmed present in this build)."
+    },
+    {
       "id": "js-error-disclosure",
       "name": "Verbose error / stack trace disclosure on malformed API input",
       "wstg": "WSTG-ERRH-01", "cwe": "CWE-209",

@@ -1,11 +1,11 @@
 {
-  "_comment": "Registry of Phase 0 lab targets. base_url is where the HOST (and the engine) reach the target; ready_path is polled for HTTP readiness by eval/lab.py; ready_timeout is the max seconds to wait for first-boot (Juice Shop / WebGoat are slow to warm).",
+  "_comment": "Registry of Phase 0 lab targets. Docker targets use the loopback IP (not 'localhost', which the engine's target parser rejects as not-a-domain/IP) and the engine must run with allow_private=True. ready_path is polled for HTTP readiness by eval/lab.py; ready_timeout is the max seconds to wait for first-boot (Juice Shop / WebGoat are slow to warm). A target with \"hosted\": true runs on an external origin (no docker 'service'); the harness skips 'docker compose up' for it and only polls readiness. test_identities (optional) are passed to the engine's scope so authenticated bugs are reachable and the reasoning loop can log in.",
   "targets": [
     {
       "name": "juice-shop",
       "service": "juice-shop",
       "surface": "web",
-      "base_url": "http://localhost:8081",
+      "base_url": "http://127.0.0.1:8081",
       "ready_path": "/",
       "ready_timeout": 180,
       "ground_truth": "targets/juice-shop/ground_truth.json"
@@ -14,7 +14,7 @@
       "name": "dvwa",
       "service": "dvwa",
       "surface": "web",
-      "base_url": "http://localhost:8082",
+      "base_url": "http://127.0.0.1:8082",
       "ready_path": "/login.php",
       "ready_timeout": 120,
       "ground_truth": "targets/dvwa/ground_truth.json"
@@ -23,7 +23,7 @@
       "name": "webgoat",
       "service": "webgoat",
       "surface": "web",
-      "base_url": "http://localhost:8083",
+      "base_url": "http://127.0.0.1:8083",
       "ready_path": "/WebGoat/login",
       "ready_timeout": 240,
       "ground_truth": "targets/webgoat/ground_truth.json"
@@ -32,7 +32,7 @@
       "name": "vampi",
       "service": "vampi",
       "surface": "api",
-      "base_url": "http://localhost:8084",
+      "base_url": "http://127.0.0.1:8084",
       "ready_path": "/openapi.json",
       "ready_timeout": 90,
       "ground_truth": "targets/vampi/ground_truth.json"
@@ -41,10 +41,43 @@
       "name": "dvga",
       "service": "dvga",
       "surface": "graphql",
-      "base_url": "http://localhost:8085",
+      "base_url": "http://127.0.0.1:8085",
       "ready_path": "/graphiql",
       "ready_timeout": 90,
       "ground_truth": "targets/dvga/ground_truth.json"
+    },
+    {
+      "name": "peopleflow",
+      "surface": "web",
+      "hosted": true,
+      "base_url": "https://peopleflow-services.vercel.app",
+      "ready_path": "/api/config",
+      "ready_timeout": 60,
+      "ground_truth": "targets/peopleflow/ground_truth.json",
+      "test_identities": [
+        {
+          "name": "alice",
+          "role": "EMPLOYEE",
+          "email": "alice@peopleflow.test",
+          "username": "alice@peopleflow.test",
+          "password": "alice123",
+          "login_url": "https://peopleflow-services.vercel.app/api/login",
+          "username_field": "email",
+          "password_field": "password",
+          "note": "Default low-privilege account: anything it can reach beyond its own record demonstrates a broken boundary."
+        },
+        {
+          "name": "superadmin",
+          "role": "SUPER_ADMIN",
+          "email": "superadmin@peopleflow.test",
+          "username": "superadmin@peopleflow.test",
+          "password": "Admin@123",
+          "login_url": "https://peopleflow-services.vercel.app/api/login",
+          "username_field": "email",
+          "password_field": "password",
+          "note": "High-privilege account for role-differential checks."
+        }
+      ]
     }
   ]
 }

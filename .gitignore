@@ -1,22 +1,61 @@
+# ─────────────────────────────────────────────────────────────────────────
+#  Bountrex / ReconMaster — .gitignore
+#  This is a PUBLIC repo. Secrets, keys, certificates and local databases
+#  must never be committed. Source under recon/, eval/, scripts/, static/,
+#  templates/ and docs/ is tracked; everything generated or local is ignored.
+# ─────────────────────────────────────────────────────────────────────────
+
+# ── Secrets, keys, credentials (NEVER commit) ───────────────────────────────
 .env
-__pycache__/
-*.pyc
-output/
-*.log
+.env.*
+!.env.example
+docker/.env
+instance/                 # holds the generated encryption key (secret.key)
+*.key
+secret.key
+
+# ── TLS / CA certificates dropped in for intercepted builds ──────────────────
+# (corporate proxy / antivirus re-signing). Keep only the folder scaffold.
+*.crt
+*.cer
+*.pem
+docker/certs/*
+!docker/certs/.gitkeep
+!docker/certs/README.md
+
+# ── Local databases & runtime state ─────────────────────────────────────────
 reconmaster.db
 reconmaster.db-wal
 reconmaster.db-shm
-methodology.json
+*.sqlite
+*.sqlite3
+methodology.json          # generated cross-assessment history
+output/
+*.log
 
-# Encryption key for stored API credentials — MUST never be committed (public repo)
-instance/
-*.key
-secret.key
-docker/.env
+# ── Eval lab: isolated DB and generated scorecards (keep the source) ─────────
+eval/.state/
+eval/scorecards/*.json
+!eval/scorecards/.gitkeep
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+
+# ── Virtual environments ─────────────────────────────────────────────────────
 .venv/
 venv/
+env/
+ENV/
 
-# Local test files and generated test artifacts
+# ── Tests & coverage (local only — not part of the shipped product) ──────────
 test/
 tests/
 __tests__/
@@ -32,16 +71,14 @@ coverage/
 htmlcov/
 test-results/
 playwright-report/
+.playwright/
 
-# Local Claude Code skills and project-specific assistant configuration
+# ── Editor / OS / assistant ──────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
 .claude/skills/
 .opencode/
-
-# Root CAs dropped in for TLS-intercepted builds — never commit cert files
-# (this is a public repo). The certs/ folder is kept via .gitkeep + README only.
-*.crt
-*.cer
-*.pem
-docker/certs/*
-!docker/certs/.gitkeep
-!docker/certs/README.md

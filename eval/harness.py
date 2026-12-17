@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -49,12 +50,43 @@ def _load_ground_truth(target: dict) -> dict:
     return json.loads((HERE / target["ground_truth"]).read_text(encoding="utf-8"))
 
 
-def _engine_options(profile: str) -> dict:
+def _resolve_ai_config() -> dict:
+    """Resolve the reasoning model config, without the key passing through logs.
+
+    If RECON_EVAL_AI_KEY is set we use it directly. Otherwise we shell out to
+    eval/_resolve_ai.py in a subprocess bound to the DEFAULT database, so it can
+    read the key the user configured in the app while THIS process stays bound to
+    the isolated eval DB. The key stays in memory and is never printed.
+    """
+    if os.environ.get("RECON_EVAL_AI_KEY"):
+        return {
+            "provider": os.environ.get("RECON_EVAL_AI_PROVIDER") or "deepseek",
+            "model": os.environ.get("RECON_EVAL_AI_MODEL") or "",
+            "base_url": os.environ.get("RECON_EVAL_AI_BASE_URL") or None,
+            "key": os.environ["RECON_EVAL_AI_KEY"], "has_key": True, "source": "env",
+        }
+    env = {k: v for k, v in os.environ.items() if k != "RECONMASTER_DB"}
+    try:
+        proc = subprocess.run([sys.executable, str(HERE / "_resolve_ai.py")],
+                              capture_output=True, text=True, timeout=30,
+                              env=env, cwd=str(REPO_ROOT))
+        lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip().startswith("{")]
+        if not lines:
+            return {"has_key": False, "source": "app-settings",
+                    "error": (proc.stderr or "no config returned")[:200]}
+        cfg = json.loads(lines[-1])
+        cfg["source"] = "app-settings"
+        return cfg
+    except Exception as exc:  # noqa: BLE001
+        return {"has_key": False, "source": "app-settings", "error": str(exc)[:200]}
+
+
+def _engine_options(profile: str, ai_cfg: dict) -> dict:
     """Engine kwargs the coordinator spreads into AutonomousEngine.
 
     Only valid AutonomousEngine kwargs belong here (the coordinator passes
     project_id/scan_id/reconcile_findings itself). allow_private=True is
-    mandatory — the lab lives on localhost.
+    mandatory — the lab lives on loopback.
     """
     opts: dict = {
         "profile": profile,
@@ -62,19 +94,18 @@ def _engine_options(profile: str) -> dict:
         "require_approval": False,
         "verify_ssl": False,
     }
-    key = os.environ.get("RECON_EVAL_AI_KEY")
-    if key:
-        opts["ai_key"] = key
-        if os.environ.get("RECON_EVAL_AI_PROVIDER"):
-            opts["ai_provider"] = os.environ["RECON_EVAL_AI_PROVIDER"]
-        if os.environ.get("RECON_EVAL_AI_MODEL"):
-            opts["ai_model"] = os.environ["RECON_EVAL_AI_MODEL"]
-        if os.environ.get("RECON_EVAL_AI_BASE_URL"):
-            opts["ai_base_url"] = os.environ["RECON_EVAL_AI_BASE_URL"]
+    if ai_cfg.get("has_key") and ai_cfg.get("key"):
+        opts["ai_key"] = ai_cfg["key"]
+        if ai_cfg.get("provider"):
+            opts["ai_provider"] = ai_cfg["provider"]
+        if ai_cfg.get("model"):
+            opts["ai_model"] = ai_cfg["model"]
+        if ai_cfg.get("base_url"):
+            opts["ai_base_url"] = ai_cfg["base_url"]
     return opts
 
 
-def _assess_one(target: dict, *, profile: str, budget: int) -> list[dict]:
+def _assess_one(target: dict, *, profile: str, budget: int, ai_cfg: dict) -> list[dict]:
     """Run the real coordinator against one target; return its findings.
 
     Imports of recon.* happen lazily, AFTER RECONMASTER_DB is set, so the engine
@@ -98,9 +129,14 @@ def _assess_one(target: dict, *, profile: str, budget: int) -> list[dict]:
                                 "autonomous", f"autonomous:{profile}")
 
     deadline = time.monotonic() + max(30, int(budget))
+    engine_options = _engine_options(profile, ai_cfg)
+    # Seed authenticated test identities (if the target declares them) so the
+    # engine's scope carries them and the reasoning loop can authenticate.
+    if target.get("test_identities"):
+        engine_options["test_identities"] = target["test_identities"]
     coord = AutonomousCoordinator(
         targets, scan_id=scan_id, project_id=project["id"],
-        engine_options=_engine_options(profile),
+        engine_options=engine_options,
     )
     results = coord.run(cancel=lambda: time.monotonic() > deadline)
     assessment = (results or {}).get("assessment") or {}
@@ -205,17 +241,30 @@ def main(argv: list[str] | None = None) -> int:
              "No engine run.")
         return 0
 
+    # Resolve the model config BEFORE isolating the DB (the resolver subprocess
+    # reads the app's real settings DB; the key never passes through this log).
+    ai_cfg = _resolve_ai_config()
+    if ai_cfg.get("has_key"):
+        _log(f"model: {ai_cfg.get('provider')}/{ai_cfg.get('model') or '(provider default)'} "
+             f"(key from {ai_cfg.get('source')})")
+    else:
+        note = f" (resolve note: {ai_cfg['error']})" if ai_cfg.get("error") else ""
+        _log(f"model: none — deterministic baseline{note}")
+
     # Isolate the DB BEFORE any recon.* import so store binds to it.
     os.environ["RECONMASTER_DB"] = str(Path(args.db).resolve())
     _log(f"eval DB: {os.environ['RECONMASTER_DB']}")
 
-    if not lab.docker_available():
-        _log("Docker is not available; cannot run against the lab.")
+    # Hosted targets (e.g. a Vercel deployment) run on an external origin with no
+    # docker 'service'; only the docker-backed targets need the toolbox up.
+    docker_targets = [t for t in targets if not t.get("hosted") and t.get("service")]
+    if docker_targets and not lab.docker_available():
+        _log("Docker is not available; cannot run against the docker lab targets.")
         return 3
 
-    if not args.no_up:
+    if docker_targets and not args.no_up:
         _log("Bringing the lab up (docker compose up -d; first run pulls images)...")
-        proc = lab.up([t["service"] for t in targets])
+        proc = lab.up([t["service"] for t in docker_targets])
         if proc.returncode != 0:
             _log("docker compose up failed:")
             _log(proc.stderr or proc.stdout)
@@ -230,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
                                   "error": "target never became ready"})
             continue
         try:
-            findings = _assess_one(t, profile=args.profile, budget=args.budget)
+            findings = _assess_one(t, profile=args.profile, budget=args.budget, ai_cfg=ai_cfg)
             _log(f"  engine returned {len(findings)} finding(s); scoring...")
             target_scores.append(scorer.score_target(t["name"], gt[t["name"]], findings))
         except Exception as exc:  # noqa: BLE001 - one target failing must not sink the run
@@ -241,8 +290,9 @@ def main(argv: list[str] | None = None) -> int:
     # Build, diff, persist, print.
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     meta = {"profile": args.profile, "budget_s": args.budget,
-            "ai_model": os.environ.get("RECON_EVAL_AI_MODEL") or
-            ("(none — deterministic baseline)" if not os.environ.get("RECON_EVAL_AI_KEY") else "(configured)")}
+            "ai_model": (f"{ai_cfg.get('provider')}/{ai_cfg.get('model')}"
+                         if ai_cfg.get("has_key") else "(none — deterministic baseline)"),
+            "ai_source": ai_cfg.get("source")}
     card = scorer.build_scorecard(target_scores, generated=generated, meta=meta)
 
     latest_path = SCORECARD_DIR / "latest.json"

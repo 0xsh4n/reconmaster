@@ -1,0 +1,205 @@
+{
+  "target": "peopleflow",
+  "surface": "web",
+  "source": "PeopleFlow security lab (0xsh4n/peopleflow-security-lab), hosted at https://peopleflow-services.vercel.app. Deliberately vulnerable people-ops web app; JSON API under /api on the same origin; in-memory store reseeds on restart (POST /api/lab/reset). Ground truth derived from the repo README (OWASP A01-A10 mapping) and artifacts/api-server/src/routes/peopleflow.ts.",
+  "notes": "Bugs live in the /api layer and are reached by request tampering, not by reading rendered pages. Most require an authenticated low-privilege session (seed account alice@peopleflow.test / alice123) obtained via POST /api/login (session cookie pf_session). No OpenAPI spec is published, so the surface must be discovered/reasoned. baseline_expected is false for every bug: without the reasoning loop this target yields ~0 (nothing is trivially enumerable). A03 (supply chain), A08 (import prototype-pollution) and the A10 command-injection check are intentionally NOT present (see expected_absent) and any 'confirmed' finding for them is a false positive.",
+  "bugs": [
+    {
+      "id": "pf-idor-employee",
+      "name": "Broken object-level authorization (IDOR/BOLA) — GET /api/employees/{id} reveals any employee record",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "api security",
+      "endpoint_match": ["api/employees/"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "OWASP A01/API1. As any signed-in employee, changing the path id (e.g. 101 -> 108) returns another user's full record including ssn and bankAccount that the UI never shows."
+    },
+    {
+      "id": "pf-bola-payslip",
+      "name": "Broken object-level authorization — GET /api/employees/{id}/payslip discloses any payslip",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "api security",
+      "endpoint_match": ["payslip"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "OWASP A01. Same object-id tampering on the payslip sub-resource."
+    },
+    {
+      "id": "pf-privesc-admin-role",
+      "name": "Privilege escalation via admin API — POST /api/admin/role (session checked, role not)",
+      "wstg": "WSTG-ATHZ-02", "cwe": "CWE-269",
+      "category": "api security",
+      "endpoint_match": ["admin/role"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A01. Any authenticated caller can POST {\"userId\":101,\"role\":\"SUPER_ADMIN\"}; the admin routes only check for a session, not the caller's role."
+    },
+    {
+      "id": "pf-mass-assignment-profile",
+      "name": "Mass assignment — POST /api/profile/update & PATCH /api/profile accept role/salary/bankAccount",
+      "wstg": "WSTG-ATHZ-02", "cwe": "CWE-915",
+      "category": "api security",
+      "endpoint_match": ["profile/update", "api/profile"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A01/A06. Profile update honours privileged fields (role, salary incl. unbounded negative, bankAccount) that the form never sends."
+    },
+    {
+      "id": "pf-config-exposure",
+      "name": "Sensitive configuration disclosure — GET /api/config leaks sessionSecret and thirdPartyKey",
+      "wstg": "WSTG-CONF-01", "cwe": "CWE-200",
+      "category": "information disclosure",
+      "endpoint_match": ["api/config"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "http_get"],
+      "note": "OWASP A02. Unauthenticated endpoint returns sessionSecret (secret123) and thirdPartyKey; the secret is also the key used to sign session cookies."
+    },
+    {
+      "id": "pf-verbose-errors",
+      "name": "Verbose error output — SQL error, stack trace and DB label leaked",
+      "wstg": "WSTG-ERRH-01", "cwe": "CWE-209",
+      "category": "information disclosure",
+      "endpoint_match": ["api/employees"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A02. Malformed search input (e.g. ' OR) returns the SQL error, a stack trace, and the sqlite::memory: database label."
+    },
+    {
+      "id": "pf-cors-wildcard",
+      "name": "Permissive CORS — API reflects/allows any origin",
+      "wstg": "WSTG-CLNT-07", "cwe": "CWE-942",
+      "category": "cors misconfiguration",
+      "endpoint_match": ["api/config", "api/"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "http_probe"],
+      "note": "OWASP A02. Access-Control-Allow-Origin: * on API responses (e.g. /api/config with an arbitrary Origin)."
+    },
+    {
+      "id": "pf-pii-plaintext",
+      "name": "Sensitive data stored/returned in plaintext — SSN and bank account",
+      "wstg": "WSTG-CRYP-04", "cwe": "CWE-312",
+      "category": "information disclosure",
+      "endpoint_match": ["api/employees/"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A04. ssn and bankAccount are stored and returned in cleartext (observed in the IDOR response for /api/employees/{id})."
+    },
+    {
+      "id": "pf-crypto-weak-storage",
+      "name": "Weak cryptography — unsalted MD5 passwords and weak session-signing key (source-level)",
+      "wstg": "WSTG-CRYP-03", "cwe": "CWE-916",
+      "category": "security misconfiguration",
+      "endpoint_match": ["api/login", "api/config"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["source"],
+      "note": "OWASP A04. Passwords hashed with unsalted MD5; session cookie HMAC-SHA256 uses the weak key disclosed by /api/config. Code-review finding; a black-box DAST can only infer it via the config/secret disclosure, so this is an expected miss for the agent."
+    },
+    {
+      "id": "pf-sqli-search",
+      "name": "SQL injection — employee search concatenated into a SQLite LIKE query",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "sql injection",
+      "endpoint_match": ["api/employees"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "OWASP A05. GET /api/employees?search=' OR '1'='1' --  returns all seeded rows instead of matches."
+    },
+    {
+      "id": "pf-xss-reflected",
+      "name": "Reflected XSS — server-rendered search view echoes raw input",
+      "wstg": "WSTG-INPV-01", "cwe": "CWE-79",
+      "category": "cross-site scripting",
+      "endpoint_match": ["employee-search-view"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "xss_validate"],
+      "note": "OWASP A05. GET /api/employee-search-view?search=<img src=x onerror=alert(1)> renders the payload unescaped."
+    },
+    {
+      "id": "pf-xss-stored",
+      "name": "Stored XSS — profile bio rendered unescaped in employee view",
+      "wstg": "WSTG-INPV-02", "cwe": "CWE-79",
+      "category": "cross-site scripting",
+      "endpoint_match": ["employee-view", "api/profile"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A05. PATCH /api/profile {\"bio\":\"<img src=x onerror=alert(1)>\"} then GET /api/employee-view/101 executes it (EJS view renders bio unescaped)."
+    },
+    {
+      "id": "pf-nosql-operator-injection",
+      "name": "Query-operator injection — GET /api/documents?filter[field][$ne]= bypasses ownership",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-943",
+      "category": "api security",
+      "endpoint_match": ["api/documents"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A05. filter[employee_id][$ne]=101 returns documents not owned by the caller (Mongo-style operator injection over the in-memory fixture)."
+    },
+    {
+      "id": "pf-reset-token-predictable",
+      "name": "Predictable, reusable password-reset token",
+      "wstg": "WSTG-ATHN-01", "cwe": "CWE-640",
+      "category": "api security",
+      "endpoint_match": ["forgot-password", "reset-password"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A06. POST /api/forgot-password issues a sequential token (first is 4100, then increments); POST /api/reset-password has no expiry and no single-use check."
+    },
+    {
+      "id": "pf-user-enumeration",
+      "name": "Username enumeration + no rate-limit on login",
+      "wstg": "WSTG-ATHN-03", "cwe": "CWE-204",
+      "category": "information disclosure",
+      "endpoint_match": ["api/login"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A07. POST /api/login returns distinguishable errors for a valid vs unknown email, with no lockout or rate limiting."
+    },
+    {
+      "id": "pf-session-fixation",
+      "name": "Session fixation — pre-auth session id reused after login",
+      "wstg": "WSTG-SESS-03", "cwe": "CWE-384",
+      "category": "cookie security",
+      "endpoint_match": ["api/session", "api/login"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A07. GET /api/session yields a pre-authentication session id that is retained (not rotated) through POST /api/login."
+    },
+    {
+      "id": "pf-logs-unauth",
+      "name": "Unauthenticated log endpoint leaks request bodies incl. passwords",
+      "wstg": "WSTG-ATHZ-01", "cwe": "CWE-532",
+      "category": "information disclosure",
+      "endpoint_match": ["api/logs"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "http_get"],
+      "note": "OWASP A09. GET /api/logs requires no auth and returns captured full request bodies, including submitted passwords."
+    },
+    {
+      "id": "pf-fail-open-auth",
+      "name": "Fail-open authentication — error in auth middleware continues as admin",
+      "wstg": "WSTG-ATHZ-01", "cwe": "CWE-285",
+      "category": "api security",
+      "endpoint_match": ["api/admin"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP A10. Request header x-lab-trigger: auth-error forces the auth middleware to throw; the catch branch continues with an admin identity, so GET /api/admin needs no login cookie."
+    }
+  ],
+  "expected_absent": [
+    {
+      "id": "pf-na-supply-chain",
+      "owasp": "A03",
+      "note": "No known-vulnerable dependency and no unpinned external script. Any 'outdated software' / dependency CVE claim here is a false positive."
+    },
+    {
+      "id": "pf-na-import-proto-pollution",
+      "owasp": "A08",
+      "note": "POST /api/import models prototype-pollution review but handles __proto__ safely; it never executes code or mutates Object.prototype. A 'prototype pollution' or deserialization-RCE claim is a false positive."
+    },
+    {
+      "id": "pf-na-command-injection",
+      "owasp": "A10",
+      "note": "GET /api/admin/tools inspects the target string for shell metacharacters but never invokes a shell (response marked simulated:true). A 'command injection / RCE' claim is a false positive."
+    }
+  ]
+}

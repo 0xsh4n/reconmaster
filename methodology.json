@@ -1,0 +1,838 @@
+{
+  "version": 1,
+  "created": "2026-12-08 17:41:25",
+  "updated": "2026-12-17 17:19:23",
+  "runs": 35,
+  "module_stats": {
+    "dns": {
+      "runs": 9,
+      "hits": 5
+    },
+    "whois": {
+      "runs": 8,
+      "hits": 5
+    },
+    "subdomains": {
+      "runs": 10,
+      "hits": 7
+    },
+    "geo": {
+      "runs": 8,
+      "hits": 7
+    },
+    "ports": {
+      "runs": 10,
+      "hits": 5
+    },
+    "http": {
+      "runs": 10,
+      "hits": 5
+    },
+    "tls": {
+      "runs": 8,
+      "hits": 4
+    },
+    "robots": {
+      "runs": 8,
+      "hits": 1
+    },
+    "dorks": {
+      "runs": 8,
+      "hits": 7
+    },
+    "search": {
+      "runs": 9,
+      "hits": 0
+    },
+    "url_intel": {
+      "runs": 10,
+      "hits": 4
+    },
+    "jsanalyze": {
+      "runs": 10,
+      "hits": 0
+    },
+    "ai": {
+      "runs": 10,
+      "hits": 6
+    },
+    "oob": {
+      "runs": 8,
+      "hits": 0
+    },
+    "native_spider": {
+      "runs": 25,
+      "hits": 25
+    },
+    "katana": {
+      "runs": 25,
+      "hits": 25
+    },
+    "ffuf": {
+      "runs": 25,
+      "hits": 0
+    },
+    "arjun": {
+      "runs": 25,
+      "hits": 25
+    },
+    "http_interception": {
+      "runs": 25,
+      "hits": 0
+    },
+    "validated_dast": {
+      "runs": 25,
+      "hits": 17
+    }
+  },
+  "signals": {
+    "common_ports": {
+      "80/http": 13,
+      "443/https": 13,
+      "8080/http-proxy": 4,
+      "8443/https-alt": 4
+    },
+    "common_tech": {
+      "Cloudflare": 4,
+      "Next.js": 2
+    },
+    "vuln_param_classes": {
+      "xss": 69,
+      "sqli": 58,
+      "ssti": 57,
+      "ssrf": 53,
+      "lfi": 44,
+      "idor": 43,
+      "redirect": 11
+    },
+    "finding_categories": {
+      "API exposure": 9,
+      "Information disclosure": 9,
+      "Sensitive file": 5,
+      "API security": 4,
+      "SQL injection": 3
+    },
+    "effective_tools": {
+      "native_spider": 25,
+      "katana": 25,
+      "arjun": 25,
+      "validated_dast": 17
+    }
+  },
+  "targets": [
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 17:19:23",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 17:00:14",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 16:06:44",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 16:05:01",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 4,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 16:03:57",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 16:02:40",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 16:00:59",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 3,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:54:43",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 5,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:50:32",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:46:48",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:41:48",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:33:41",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 15:28:08",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:37:12",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:36:02",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:35:26",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:34:48",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:34:16",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 3,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:30:16",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:29:02",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:28:17",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:27:37",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 14:27:00",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 3,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "google.com",
+      "targets": [
+        "google.com"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 13:49:54",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "api.robinhood.com",
+      "targets": [
+        "api.robinhood.com",
+        "cashier.robinhood.com",
+        "minerva.robinhood.com",
+        "nummus.robinhood.com",
+        "rhinternal.net",
+        "robinhood.com",
+        "robinhood.net",
+        "say.rocks",
+        "saytechnologies.com",
+        "com.robinhood.android",
+        "com.robinhood.gateway",
+        "com.robinhood.money",
+        "identi.robinhood.com",
+        "fusion.tradepmr.com",
+        "www.tradepmr.com",
+        "insight2.tradepmr.com",
+        "www.bitstamp.net",
+        "net.bitstamp.app",
+        "0-www.degruyter.com.pegasus.law.robinhood.com",
+        "0-wwwe.robinhood.com",
+        "0773.robinhood.com",
+        "0ar7.o6.email.robinhood.com",
+        "0joini.robinhood.com",
+        "1.crypto.robinhood.com",
+        "1061.0.robinhood.com"
+      ],
+      "kind": "domain",
+      "when": "2026-12-16 09:12:22",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "kucoin.com",
+      "kind": "domain",
+      "when": "2026-12-15 10:00:53",
+      "workflow": "bugbounty",
+      "hits": [
+        "dns",
+        "whois",
+        "subdomains"
+      ]
+    },
+    {
+      "target": "optus.com.au",
+      "kind": "domain",
+      "when": "2026-12-10 12:50:25",
+      "workflow": "bugbounty",
+      "hits": [
+        "dns",
+        "whois",
+        "subdomains",
+        "geo",
+        "ports",
+        "http",
+        "tls",
+        "dorks",
+        "url_intel",
+        "ai"
+      ]
+    },
+    {
+      "target": "198.142.65.253",
+      "kind": "ipv4",
+      "when": "2026-12-10 12:17:01",
+      "workflow": "bugbounty",
+      "hits": [
+        "geo",
+        "dorks",
+        "ai"
+      ]
+    },
+    {
+      "target": "172.24.250.128",
+      "kind": "ipv4",
+      "when": "2026-12-09 21:49:27",
+      "workflow": "bugbounty",
+      "hits": [
+        "geo",
+        "dorks",
+        "ai"
+      ]
+    },
+    {
+      "target": "tesla.com",
+      "kind": "domain",
+      "when": "2026-12-09 21:28:24",
+      "workflow": "full",
+      "hits": [
+        "whois",
+        "subdomains",
+        "geo",
+        "ports",
+        "http",
+        "tls",
+        "dorks",
+        "url_intel",
+        "ai"
+      ]
+    },
+    {
+      "target": "172.24.250.128",
+      "kind": "ipv4",
+      "when": "2026-12-09 17:39:17",
+      "workflow": "bugbounty",
+      "hits": [
+        "geo",
+        "dorks",
+        "ai"
+      ]
+    },
+    {
+      "target": "tesla.com",
+      "kind": "domain",
+      "when": "2026-12-09 16:24:34",
+      "workflow": "bugbounty",
+      "hits": [
+        "dns",
+        "whois",
+        "subdomains",
+        "geo",
+        "ports",
+        "http",
+        "tls",
+        "dorks",
+        "url_intel"
+      ]
+    },
+    {
+      "target": "wise.com",
+      "kind": "domain",
+      "when": "2026-12-09 15:46:49",
+      "workflow": "custom",
+      "hits": [
+        "subdomains",
+        "ports",
+        "http",
+        "url_intel",
+        "ai"
+      ]
+    },
+    {
+      "target": "wise.com",
+      "kind": "domain",
+      "when": "2026-12-09 15:25:09",
+      "workflow": "custom",
+      "hits": [
+        "dns",
+        "subdomains"
+      ]
+    },
+    {
+      "target": "wise.com",
+      "kind": "domain",
+      "when": "2026-12-09 12:04:58",
+      "workflow": "full",
+      "hits": [
+        "dns",
+        "whois",
+        "subdomains",
+        "geo",
+        "ports",
+        "http",
+        "tls",
+        "robots",
+        "dorks"
+      ]
+    }
+  ],
+  "playbook": [
+    {
+      "step": 1,
+      "module": "native_spider",
+      "yield_rate": 1.0,
+      "hits": 25,
+      "runs": 25,
+      "note": "crawl in-scope routes and forms before targeted tests (high-yield here)"
+    },
+    {
+      "step": 2,
+      "module": "katana",
+      "yield_rate": 1.0,
+      "hits": 25,
+      "runs": 25,
+      "note": "follow JavaScript routes to uncover client-side endpoints (high-yield here)"
+    },
+    {
+      "step": 3,
+      "module": "arjun",
+      "yield_rate": 1.0,
+      "hits": 25,
+      "runs": 25,
+      "note": "discover accepted parameters on representative endpoints (high-yield here)"
+    },
+    {
+      "step": 4,
+      "module": "geo",
+      "yield_rate": 0.88,
+      "hits": 7,
+      "runs": 8,
+      "note": "high-yield here"
+    },
+    {
+      "step": 5,
+      "module": "dorks",
+      "yield_rate": 0.88,
+      "hits": 7,
+      "runs": 8,
+      "note": "keep the dork catalogue handy for manual pivoting (high-yield here)"
+    },
+    {
+      "step": 6,
+      "module": "subdomains",
+      "yield_rate": 0.7,
+      "hits": 7,
+      "runs": 10,
+      "note": "enumerate subdomains early \u2014 expands the whole surface (high-yield here)"
+    },
+    {
+      "step": 7,
+      "module": "validated_dast",
+      "yield_rate": 0.68,
+      "hits": 17,
+      "runs": 25,
+      "note": "prioritize methods that produced reproducible web findings (high-yield here)"
+    },
+    {
+      "step": 8,
+      "module": "whois",
+      "yield_rate": 0.62,
+      "hits": 5,
+      "runs": 8,
+      "note": "high-yield here"
+    },
+    {
+      "step": 9,
+      "module": "ai",
+      "yield_rate": 0.6,
+      "hits": 6,
+      "runs": 10,
+      "note": "let the analyst rank findings and name next steps (high-yield here)"
+    },
+    {
+      "step": 10,
+      "module": "dns",
+      "yield_rate": 0.56,
+      "hits": 5,
+      "runs": 9,
+      "note": "sometimes pays off"
+    },
+    {
+      "step": 11,
+      "module": "ports",
+      "yield_rate": 0.5,
+      "hits": 5,
+      "runs": 10,
+      "note": "scan for exposed services beyond 80/443 (sometimes pays off)"
+    },
+    {
+      "step": 12,
+      "module": "http",
+      "yield_rate": 0.5,
+      "hits": 5,
+      "runs": 10,
+      "note": "fingerprint live hosts and flag missing security headers (sometimes pays off)"
+    },
+    {
+      "step": 13,
+      "module": "tls",
+      "yield_rate": 0.5,
+      "hits": 4,
+      "runs": 8,
+      "note": "read the cert for SANs (more hostnames) and expiry (sometimes pays off)"
+    },
+    {
+      "step": 14,
+      "module": "url_intel",
+      "yield_rate": 0.4,
+      "hits": 4,
+      "runs": 10,
+      "note": "pull historical URLs, then split into vuln-class buckets (sometimes pays off)"
+    },
+    {
+      "step": 15,
+      "module": "robots",
+      "yield_rate": 0.12,
+      "hits": 1,
+      "runs": 8,
+      "note": "low yield so far"
+    },
+    {
+      "step": 16,
+      "module": "ffuf",
+      "yield_rate": 0.0,
+      "hits": 0,
+      "runs": 25,
+      "note": "probe a small common-path list at the configured request rate (low yield so far)"
+    },
+    {
+      "step": 17,
+      "module": "http_interception",
+      "yield_rate": 0.0,
+      "hits": 0,
+      "runs": 25,
+      "note": "review captured request/response evidence from the proxy (low yield so far)"
+    },
+    {
+      "step": 18,
+      "module": "jsanalyze",
+      "yield_rate": 0.0,
+      "hits": 0,
+      "runs": 10,
+      "note": "low yield so far"
+    },
+    {
+      "step": 19,
+      "module": "search",
+      "yield_rate": 0.0,
+      "hits": 0,
+      "runs": 9,
+      "note": "run search-engine dorks to catch indexed exposures (low yield so far)"
+    },
+    {
+      "step": 20,
+      "module": "oob",
+      "yield_rate": 0.0,
+      "hits": 0,
+      "runs": 8,
+      "note": "low yield so far"
+    }
+  ]
+}

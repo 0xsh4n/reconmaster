@@ -49,6 +49,7 @@ from . import oob as oob_mod
 from . import params as params_mod
 from . import passive as passive_mod
 from . import authcrawl as authcrawl_mod
+from . import react_brain as react_mod
 from . import sandbox as sandbox_mod
 from . import search as search_mod
 from . import spider as spider_mod
@@ -152,6 +153,7 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "nmap_safe": CapabilitySpec("nmap_safe", "active_controlled", False, "Docker nmap standard/service safe scan", docker=True),
     "httpx": CapabilitySpec("httpx", "active_controlled", False, "Docker httpx live HTTP/tech probing", docker=True),
     "http_probe": CapabilitySpec("http_probe", "active_controlled", False, "HTTP/HTTPS header, cookie, CORS, form fingerprint"),
+    "http_get": CapabilitySpec("http_get", "active_controlled", False, "Native scope-checked HTTP request returning the (truncated, redacted) response body — the primitive for inspecting an endpoint's actual response"),
     "tls_inspect": CapabilitySpec("tls_inspect", "active_controlled", False, "TLS certificate, cipher & protocol check"),
     "robots_wellknown": CapabilitySpec("robots_wellknown", "active_controlled", False, "Fetch robots.txt, sitemap, .well-known/security.txt"),
     "content_discovery": CapabilitySpec("content_discovery", "active_controlled", False, "Curated sensitive-file & API doc discovery"),
@@ -760,9 +762,51 @@ class AutonomousExecutor:
     def _cap_httpx(self, args: dict) -> dict:
         return tools_mod.httpx(args.get("targets", [])[:200], rate_limit=self.rate_limit)
 
+    def _cap_http_get(self, args: dict) -> dict:
+        """Scope-checked HTTP request that RETURNS the response body (truncated +
+        redacted), so the reasoning loop can actually inspect what an endpoint
+        returns. Runs natively in the host process, so it reaches loopback/lab
+        targets that Docker-based tools (curl_replay) cannot. Non-destructive by
+        default (GET); other methods are allowed for the agent to exercise API
+        routes it is authorized to test."""
+        url = str(args.get("url") or args.get("target") or "").strip()
+        if not url:
+            raise RuntimeError("http_get requires a 'url'")
+        method = str(args.get("method") or "GET").upper()
+        if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+            method = "GET"
+        headers = {"User-Agent": DEFAULT_UA, "Accept": "*/*"}
+        extra = args.get("headers")
+        if isinstance(extra, dict):
+            headers.update({str(k): str(v) for k, v in extra.items()})
+        data = args.get("body")
+        if isinstance(data, (dict, list)):
+            data = json.dumps(data)
+            headers.setdefault("Content-Type", "application/json")
+        resp = self.session.request(
+            method, url, timeout=self.timeout, verify=self.verify_ssl,
+            allow_redirects=bool(args.get("follow_redirects", True)),
+            headers=headers, data=data if data else None,
+        )
+        text = resp.text or ""
+        return {
+            "url": url, "final_url": str(resp.url), "method": method,
+            "status": resp.status_code,
+            "content_type": resp.headers.get("Content-Type", ""),
+            "bytes": len(resp.content or b""),
+            "headers": {k: v for k, v in list(resp.headers.items())[:25]},
+            "body": validation_mod.redact(text[:4000]),
+            "body_truncated": len(text) > 4000,
+        }
+
     def _cap_http_probe(self, args: dict) -> dict:
-        host = args["host"]
+        host = args.get("host") or ""
         port = args.get("port")
+        # Accept a url without a host (the reasoning loop often supplies only url).
+        if not host and args.get("url"):
+            return {"http": self._probe_exact_url(args["url"])}
+        if not host:
+            raise RuntimeError("http_probe requires a 'host' or 'url'")
         # If a non-standard port is specified, probe http(s)://host:port directly
         if port and int(port) not in (80, 443):
             scheme = "https" if int(port) in (443, 8443) else "http"
@@ -964,8 +1008,13 @@ class AutonomousExecutor:
                 pass
 
     def _cap_url_intel_active(self, args: dict) -> dict:
+        domain = args.get("domain") or args.get("target") or args.get("host") or ""
+        if not domain and args.get("url"):
+            domain = urlparse(args["url"]).netloc or args["url"]
+        if not domain:
+            raise RuntimeError("url_intel_active requires a 'domain' (or url/target/host)")
         return urls_mod.run(
-            args["domain"], do_probe=True, session=self.session,
+            domain, do_probe=True, session=self.session,
             verify=self.verify_ssl, rate_limit=self.rate_limit,
             historical_urls=args.get("historical_urls"),
             historical_source=args.get("historical_source", "gau"),
@@ -1626,6 +1675,7 @@ class AutonomousEngine:
         client_org: str = "",
         classification: str = "CONFIDENTIAL",
         imported_endpoints: list[dict[str, Any]] | None = None,
+        agentic: bool = True,
     ):
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
@@ -1733,6 +1783,9 @@ class AutonomousEngine:
             transport_send=transport_send,
         )
         self.analyst = AutonomousAnalyst(self.analysis_cfg, verify_tls=ai_verify_tls)
+        # Phase 1 — the ReAct reasoning brain drives targeted testing when a model
+        # is configured and the advanced profile is authorized (see _agentic_enabled).
+        self.agentic = bool(agentic)
 
     # ----------------------------------------------------------------- Resume
     @classmethod
@@ -2101,6 +2154,107 @@ class AutonomousEngine:
         else:
             self.memory.record_failure(action.tool_name, test_key, res.get("error", "failed"))
         return res
+
+    # ----------------------------------------------------------------- ReAct brain
+    def _agentic_enabled(self) -> bool:
+        """The reasoning loop runs only with an authorized advanced profile AND a
+        configured planner model. Without a model it stays off and the
+        deterministic pipeline is the whole assessment (Phase 0 baseline)."""
+        return bool(
+            self.agentic
+            and self.profile == "advanced_authorized"
+            and (self.planner_cfg or {}).get("api_key")
+            and not self._is_cancelled()
+        )
+
+    def _build_agentic_context(self) -> dict[str, Any]:
+        """A compact, token-bounded view of the discovered surface for the brain.
+
+        Defensive about shapes: ``results['url_intel']`` is a dict, but
+        ``results['http']`` and ``results['openapi']`` are LISTS (per-host probes
+        and appended OpenAPI specs respectively)."""
+        def _uniq(seq, limit=40):
+            return list(dict.fromkeys([s for s in seq if s]))[:limit]
+
+        res = self.results
+        url_intel = res.get("url_intel") if isinstance(res.get("url_intel"), dict) else {}
+        cats = url_intel.get("categories") if isinstance(url_intel.get("categories"), dict) else {}
+        urls: list[str] = []
+        for bucket in cats.values():
+            for x in (bucket or []):
+                urls.append(x.get("url") if isinstance(x, dict) else x)
+        params = [x.get("url") if isinstance(x, dict) else x
+                  for x in (url_intel.get("parameterized") or []) if x]
+
+        # OpenAPI specs are appended into a list; flatten their routes (the richest
+        # grounding for an API target — method, path, params, auth, sensitivity).
+        api_routes: list[dict] = []
+        for spec in (res.get("openapi") if isinstance(res.get("openapi"), list) else []):
+            if not isinstance(spec, dict):
+                continue
+            for r in (spec.get("routes") or []):
+                if isinstance(r, dict):
+                    api_routes.append({
+                        "method": r.get("method"), "url": r.get("url"),
+                        "params": r.get("params") or [],
+                        "auth_declared": r.get("auth_declared"),
+                        "sensitive": r.get("sensitive"),
+                    })
+
+        tech = server = None
+        for h in (res.get("http") if isinstance(res.get("http"), list) else []):
+            if isinstance(h, dict) and h.get("status"):
+                tech = tech or h.get("technologies") or h.get("tech")
+                hdrs = h.get("headers") if isinstance(h.get("headers"), dict) else {}
+                server = server or hdrs.get("Server") or hdrs.get("server")
+                break
+
+        # Authenticated test identities (authorized lab credentials) so the loop
+        # can log in and exercise access-control / authenticated bugs. These are
+        # the operator-supplied test accounts, not secrets to protect from it.
+        identities = []
+        for ident in (getattr(self.scope, "test_identities", None) or [])[:4]:
+            if not isinstance(ident, dict):
+                continue
+            identities.append({k: ident[k] for k in
+                               ("name", "role", "email", "username", "password",
+                                "login_url", "username_field", "password_field")
+                               if ident.get(k)})
+
+        ctx = {
+            "target": self.target.value,
+            "base_url": self.target.url or f"http://{self.target.value}",
+            "tech": tech, "server": server,
+            "urls": _uniq(urls),
+            "params": _uniq(params),
+            "url_categories": {k: (v[:12] if isinstance(v, list) else v)
+                               for k, v in list(cats.items())[:10]},
+            "openapi_routes": api_routes[:60],
+        }
+        if identities:
+            ctx["test_identities"] = identities
+        return ctx
+
+    def _run_agentic_loop(self) -> None:
+        docker_ready = bool(tools_mod.container_running())
+        available = {
+            name: spec for name, spec in APPROVED_CAPABILITIES.items()
+            if self.scope.is_mode_allowed(spec)[0] and (not spec.docker or docker_ready)
+        }
+        brain = react_mod.ReActBrain(
+            executor=self.executor, memory=self.memory, scope=self.scope,
+            analyst=self.analyst, ai_cfg=self.planner_cfg, emit=self._emit,
+            available_tools=available, verify_tls=self.ai_verify_tls,
+            is_cancelled=self._is_cancelled,
+            phase=AssessmentPhase.TARGETED_VULN_TESTING.value,
+        )
+        summary = brain.run(
+            self._build_agentic_context(),
+            goal=("Identify and, where a validator capability yields hard evidence, "
+                  "prove web/API vulnerabilities on the authorized in-scope target."),
+        )
+        with self._lock:
+            self.results["agentic"] = summary
 
     # ----------------------------------------------------------------- Phase Handlers
     def _run_phase(self, phase: AssessmentPhase) -> None:
@@ -2674,6 +2828,14 @@ class AutonomousEngine:
                                                rationale="Run Docker nuclei template verification"))
                 if nr and nr.get("ok") and nr["data"].get("available"):
                     self.results.setdefault("tools", {})["nuclei"] = nr["data"].get("findings") or []
+
+            # Phase 1 — hand targeted testing to the ReAct reasoning brain, which
+            # observes the surface above and drives validators hypothesis-first.
+            if self._agentic_enabled():
+                try:
+                    self._run_agentic_loop()
+                except Exception as exc:  # noqa: BLE001 - the loop must never sink the phase
+                    self._emit("OBSERVATION", p, f"Agentic loop ended with an error: {exc}")
             return
 
         if phase == AssessmentPhase.EVIDENCE_VALIDATION:

@@ -22,6 +22,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .utils import DEFAULT_UA
+
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = ROOT / "docker" / "docker-compose.yml"
 CONTAINER = "reconmaster-tools"
