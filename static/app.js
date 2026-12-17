@@ -883,6 +883,8 @@ function intelMarkup() {
     <div id="auto-surface" class="auto-surface"><div class="muted small">The surface map builds when the agentic phase runs (advanced profile).</div></div></section>
   <section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked, and why.</div></div></div>
     <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
+  <section class="card auto-wstg-card"><div class="auto-traffic-head"><div><h3>WSTG methodology coverage</h3><div id="auto-wstg-meta" class="muted small">OWASP WSTG cases for the discovered surface: tested, partial, blocked, and why.</div></div><span id="auto-wstg-count" class="muted small"></span></div>
+    <div id="auto-wstg" class="auto-wstg"><div class="muted small">Coverage builds when the agentic phase runs (advanced profile).</div></div></section>
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
   <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
@@ -1349,6 +1351,23 @@ function renderApiSurface(surface) {
   host.innerHTML = exposed + `<div class="surf-list">${rows}</div>` + specNote;
 }
 
+function renderWstgCoverage(wc) {
+  const items = (wc && wc.items) || [];
+  if (!items.length) return '<div class="muted small">Coverage builds when the agentic phase runs (advanced profile).</div>';
+  const c = wc.counts || {};
+  const chips = `<div class="wcov-chips">
+    <span class="wcov-chip cov">${c.covered || 0} tested</span>
+    <span class="wcov-chip par">${c.partial || 0} partial</span>
+    <span class="wcov-chip blk">${c.blocked || 0} blocked</span>
+    <span class="wcov-chip man">${c.manual || 0} manual</span></div>`;
+  const row = (i) => `<div class="wcov-row"><span class="wcov-id">${esc(i.id)}</span><span class="wcov-name">${esc(i.name)}</span>${i.reason ? `<small class="muted">${esc(i.reason)}</small>` : ""}</div>`;
+  const cov = items.filter((i) => i.status === "covered");
+  const blk = items.filter((i) => i.status === "blocked");
+  let body = "";
+  if (cov.length) body += `<div class="wcov-group"><div class="wcov-h">Tested</div>${cov.slice(0, 30).map(row).join("")}</div>`;
+  if (blk.length) body += `<div class="wcov-group"><div class="wcov-h">Blocked — needs a later-phase capability</div>${blk.slice(0, 20).map(row).join("")}</div>`;
+  return chips + body;
+}
 function renderCoverage(cov) {
   const hosts = cov.hosts || [];
   const rows = hosts.map((h) => {
@@ -1474,6 +1493,15 @@ function renderAutonomous(st) {
       : '<div class="muted small">Coverage builds as hosts are assessed.</div>';
   }
   renderApiSurface((st.results || {}).agentic_surface || {});
+  const wc = (st.results || {}).wstg_coverage || {};
+  if ($("#auto-wstg-meta")) {
+    const wcc = wc.counts || {};
+    $("#auto-wstg-meta").textContent = (wc.items && wc.items.length)
+      ? `${wcc.covered || 0}/${wc.total || 0} applicable WSTG cases tested · ${wcc.partial || 0} partial · ${wcc.blocked || 0} blocked · ${wcc.manual || 0} manual`
+      : "OWASP WSTG cases for the discovered surface: tested, partial, blocked, and why.";
+  }
+  if ($("#auto-wstg-count")) $("#auto-wstg-count").textContent = wc.source || "";
+  if ($("#auto-wstg")) $("#auto-wstg").innerHTML = renderWstgCoverage(wc);
   const ac = st.auth_crawl || (st.results || {}).auth_crawl || {};
   if ($("#auto-ac-meta")) {
     $("#auto-ac-meta").textContent = ac.configured

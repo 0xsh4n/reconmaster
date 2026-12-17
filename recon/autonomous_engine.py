@@ -53,6 +53,7 @@ from . import react_brain as react_mod
 from . import sandbox as sandbox_mod
 from . import search as search_mod
 from . import spider as spider_mod
+from . import wstg as wstg_mod
 from . import sqli as sqli_mod
 from . import store
 from . import subagents as subagents_mod
@@ -2314,12 +2315,27 @@ class AutonomousEngine:
             # Endpoints returning 2xx JSON with NO authentication — exposed
             # surface to inspect first (config/log/data leaks live here).
             ctx["unauthenticated_endpoints"] = unauth_routes[:30]
+        # Classify the surface so WSTG grounding can pick the applicable cases.
+        surfaces = ["web"]
+        if (api_routes or discovered_routes or unauth_routes
+                or any("api" in str(k).lower() for k in cats)):
+            surfaces.append("api")
+        _blob = " ".join(str(u) for u in urls[:150]).lower()
+        if "graphql" in _blob or any("graphql" in str(r.get("path", "")).lower()
+                                     for r in api_routes):
+            surfaces.append("graphql")
+        self._wstg_surfaces = surfaces
+        wstg_cases = wstg_mod.retrieval_block(surfaces)
+        if wstg_cases:
+            # OWASP WSTG test cases applicable to this surface — the brain's checklist.
+            ctx["wstg_cases"] = wstg_cases
         # Persist the mapped surface into results so the console and reports can
         # render it (snapshot() mirrors self.results to the UI).
         if discovered_routes or api_routes:
             with self._lock:
                 self.results["agentic_surface"] = {
                     "base_url": base_url,
+                    "surfaces": surfaces,
                     "discovered_api_routes": discovered_routes[:80],
                     "unauthenticated_endpoints": unauth_routes[:40],
                     "openapi_routes": api_routes[:80],
@@ -2346,8 +2362,23 @@ class AutonomousEngine:
             goal=("Identify and, where a validator capability yields hard evidence, "
                   "prove web/API vulnerabilities on the authorized in-scope target."),
         )
+        # WSTG coverage: score the applicable test cases against what the loop
+        # actually exercised (validators run) and found (findings tagged to a
+        # case). Recon ran before the loop, so it is always exercised.
+        exercised = set(summary.get("tools_used") or [])
+        exercised.add("recon")
+        surfaces = getattr(self, "_wstg_surfaces", ["web"])
+        if (self.results.get("agentic_surface") or {}).get("discovered_api_routes"):
+            exercised.add("discover_api_routes")
+        try:
+            found_cats = [c.get("category") for c in self.memory.candidates.values()]
+        except Exception:
+            found_cats = []
+        wstg_cov = wstg_mod.coverage(surfaces, exercised_caps=exercised,
+                                     found_categories=found_cats)
         with self._lock:
             self.results["agentic"] = summary
+            self.results["wstg_coverage"] = wstg_cov
 
     # ----------------------------------------------------------------- Phase Handlers
     def _run_phase(self, phase: AssessmentPhase) -> None:

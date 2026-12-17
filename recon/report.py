@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from . import cvss as cvss_mod
 from . import toolregistry
+from . import wstg as wstg_mod
 from .ai import redact_secret
 
 
@@ -176,6 +177,11 @@ def _enrich_finding(f: dict, idx: int) -> dict[str, Any]:
         "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification"
     )
     fid = f"RM-{idx:03d}"
+    # WSTG/CWE tag: use the finding's own tag, else derive from its category so
+    # every finding is traceable to the methodology (single source: wstg module).
+    _wtag = wstg_mod.tag_for_category(f.get("category")) or {}
+    _wstg_id = f.get("wstg") or _wtag.get("wstg", "")
+    _cwe_list = list(f.get("cwe") or _wtag.get("cwe", []))
     return {
         "id": fid,
         "title": f.get("title") or "Security observation",
@@ -199,6 +205,8 @@ def _enrich_finding(f: dict, idx: int) -> dict[str, Any]:
         "remediation": f.get("remediation") or "Apply vendor/framework hardening guidance and validate remediation.",
         "references": list(f.get("references") or []),
         "cve": f.get("cve"),
+        "wstg": _wstg_id,
+        "cwe": _cwe_list,
         "first_seen": f.get("first_seen") or "",
     }
 
@@ -403,9 +411,14 @@ def _render_finding_html(f: dict[str, Any]) -> str:
         ev_parts.append(f"Response: {f['response_evidence']}")
     ev_block = "<pre class='evpre'>" + html.escape("\n".join(p for p in ev_parts if p)) + "</pre>" if any(ev_parts) else ""
 
+    wstg_cwe = " · ".join(p for p in (
+        f.get("wstg", ""),
+        ", ".join(f"CWE-{c}" for c in f.get("cwe", [])),
+    ) if p)
     rows = [
         ("Finding ID", f["id"]),
         ("Category", f["category"]),
+        ("WSTG / CWE", wstg_cwe),
         ("Severity / CVSS", f"{sev.upper()} ({cvss_txt})"),
         ("CVSS Vector (category baseline; validate against evidence)", f"<code>{html.escape(vec)}</code>" if vec else ""),
         ("Validation Status", f"{f['validation_status']} (confidence: {f['confidence']})"),
@@ -614,6 +627,35 @@ def build_html_report(results: dict) -> str:
             "<table class='data'><thead><tr><th>Endpoint</th><th>Status</th><th>Access</th>"
             f"<th>Content-Type</th></tr></thead><tbody>{rrows}</tbody></table>"
         )
+    wstg_cov = results.get("wstg_coverage") or {}
+    if wstg_cov.get("items"):
+        wc = wstg_cov.get("counts", {})
+        wtotal = wstg_cov.get("total", 0)
+        wcovered = wc.get("covered", 0)
+        _cov_cases = lambda st: [i for i in wstg_cov["items"] if i["status"] == st]
+        chips = (
+            f"<span class='wcov-chip cov'>{wcovered} tested</span>"
+            f"<span class='wcov-chip par'>{wc.get('partial', 0)} partial</span>"
+            f"<span class='wcov-chip blk'>{wc.get('blocked', 0)} blocked</span>"
+            f"<span class='wcov-chip man'>{wc.get('manual', 0)} manual</span>"
+        )
+        covered_html = "".join(
+            f"<li><code>{html.escape(i['id'])}</code> {html.escape(i['name'])}</li>"
+            for i in _cov_cases("covered")[:40])
+        blocked_html = "".join(
+            f"<li><code>{html.escape(i['id'])}</code> {html.escape(i['name'])} "
+            f"<span class='note'>({html.escape(i['reason'])})</span></li>"
+            for i in _cov_cases("blocked")[:30])
+        as_blocks.append(
+            f"<h3>WSTG Methodology Coverage ({wcovered}/{wtotal} applicable cases tested)</h3>"
+            "<p class='note'>OWASP Web Security Testing Guide cases applicable to the discovered "
+            "surface, scored against what the agent actively exercised. Coverage is evidence-based: "
+            "a case counts as tested only when a validator ran or a confirmed finding maps to it.</p>"
+            f"<p class='wcov-chips'>{chips}</p>"
+            + (f"<p class='wcov-h'>Tested</p><ul class='wcov-list'>{covered_html}</ul>" if covered_html else "")
+            + (f"<p class='wcov-h'>Not attempted &mdash; needs a later-phase capability</p>"
+               f"<ul class='wcov-list'>{blocked_html}</ul>" if blocked_html else "")
+        )
     attack_sec = f"<section class='sec'><h2>3. Attack-Surface Overview</h2>{''.join(as_blocks)}</section>" if as_blocks else ""
 
     # 4. Vulnerability Summary
@@ -814,6 +856,16 @@ _REPORT_TMPL = """<!doctype html>
   .sevtag.sev-medium {{ background: #b45309; }}
   .sevtag.sev-low {{ background: #1e3a5f; }}
   .sevtag.sev-info {{ background: #4b5563; }}
+  .wcov-chips {{ margin: 8px 0 4px; }}
+  .wcov-chip {{ display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 11px;
+    font-weight: 600; margin-right: 6px; color: #fff; }}
+  .wcov-chip.cov {{ background: #15803d; }}
+  .wcov-chip.par {{ background: #b45309; }}
+  .wcov-chip.blk {{ background: #6b7280; }}
+  .wcov-chip.man {{ background: #9ca3af; }}
+  .wcov-h {{ font-weight: 700; margin: 10px 0 2px; font-size: 12.5px; }}
+  .wcov-list {{ margin: 2px 0 10px; padding-left: 18px; font-size: 12.5px; }}
+  .wcov-list code {{ background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }}
   .exposed-list {{ margin: 8px 0 14px; padding: 10px 14px 10px 16px; list-style: none;
     border-left: 4px solid #991b1b; background: #fef2f2; }}
   .exposed-list li {{ margin: 3px 0; font-size: 12.5px; }}
@@ -909,6 +961,24 @@ def build_markdown_report(results: dict) -> str:
             out.append(f"| `{_spath(r.get('url'))}` | {r.get('status', '')} | {access} | {r.get('content_type', '') or ''} |")
         out.append("")
 
+    wstg_cov = results.get("wstg_coverage") or {}
+    if wstg_cov.get("items"):
+        wc = wstg_cov.get("counts", {})
+        out.append("## WSTG methodology coverage\n")
+        out.append(
+            f"Of **{wstg_cov.get('total', 0)}** OWASP WSTG cases applicable to the discovered "
+            f"surface, the agent tested **{wc.get('covered', 0)}** (partial {wc.get('partial', 0)}, "
+            f"blocked {wc.get('blocked', 0)}, manual {wc.get('manual', 0)}). A case counts as tested "
+            "only when a validator ran or a confirmed finding maps to it.\n"
+        )
+        _cov = [i for i in wstg_cov["items"] if i["status"] == "covered"]
+        _blk = [i for i in wstg_cov["items"] if i["status"] == "blocked"]
+        if _cov:
+            out.append("**Tested:** " + ", ".join(f"{i['id']} {i['name']}" for i in _cov[:40]) + "\n")
+        if _blk:
+            out.append("**Blocked (needs a later-phase capability):** "
+                       + ", ".join(f"{i['id']} ({i['reason']})" for i in _blk[:20]) + "\n")
+
     all_fs = ctx["vulns"] + ctx["infos"]
     if all_fs:
         out.append("## Findings\n")
@@ -920,6 +990,12 @@ def build_markdown_report(results: dict) -> str:
                 f"**Confidence:** {f['confidence']}",
                 f"**Category:** {f['category']}",
             ]
+            if f.get("wstg") or f.get("cwe"):
+                ref = " · ".join(p for p in (
+                    f.get("wstg", ""),
+                    ", ".join(f"CWE-{c}" for c in f.get("cwe", [])),
+                ) if p)
+                meta.append(f"**WSTG / CWE:** {ref}")
             if f.get("cvss_score") is not None:
                 meta.append(f"**CVSS {f['cvss_version']}:** {f['cvss_score']} (`{f['cvss_vector']}`)")
             if f.get("history_status") and f["history_status"] != "new":

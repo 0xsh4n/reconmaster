@@ -1408,6 +1408,18 @@ table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
 .cov-metrics{display:flex;gap:10px;margin-top:4px;font:500 11px var(--mono);color:var(--muted)}
 .cov-metrics .cov-find{color:var(--accent-2)}
 .cov-reason{margin-top:3px}
+.auto-wstg{display:flex;flex-direction:column;gap:8px}
+.wcov-chips{display:flex;gap:6px;flex-wrap:wrap}
+.wcov-chip{font:700 10px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.wcov-chip.cov{color:var(--green);border-color:rgba(85,201,138,.4);background:rgba(85,201,138,.08)}
+.wcov-chip.par{color:var(--sev-medium);border-color:rgba(223,169,46,.4);background:rgba(223,169,46,.08)}
+.wcov-chip.blk{color:var(--sev-critical);border-color:rgba(229,72,77,.4);background:rgba(229,72,77,.08)}
+.wcov-group{display:flex;flex-direction:column;gap:5px}
+.wcov-h{font-size:11px;font-weight:600;color:var(--muted);margin-top:6px}
+.wcov-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:6px 9px}
+.wcov-id{font:700 11px var(--mono);color:var(--accent-2);white-space:nowrap}
+.wcov-name{font-size:12px;font-weight:500;color:var(--text)}
+.wcov-row small{font:500 11px var(--mono);color:var(--muted)}
 .cov-prio{margin-left:7px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);font:600 10px var(--mono);color:var(--muted);vertical-align:middle}
 .cov-skips{margin-top:5px}
 .cov-skips summary{cursor:pointer;font-size:11px;color:var(--muted)}

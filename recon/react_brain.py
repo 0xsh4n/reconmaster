@@ -41,6 +41,7 @@ from urllib.parse import urlparse
 
 from . import ai as ai_mod
 from . import validation as validation_mod
+from . import wstg as wstg_mod
 
 
 # Tools whose results this module can turn into candidate findings, and the
@@ -82,7 +83,7 @@ REACT_SYSTEM = """You are the reasoning core of an authorized, scope-bound web/A
 You operate STRICTLY inside a deterministic harness: you may only call the tools provided to you, with JSON arguments. You never run shell commands directly and never target anything outside the authorized scope — the harness enforces this and will refuse out-of-scope or disallowed calls.
 
 Work hypothesis-first. Each turn you:
-1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses. The surface may include `discovered_api_routes` (generic-convention endpoints confirmed to exist, with status/type), `unauthenticated_endpoints` (2xx JSON reachable with NO auth), `openapi_routes`, `params` (parameterised URLs) and `test_identities`.
+1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses. The surface may include `discovered_api_routes` (generic-convention endpoints confirmed to exist, with status/type), `unauthenticated_endpoints` (2xx JSON reachable with NO auth), `openapi_routes`, `params` (parameterised URLs), `test_identities`, and `wstg_cases` (the OWASP WSTG test cases that apply to this surface).
 2. Form or update concrete, testable hypotheses (e.g. "param `id` on /users/v1/{id} looks like a BOLA/IDOR").
 3. Choose the SINGLE most informative next tool call to confirm or refute the most promising open hypothesis. Prefer validators that produce hard evidence. Do not repeat a call that already ran with the same arguments, and do not re-try a call the observation marked a dead end.
 4. When a hypothesis is confirmed by tool evidence, report it as a finding.
@@ -93,6 +94,8 @@ Cover the whole surface, not just one bug class — these are all in scope and e
 * **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`.
 * **CORS.** When a response carries `Access-Control-Allow-Origin: *` or reflects the Origin with credentials allowed, record it as a finding (use `cors_validate` when available).
 * **Verbose errors / enumeration.** Send malformed input, wrong methods, and bad credentials. A stack trace, SQL error, framework debug page, or a login/response that differs for valid vs invalid users (user enumeration) is a finding — cite the differing responses.
+
+Work `wstg_cases` as your checklist: it lists the OWASP WSTG test cases (id + name) that apply to this surface. Prefer driving an applicable case you have NOT tested yet over repeating one you already ran, so coverage is systematic. When you report a finding, name the WSTG case it proves in the title or evidence where you can.
 
 If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get`, then reuse the session on later calls (the session cookie persists automatically). Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
 
@@ -287,6 +290,7 @@ class ReActBrain:
         hypotheses: list[dict] = []
         dead_ends: set[str] = set()
         executed: set[str] = set()
+        tools_used: set[str] = set()
         consecutive_dead = 0
         repairs = 0
         note = ""
@@ -395,6 +399,7 @@ class ReActBrain:
             from .autonomous_engine import ToolAction  # local import avoids a cycle at import time
             result = self.executor.execute(ToolAction(tool, args, rationale=rationale))
             executed.add(canon)
+            tools_used.add(tool)
             step += 1
 
             outcome, summary = self._classify_result(result)
@@ -431,6 +436,7 @@ class ReActBrain:
         return {
             "ran": True, "steps": step, "stop_reason": stop_reason,
             "hypotheses": hypotheses, "candidates_added": candidates_added,
+            "tools_used": sorted(tools_used),
             "actions": [self._step_view(s) for s in history],
         }
 
@@ -545,12 +551,14 @@ class ReActBrain:
             backed = bool(ev) and bool(resp)
             confirmed = backed and str(f.get("confidence")) == "confirmed" and len(steps) >= 2 and bool(req)
             cid = self.analyst._cid(cat, endpoint, "")
+            tag = wstg_mod.tag_for_category(cat) or {}
             self.memory.upsert_candidate({
                 "id": cid, "category": cat, "title": f.get("title") or cat,
                 "severity": (f.get("severity") or "high"),
                 "confidence": "confirmed" if confirmed else "needs-validation",
                 "state": "confirmed" if confirmed else "needs_manual_verification",
                 "endpoint": endpoint, "parameter": f.get("parameter", ""),
+                "wstg": tag.get("wstg", ""), "cwe": tag.get("cwe", []),
                 "validation_method": "agentic-exploit-chain",
                 "evidence": validation_mod.redact(str(f.get("evidence") or resp)[:500]),
                 "request_evidence": validation_mod.redact(req[:500]),
@@ -576,6 +584,7 @@ class ReActBrain:
             return False
         confirmed = str(f.get("confidence")) == "confirmed"
         cid = self.analyst._cid(cat, endpoint, "")
+        tag = wstg_mod.tag_for_category(cat) or {}
         self.memory.upsert_candidate({
             "id": cid, "category": cat, "title": f.get("title") or cat,
             "severity": (f.get("severity") or "medium"),
@@ -584,6 +593,7 @@ class ReActBrain:
             "confidence": "needs-validation",
             "state": "needs_manual_verification" if confirmed else "candidate",
             "endpoint": endpoint, "evidence": evidence[:400],
+            "wstg": tag.get("wstg", ""), "cwe": tag.get("cwe", []),
             "why_suspicious": "hypothesis asserted by the reasoning model",
             "source": "agentic-reasoning",
         })
@@ -613,6 +623,9 @@ class ReActBrain:
         if context.get("unauthenticated_endpoints"):
             # 2xx JSON reachable with NO auth — inspect these first.
             out["unauthenticated_endpoints"] = context["unauthenticated_endpoints"][:30]
+        if context.get("wstg_cases"):
+            # OWASP WSTG test cases applicable to this surface — the checklist.
+            out["wstg_cases"] = context["wstg_cases"]
         if context.get("server"):
             out["server"] = context["server"]
         if context.get("test_identities"):

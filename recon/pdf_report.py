@@ -434,6 +434,24 @@ def build_pdf_report(results: dict) -> bytes:
                 srows.append([_spath(r.get("url")), str(r.get("status") or ""), access, str(r.get("content_type") or "")])
             pdf.data_table(["Endpoint", "Status", "Access", "Content-Type"], srows, [0.42, 0.13, 0.19, 0.26])
 
+    _wcov = results.get("wstg_coverage") or {}
+    if _wcov.get("items"):
+        _wc = _wcov.get("counts", {})
+        pdf.subheading(f"WSTG Methodology Coverage "
+                       f"({_wc.get('covered', 0)}/{_wcov.get('total', 0)} applicable cases tested)")
+        pdf.data_table(
+            ["Status", "Count"],
+            [["Tested (validator ran / finding maps to it)", str(_wc.get("covered", 0))],
+             ["Partial (surface touched, not confirmed)", str(_wc.get("partial", 0))],
+             ["Blocked (needs a later-phase capability)", str(_wc.get("blocked", 0))],
+             ["Manual (human analysis)", str(_wc.get("manual", 0))]],
+            [0.72, 0.28],
+        )
+        _covids = [i for i in _wcov["items"] if i["status"] == "covered"][:30]
+        if _covids:
+            pdf.data_table(["Tested case", "Name"],
+                           [[i["id"], i["name"][:58]] for i in _covids], [0.3, 0.7])
+
     # ---- 4. Vulnerability Summary ----
     pdf.section_heading("4. Vulnerability Summary")
     pdf.data_table(
@@ -454,8 +472,13 @@ def build_pdf_report(results: dict) -> bytes:
         pdf.text(MARGIN_L + 66, pdf.y - 13, f"{f['id']} - {f['title']}"[:78], font="F2", size=10.5, color=C_NAVY)
         pdf.y -= 24
         cvss_s = f"CVSS {f['cvss_version']}: {f['cvss_score']} ({f['cvss_vector']})" if f.get("cvss_score") is not None else "N/A"
+        _wstg_cwe = " · ".join(p for p in (
+            f.get("wstg", ""),
+            ", ".join(f"CWE-{c}" for c in f.get("cwe", [])),
+        ) if p)
         pdf.kv_table([
             ("Category", f["category"]),
+            ("WSTG / CWE", _wstg_cwe),
             ("Validation Status", f"{f['validation_status']} (confidence: {f['confidence']})"),
             ("CVSS", cvss_s),
             ("Affected Asset", f["asset"]),

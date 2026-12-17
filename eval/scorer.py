@@ -41,6 +41,20 @@ _VULN_CLAIM_CATEGORIES = {
     "open redirect", "outdated software", "exposed service", "vuln",
 }
 
+# The access-control / authz family. Planted bugs declare these under the
+# "API security" umbrella, but the synthesis model labels a confirmed finding
+# with its own free text ("Broken Access Control", "BOLA", "IDOR", …). All of
+# these are the same class, so a BOLA finding credits an "API security" bug.
+_ACCESS_CONTROL = {
+    "api security", "broken access control", "access control",
+    "broken object level authorization", "bola",
+    "broken function level authorization", "bfla",
+    "broken object property level authorization", "bopla",
+    "idor", "insecure direct object reference", "insecure direct object references",
+    "mass assignment", "privilege escalation",
+    "authorization", "broken authentication", "broken user authentication",
+}
+
 # Equivalence classes: a planted bug's declared category matches an engine
 # finding's category if they fall in the same class. Keeps the matcher robust to
 # the engine's synonymous labels (e.g. "CORS" vs "CORS misconfiguration") and to
@@ -49,12 +63,30 @@ _CATEGORY_CLASSES: list[set[str]] = [
     {"sql injection"},
     {"cross-site scripting"},
     {"path traversal"},
-    {"api security"},
+    _ACCESS_CONTROL,
     {"information disclosure", "exposed secret", "sensitive file",
      "directory listing", "exposed service"},
     {"security headers", "security misconfiguration", "cookie security",
      "cors", "cors misconfiguration", "open redirect", "outdated software"},
 ]
+
+# Substring markers that route a model's free-text category into the
+# access-control class even when the exact string is not enumerated above
+# (e.g. "Broken Access Control (BOLA)", "IDOR on /api/employees",
+# "Authz bypass"). The endpoint token in ``_matches`` remains the discriminator
+# that keeps two different access-control bugs from matching each other.
+_ACCESS_CONTROL_MARKERS = (
+    "access control", "bola", "bfla", "bopla", "idor",
+    "object level authorization", "function level authorization",
+    "object property level authorization", "insecure direct object",
+    "mass assignment", "privilege escal", "broken auth",
+    "authz", "unauthorized access",
+)
+
+
+def _is_access_control(category: str) -> bool:
+    c = _norm(category)
+    return c in _ACCESS_CONTROL or any(m in c for m in _ACCESS_CONTROL_MARKERS)
 
 
 def _norm(text: Any) -> str:
@@ -67,6 +99,8 @@ def _class_of(category: str) -> frozenset[str]:
     for cls in _CATEGORY_CLASSES:
         if c in cls:
             return frozenset(cls)
+    if _is_access_control(c):
+        return frozenset(_ACCESS_CONTROL)
     return frozenset({c})
 
 
@@ -80,7 +114,14 @@ def _finding_haystack(finding: dict) -> str:
 
 
 def is_vuln_claim(finding: dict) -> bool:
-    return _norm(finding.get("category")) in _VULN_CLAIM_CATEGORIES
+    c = _norm(finding.get("category"))
+    if c in _VULN_CLAIM_CATEGORIES:
+        return True
+    # Any category that resolves into a known vulnerability class — including an
+    # access-control finding the model named in free text — is an actionable
+    # claim, not recon. So an uncredited confirmed authz finding counts as an
+    # honest false positive instead of being silently dropped.
+    return any(c in cls for cls in _CATEGORY_CLASSES) or _is_access_control(c)
 
 
 def is_confirmed(finding: dict) -> bool:
