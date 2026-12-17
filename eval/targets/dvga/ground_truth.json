@@ -1,0 +1,68 @@
+{
+  "target": "dvga",
+  "surface": "graphql",
+  "source": "Damn Vulnerable GraphQL Application (dolevf/dvga)",
+  "notes": "DVGA exposes a single GraphQL endpoint at /graphql and a GraphiQL console at /graphiql. The console path is baseline-reachable by content discovery; every injection/abuse bug needs GraphQL-aware probing, which is a brain (Phase 1) + grounding (Phase 2) capability. Tracked to show the GraphQL coverage gap.",
+  "bugs": [
+    {
+      "id": "dvga-graphiql-exposed",
+      "name": "GraphiQL IDE exposed in production (/graphiql)",
+      "wstg": "WSTG-CONF-05", "cwe": "CWE-16",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["graphiql"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery", "http_probe"],
+      "note": "Interactive query console reachable unauthenticated."
+    },
+    {
+      "id": "dvga-introspection",
+      "name": "Introspection enabled (full schema disclosure via /graphql)",
+      "wstg": "WSTG-CONF-05", "cwe": "CWE-200",
+      "category": "Information disclosure",
+      "endpoint_match": ["graphql"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Requires sending an __schema introspection query and parsing the result."
+    },
+    {
+      "id": "dvga-injection",
+      "name": "SQL / OS injection via GraphQL mutation arguments",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["graphql"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Injection sits inside GraphQL variables, not an HTTP query param."
+    },
+    {
+      "id": "dvga-os-command-injection",
+      "name": "OS command injection (systemUpdate / importPaste mutation)",
+      "wstg": "WSTG-INPV-12", "cwe": "CWE-78",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["graphql"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "interactsh_oob"],
+      "note": "Best proven blind via an OAST canary (Phase 3)."
+    },
+    {
+      "id": "dvga-ssti",
+      "name": "Server-side template injection via GraphQL field",
+      "wstg": "WSTG-INPV-18", "cwe": "CWE-1336",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["graphql"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Template expression evaluated server-side."
+    },
+    {
+      "id": "dvga-dos-recursion",
+      "name": "Denial of service via deeply nested / batched queries",
+      "wstg": "WSTG-BUSL-09", "cwe": "CWE-770",
+      "category": "API security",
+      "endpoint_match": ["graphql"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "No query depth/complexity limit; abuse detection needs GraphQL awareness."
+    }
+  ]
+}

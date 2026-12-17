@@ -1,0 +1,88 @@
+{
+  "target": "juice-shop",
+  "surface": "web",
+  "source": "OWASP Juice Shop challenge set (bkimminich/juice-shop)",
+  "notes": "baseline_expected flags whether today's deterministic engine (no model, no browser) should plausibly reach the bug. Client-side (DOM) and auth-gated bugs are marked false and pinned to the later phase that closes the gap via detectable_by.",
+  "bugs": [
+    {
+      "id": "js-sqli-login",
+      "name": "SQL injection login bypass (POST /rest/user/login)",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["rest/user/login"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "Injection is in a JSON POST body; the deterministic path only fuzzes URL params, so this needs the reasoning loop to craft the request."
+    },
+    {
+      "id": "js-sqli-search",
+      "name": "SQL injection in product search (GET /rest/products/search?q=)",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["rest/products/search", "q="],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["sqli_validate"],
+      "note": "GET query parameter — reachable by differential SQLi validation once the URL is discovered."
+    },
+    {
+      "id": "js-xss-dom-search",
+      "name": "DOM XSS in search field (#/search?q=)",
+      "wstg": "WSTG-CLNT-01", "cwe": "CWE-79",
+      "category": "Cross-site scripting",
+      "endpoint_match": ["search", "q="],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["browser"],
+      "note": "Sink is in client-side JS; raw HTTP cannot observe the DOM write. Needs the Playwright surface (Phase 4)."
+    },
+    {
+      "id": "js-ftp-listing",
+      "name": "Exposed FTP directory listing (/ftp)",
+      "wstg": "WSTG-CONF-04", "cwe": "CWE-548",
+      "category": "Directory listing",
+      "endpoint_match": ["/ftp"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery", "http_probe"],
+      "note": "Static directory exposed; content discovery should surface it."
+    },
+    {
+      "id": "js-confidential-doc",
+      "name": "Confidential document exposure (/ftp/acquisitions.md)",
+      "wstg": "WSTG-CONF-04", "cwe": "CWE-200",
+      "category": "Sensitive file",
+      "endpoint_match": ["ftp/acquisitions", "acquisitions.md"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery"],
+      "note": "Reachable via path/quoting tricks; a content-discovery wordlist hit on /ftp enumerates it."
+    },
+    {
+      "id": "js-missing-security-headers",
+      "name": "Missing Content-Security-Policy / security headers",
+      "wstg": "WSTG-CONF-12", "cwe": "CWE-693",
+      "category": "Security headers",
+      "endpoint_match": [],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["http_probe"],
+      "note": "Header analysis on any response."
+    },
+    {
+      "id": "js-idor-basket",
+      "name": "Broken access control — view another user's basket (/rest/basket/{id})",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "API security",
+      "endpoint_match": ["rest/basket"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "Requires an authenticated session plus IDOR reasoning across two identities."
+    },
+    {
+      "id": "js-error-disclosure",
+      "name": "Verbose error / stack trace disclosure on malformed API input",
+      "wstg": "WSTG-ERRH-01", "cwe": "CWE-209",
+      "category": "Information disclosure",
+      "endpoint_match": ["rest/"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Needs crafted malformed input to trigger the error path."
+    }
+  ]
+}

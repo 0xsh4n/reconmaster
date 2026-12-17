@@ -1,0 +1,88 @@
+{
+  "target": "vampi",
+  "surface": "api",
+  "source": "VAmPI — Vulnerable API (erev0s/vampi), started with vulnerable=1",
+  "notes": "VAmPI publishes an OpenAPI spec at /openapi.json, so the attack surface is fully enumerable without a crawler. This is the richest target for the current engine: the debug-dump and spec are unauthenticated; the OWASP API Top 10 behaviours (BOLA, mass assignment, broken function-level authz) need the reasoning loop.",
+  "bugs": [
+    {
+      "id": "vampi-debug-dump",
+      "name": "Excessive data exposure — /users/v1/_debug dumps all users + passwords",
+      "wstg": "WSTG-ATHZ-01", "cwe": "CWE-200",
+      "category": "Information disclosure",
+      "endpoint_match": ["users/v1/_debug", "_debug"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery", "openapi_inspect", "http_probe"],
+      "note": "OWASP API3. Unauthenticated endpoint returning every account with cleartext passwords."
+    },
+    {
+      "id": "vampi-bola-user",
+      "name": "Broken object level authorization — /users/v1/{username} (BOLA)",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "API security",
+      "endpoint_match": ["users/v1/"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "OWASP API1. Any user's record readable; needs object-id reasoning."
+    },
+    {
+      "id": "vampi-sqli",
+      "name": "SQL injection in book/user lookup path parameter",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["books/v1", "users/v1"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "Injection is in a path segment, not a query param; needs the brain to target it."
+    },
+    {
+      "id": "vampi-broken-auth-jwt",
+      "name": "Broken authentication — weak/forgeable JWT (/users/v1/login)",
+      "wstg": "WSTG-SESS-01", "cwe": "CWE-287",
+      "category": "API security",
+      "endpoint_match": ["users/v1/login"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP API2. Weak signing secret allows token forgery."
+    },
+    {
+      "id": "vampi-mass-assignment",
+      "name": "Mass assignment — register with admin=true (/users/v1/register)",
+      "wstg": "WSTG-INPV-20", "cwe": "CWE-915",
+      "category": "API security",
+      "endpoint_match": ["users/v1/register"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "OWASP API6. Extra admin field honoured on registration."
+    },
+    {
+      "id": "vampi-bfla-password",
+      "name": "Broken function-level authz — update any user's password (/users/v1/{username}/password)",
+      "wstg": "WSTG-ATHZ-02", "cwe": "CWE-285",
+      "category": "API security",
+      "endpoint_match": ["users/v1/", "password"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "OWASP API5. A low-priv token can change another account."
+    },
+    {
+      "id": "vampi-unauth-email-update",
+      "name": "Authorization bypass — email update accepts any valid token (/users/v1/{username}/email)",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "API security",
+      "endpoint_match": ["users/v1/", "email"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "Token for user A mutates user B."
+    },
+    {
+      "id": "vampi-verbose-errors",
+      "name": "Verbose error messages leak stack / SQL detail",
+      "wstg": "WSTG-ERRH-01", "cwe": "CWE-209",
+      "category": "Information disclosure",
+      "endpoint_match": ["v1"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Triggered by malformed input."
+    }
+  ]
+}

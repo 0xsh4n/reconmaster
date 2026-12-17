@@ -1,0 +1,67 @@
+# ReconMaster Phase 0 — ground-truth evaluation lab.
+#
+#   up:    docker compose -f eval/docker-compose.yml up -d
+#   down:  docker compose -f eval/docker-compose.yml down
+#   (the harness drives this for you: `python -m eval.harness`)
+#
+# Five known-vulnerable targets with hand-curated ground-truth bug lists
+# (see eval/targets/<name>/ground_truth.json). The host runs the engine and
+# reaches each target on localhost:<published-port>, so the engine must be run
+# with allow_private=True (the harness does this).
+#
+# No compose-level healthchecks: the five images ship different (or no) shell
+# tools, so a baked-in healthcheck would false-fail on some. The harness polls
+# each target's HTTP port for readiness itself (eval/lab.py), which is the
+# authoritative readiness signal.
+name: reconmaster-eval-lab
+
+services:
+  # --- Web ---------------------------------------------------------------- #
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: eval-juice-shop
+    ports:
+      - "8081:3000"
+    restart: unless-stopped
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    container_name: eval-dvwa
+    ports:
+      - "8082:80"
+    restart: unless-stopped
+
+  webgoat:
+    image: webgoat/webgoat:latest
+    container_name: eval-webgoat
+    # WebGoat serves its app under /WebGoat and binds 8080 in-container.
+    environment:
+      - WEBGOAT_HOST=0.0.0.0
+      - WEBWOLF_HOST=0.0.0.0
+      - WEBGOAT_PORT=8080
+    ports:
+      - "8083:8080"
+    restart: unless-stopped
+
+  # --- API ---------------------------------------------------------------- #
+  vampi:
+    image: erev0s/vampi:latest
+    container_name: eval-vampi
+    # vulnerable=1 enables the broken-auth / BOLA / mass-assignment behaviour;
+    # the OpenAPI spec is served at /openapi.json (engine can ingest it).
+    environment:
+      - vulnerable=1
+    ports:
+      - "8084:5000"
+    restart: unless-stopped
+
+  # --- GraphQL ------------------------------------------------------------ #
+  dvga:
+    image: dolevf/dvga:latest
+    container_name: eval-dvga
+    environment:
+      - WEB_HOST=0.0.0.0
+      - WEB_PORT=5013
+    ports:
+      - "8085:5013"
+    restart: unless-stopped

@@ -1,0 +1,50 @@
+{
+  "_comment": "Registry of Phase 0 lab targets. base_url is where the HOST (and the engine) reach the target; ready_path is polled for HTTP readiness by eval/lab.py; ready_timeout is the max seconds to wait for first-boot (Juice Shop / WebGoat are slow to warm).",
+  "targets": [
+    {
+      "name": "juice-shop",
+      "service": "juice-shop",
+      "surface": "web",
+      "base_url": "http://localhost:8081",
+      "ready_path": "/",
+      "ready_timeout": 180,
+      "ground_truth": "targets/juice-shop/ground_truth.json"
+    },
+    {
+      "name": "dvwa",
+      "service": "dvwa",
+      "surface": "web",
+      "base_url": "http://localhost:8082",
+      "ready_path": "/login.php",
+      "ready_timeout": 120,
+      "ground_truth": "targets/dvwa/ground_truth.json"
+    },
+    {
+      "name": "webgoat",
+      "service": "webgoat",
+      "surface": "web",
+      "base_url": "http://localhost:8083",
+      "ready_path": "/WebGoat/login",
+      "ready_timeout": 240,
+      "ground_truth": "targets/webgoat/ground_truth.json"
+    },
+    {
+      "name": "vampi",
+      "service": "vampi",
+      "surface": "api",
+      "base_url": "http://localhost:8084",
+      "ready_path": "/openapi.json",
+      "ready_timeout": 90,
+      "ground_truth": "targets/vampi/ground_truth.json"
+    },
+    {
+      "name": "dvga",
+      "service": "dvga",
+      "surface": "graphql",
+      "base_url": "http://localhost:8085",
+      "ready_path": "/graphiql",
+      "ready_timeout": 90,
+      "ground_truth": "targets/dvga/ground_truth.json"
+    }
+  ]
+}

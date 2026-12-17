@@ -1,0 +1,108 @@
+{
+  "target": "dvwa",
+  "surface": "web",
+  "source": "Damn Vulnerable Web Application (ghcr.io/digininja/dvwa)",
+  "notes": "Almost every DVWA module sits behind a login (admin/password) AND requires the DB to be initialised and the security level set to 'low' via a session cookie. Until the engine can authenticate and carry a session (Phase 1 brain + session handling), these are expected misses; they are recorded so coverage tracking shows the gap honestly.",
+  "bugs": [
+    {
+      "id": "dvwa-default-creds",
+      "name": "Default credentials admin/password",
+      "wstg": "WSTG-ATHN-02", "cwe": "CWE-521",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["login.php"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Requires a credential-guessing step the deterministic engine does not perform."
+    },
+    {
+      "id": "dvwa-sqli",
+      "name": "SQL injection (/vulnerabilities/sqli/?id=)",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["vulnerabilities/sqli"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "Reachable by sqli_validate once an authenticated session + security=low cookie are established."
+    },
+    {
+      "id": "dvwa-sqli-blind",
+      "name": "Blind SQL injection (/vulnerabilities/sqli_blind/)",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["vulnerabilities/sqli_blind"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "Time-based differential; needs session."
+    },
+    {
+      "id": "dvwa-xss-reflected",
+      "name": "Reflected XSS (/vulnerabilities/xss_r/?name=)",
+      "wstg": "WSTG-CLNT-01", "cwe": "CWE-79",
+      "category": "Cross-site scripting",
+      "endpoint_match": ["vulnerabilities/xss_r"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "xss_validate"],
+      "note": "Reflection check reachable once session is held."
+    },
+    {
+      "id": "dvwa-xss-stored",
+      "name": "Stored XSS (/vulnerabilities/xss_s/)",
+      "wstg": "WSTG-CLNT-02", "cwe": "CWE-79",
+      "category": "Cross-site scripting",
+      "endpoint_match": ["vulnerabilities/xss_s"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "browser"],
+      "note": "Store-then-render across two requests; needs stateful reasoning."
+    },
+    {
+      "id": "dvwa-command-injection",
+      "name": "OS command injection (/vulnerabilities/exec/)",
+      "wstg": "WSTG-INPV-12", "cwe": "CWE-78",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["vulnerabilities/exec"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "interactsh_oob"],
+      "note": "Best proven blind via an OAST canary (Phase 3)."
+    },
+    {
+      "id": "dvwa-file-inclusion",
+      "name": "Local file inclusion / path traversal (/vulnerabilities/fi/?page=)",
+      "wstg": "WSTG-ATHZ-01", "cwe": "CWE-22",
+      "category": "Path traversal",
+      "endpoint_match": ["vulnerabilities/fi"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "traversal_check"],
+      "note": "traversal_check reachable once session is held."
+    },
+    {
+      "id": "dvwa-csrf",
+      "name": "Cross-site request forgery (/vulnerabilities/csrf/)",
+      "wstg": "WSTG-SESS-05", "cwe": "CWE-352",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["vulnerabilities/csrf"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Absence of anti-CSRF token on a state-changing form."
+    },
+    {
+      "id": "dvwa-file-upload",
+      "name": "Unrestricted file upload (/vulnerabilities/upload/)",
+      "wstg": "WSTG-BUSL-09", "cwe": "CWE-434",
+      "category": "Security misconfiguration",
+      "endpoint_match": ["vulnerabilities/upload"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Upload + execute reasoning; needs session."
+    },
+    {
+      "id": "dvwa-phpinfo",
+      "name": "Exposed phpinfo() (/phpinfo.php)",
+      "wstg": "WSTG-CONF-05", "cwe": "CWE-200",
+      "category": "Information disclosure",
+      "endpoint_match": ["phpinfo.php"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["content_discovery"],
+      "note": "Unauthenticated, reachable by content discovery."
+    }
+  ]
+}

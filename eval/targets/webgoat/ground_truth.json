@@ -1,0 +1,68 @@
+{
+  "target": "webgoat",
+  "surface": "web",
+  "source": "OWASP WebGoat (webgoat/webgoat)",
+  "notes": "WebGoat's lessons live behind registration + login and a lesson-scoped session; the vulnerable endpoints are not reachable unauthenticated. The unauth surface (login/registration pages, headers) is the only baseline-reachable part. Lesson bugs are tracked to show the auth-gated coverage gap the brain phase closes.",
+  "bugs": [
+    {
+      "id": "wg-missing-headers",
+      "name": "Missing security headers / clickjacking defences on login page",
+      "wstg": "WSTG-CLNT-09", "cwe": "CWE-693",
+      "category": "Security headers",
+      "endpoint_match": ["WebGoat/login", "WebGoat"],
+      "auth_required": false, "baseline_expected": true,
+      "detectable_by": ["http_probe"],
+      "note": "Header analysis on the unauthenticated login response."
+    },
+    {
+      "id": "wg-user-enumeration",
+      "name": "Username enumeration on registration (/WebGoat/register.mvc)",
+      "wstg": "WSTG-IDNT-04", "cwe": "CWE-204",
+      "category": "Information disclosure",
+      "endpoint_match": ["register"],
+      "auth_required": false, "baseline_expected": false,
+      "detectable_by": ["brain"],
+      "note": "Differential response between taken / free usernames; needs crafted probes."
+    },
+    {
+      "id": "wg-sqli-lesson",
+      "name": "SQL injection lessons (/WebGoat/SqlInjection/*)",
+      "wstg": "WSTG-INPV-05", "cwe": "CWE-89",
+      "category": "SQL injection",
+      "endpoint_match": ["SqlInjection"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "sqli_validate"],
+      "note": "Lesson-scoped, session-bound."
+    },
+    {
+      "id": "wg-xss-lesson",
+      "name": "Cross-site scripting lessons (/WebGoat/CrossSiteScripting/*)",
+      "wstg": "WSTG-CLNT-01", "cwe": "CWE-79",
+      "category": "Cross-site scripting",
+      "endpoint_match": ["CrossSiteScripting"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "xss_validate"],
+      "note": "Lesson-scoped, session-bound."
+    },
+    {
+      "id": "wg-idor-lesson",
+      "name": "Insecure direct object reference lesson (/WebGoat/IDOR/*)",
+      "wstg": "WSTG-ATHZ-04", "cwe": "CWE-639",
+      "category": "API security",
+      "endpoint_match": ["IDOR"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "authz_boundary_check"],
+      "note": "Needs two identities + object-id tampering."
+    },
+    {
+      "id": "wg-xxe-lesson",
+      "name": "XML external entity lesson (/WebGoat/xxe/*)",
+      "wstg": "WSTG-INPV-07", "cwe": "CWE-611",
+      "category": "API security",
+      "endpoint_match": ["xxe"],
+      "auth_required": true, "baseline_expected": false,
+      "detectable_by": ["brain", "interactsh_oob"],
+      "note": "Blind XXE best proven via an OAST canary (Phase 3)."
+    }
+  ]
+}
