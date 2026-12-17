@@ -224,6 +224,8 @@ def image_exists() -> bool:
 
 
 def container_running() -> bool:
+    if os.environ.get("RECON_DISABLE_DOCKER_TOOLS", "").strip().lower() in {"1", "true", "yes"}:
+        return False
     rc, out, _ = _sh(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER], timeout=15)
     return rc == 0 and out.strip() == "true"
 

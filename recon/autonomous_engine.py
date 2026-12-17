@@ -61,7 +61,8 @@ from . import urls as urls_mod
 from . import validation as validation_mod
 from .attack_graph import AttackSurfaceGraph
 from .traffic import TrafficRecorder
-from .utils import DEFAULT_UA, Target, dedupe, parse_targets
+from .utils import (DEFAULT_UA, Target, allows_subdomain_expansion, dedupe,
+                    is_shared_hosting_target, parse_targets)
 
 
 # --------------------------------------------------------------------------- #
@@ -270,9 +271,9 @@ class ScopeGuard:
                 self.authorized_ips.add(val)
             elif val:
                 self.authorized_hosts.add(val)
-                if t.registered_domain:
-                    self.authorized_domains.add(t.registered_domain.lower())
-                else:
+                # URLs and supplied subdomains stay exact-host scoped. Only a
+                # bare registrable apex grants its descendants.
+                if allows_subdomain_expansion(t):
                     self.authorized_domains.add(val)
             if t.cidr:
                 try:
@@ -783,13 +784,38 @@ class AutonomousExecutor:
         if isinstance(data, (dict, list)):
             data = json.dumps(data)
             headers.setdefault("Content-Type", "application/json")
+        allowed, reason = self.scope.is_host_in_scope(url)
+        if not allowed:
+            raise RuntimeError(f"http_get blocked out-of-scope URL: {reason}")
+        # requests follows redirects automatically by default. Keep each hop
+        # inside the assessment scope and make the model opt in to following.
+        follow_redirects = args.get("follow_redirects") is True
+        request_method, request_data = method, data if data else None
         resp = self.session.request(
-            method, url, timeout=self.timeout, verify=self.verify_ssl,
-            allow_redirects=bool(args.get("follow_redirects", True)),
-            headers=headers, data=data if data else None,
+            request_method, url, timeout=self.timeout, verify=self.verify_ssl,
+            allow_redirects=False, headers=headers, data=request_data,
         )
+        redirect_blocked = ""
+        if follow_redirects:
+            for _ in range(5):
+                location = resp.headers.get("Location") if resp.is_redirect else None
+                if not location:
+                    break
+                next_url = urljoin(str(resp.url), location)
+                in_scope, why = self.scope.is_host_in_scope(next_url)
+                if not in_scope:
+                    redirect_blocked = f"Blocked out-of-scope redirect: {why}"
+                    break
+                if resp.status_code in (301, 302, 303) and request_method not in ("GET", "HEAD"):
+                    request_method, request_data = "GET", None
+                    headers.pop("Content-Type", None)
+                    headers.pop("Content-Length", None)
+                resp = self.session.request(
+                    request_method, next_url, timeout=self.timeout, verify=self.verify_ssl,
+                    allow_redirects=False, headers=headers, data=request_data,
+                )
         text = resp.text or ""
-        return {
+        result = {
             "url": url, "final_url": str(resp.url), "method": method,
             "status": resp.status_code,
             "content_type": resp.headers.get("Content-Type", ""),
@@ -798,6 +824,9 @@ class AutonomousExecutor:
             "body": validation_mod.redact(text[:4000]),
             "body_truncated": len(text) > 4000,
         }
+        if redirect_blocked:
+            result["redirect_blocked"] = redirect_blocked
+        return result
 
     def _cap_http_probe(self, args: dict) -> dict:
         host = args.get("host") or ""
@@ -864,8 +893,10 @@ class AutonomousExecutor:
         return {"robots": robots, "wellknown": wk}
 
     def _cap_content_discovery(self, args: dict) -> dict:
+        host = (args.get("host") or args.get("url") or args.get("target")
+                or args.get("domain") or self.target.url or self.target.value)
         return content_mod.discover(
-            args["host"], js_files=args.get("js_files"),
+            host, js_files=args.get("js_files"),
             timeout=self.timeout, verify=self.verify_ssl, session=self.session,
         )
 
@@ -2176,15 +2207,32 @@ class AutonomousEngine:
         def _uniq(seq, limit=40):
             return list(dict.fromkeys([s for s in seq if s]))[:limit]
 
+        base_url = self.target.url or f"https://{self.target.value}"
+
+        def _in_scope_url(value: Any) -> str:
+            raw = value.get("url") if isinstance(value, dict) else value
+            raw = str(raw or "").strip()
+            if not raw:
+                return ""
+            absolute = urljoin(base_url.rstrip("/") + "/", raw)
+            return absolute if self.scope.is_host_in_scope(absolute)[0] else ""
+
         res = self.results
         url_intel = res.get("url_intel") if isinstance(res.get("url_intel"), dict) else {}
         cats = url_intel.get("categories") if isinstance(url_intel.get("categories"), dict) else {}
         urls: list[str] = []
         for bucket in cats.values():
             for x in (bucket or []):
-                urls.append(x.get("url") if isinstance(x, dict) else x)
-        params = [x.get("url") if isinstance(x, dict) else x
-                  for x in (url_intel.get("parameterized") or []) if x]
+                urls.append(_in_scope_url(x))
+        params = [_in_scope_url(x) for x in (url_intel.get("parameterized") or []) if x]
+
+        # The native spider is the broadest same-host route source, especially
+        # for SPAs whose JavaScript builds API paths. Keep those routes visible
+        # to the ReAct planner even when URL intel has no category for them.
+        spider = res.get("spider") if isinstance(res.get("spider"), dict) else {}
+        spider_urls = [_in_scope_url(x) for x in (spider.get("urls") or [])]
+        urls.extend(spider_urls)
+        params.extend(u for u in spider_urls if "?" in u)
 
         # OpenAPI specs are appended into a list; flatten their routes (the richest
         # grounding for an API target — method, path, params, auth, sensitivity).
@@ -2200,6 +2248,35 @@ class AutonomousEngine:
                         "auth_declared": r.get("auth_declared"),
                         "sensitive": r.get("sensitive"),
                     })
+
+        # Eager generic API-route discovery. On a bare JSON API (no OpenAPI spec,
+        # no client bundle) the spider sees "root only", so the planner opens
+        # blind and can only guess top-level nouns. Probing stock REST/API
+        # conventions up front puts a real, reachable surface in the FIRST
+        # observation. Generic conventions only — no target-specific routes —
+        # so this grounds discovery without leaking the answer.
+        discovered_routes: list[dict] = []
+        unauth_routes: list[dict] = []
+        if not api_routes:  # skip when an OpenAPI spec already gave the surface
+            try:
+                probe = content_mod.discover_api_routes(
+                    base_url, timeout=self.timeout, verify=self.verify_ssl,
+                    session=self.executor.session,
+                )
+                for r in (probe.get("routes") or []):
+                    u = _in_scope_url(r.get("url"))
+                    if not u:
+                        continue
+                    row = {"url": u, "status": r.get("status"),
+                           "content_type": r.get("content_type"),
+                           "gated": r.get("gated")}
+                    discovered_routes.append(row)
+                    urls.append(u)
+                    if r in (probe.get("unauth") or []):
+                        unauth_routes.append(row)
+            except Exception as exc:  # noqa: BLE001 — discovery is best-effort
+                self._emit("OBSERVATION", AssessmentPhase.TARGETED_VULN_TESTING.value,
+                           f"API-route discovery skipped: {exc}")
 
         tech = server = None
         for h in (res.get("http") if isinstance(res.get("http"), list) else []):
@@ -2223,7 +2300,7 @@ class AutonomousEngine:
 
         ctx = {
             "target": self.target.value,
-            "base_url": self.target.url or f"http://{self.target.value}",
+            "base_url": base_url,
             "tech": tech, "server": server,
             "urls": _uniq(urls),
             "params": _uniq(params),
@@ -2231,6 +2308,22 @@ class AutonomousEngine:
                                for k, v in list(cats.items())[:10]},
             "openapi_routes": api_routes[:60],
         }
+        if discovered_routes:
+            ctx["discovered_api_routes"] = discovered_routes[:60]
+        if unauth_routes:
+            # Endpoints returning 2xx JSON with NO authentication — exposed
+            # surface to inspect first (config/log/data leaks live here).
+            ctx["unauthenticated_endpoints"] = unauth_routes[:30]
+        # Persist the mapped surface into results so the console and reports can
+        # render it (snapshot() mirrors self.results to the UI).
+        if discovered_routes or api_routes:
+            with self._lock:
+                self.results["agentic_surface"] = {
+                    "base_url": base_url,
+                    "discovered_api_routes": discovered_routes[:80],
+                    "unauthenticated_endpoints": unauth_routes[:40],
+                    "openapi_routes": api_routes[:80],
+                }
         if identities:
             ctx["test_identities"] = identities
         return ctx
@@ -2278,14 +2371,16 @@ class AutonomousEngine:
                     ips = [t.value]
                 else:
                     ips = passive_mod.resolve_ips(t.value)
-                self.scope.register_resolved_ips(ips, source_host=t.value)
+                if not t.url and not is_shared_hosting_target(t):
+                    self.scope.register_resolved_ips(ips, source_host=t.value)
                 ips_all.extend(ips)
             ips_all = dedupe(ips_all)
             self.results["resolution"] = {"ips": ips_all, "ptr": {}}
             obs = self.analyst.ingest_dns_and_resolution(self.target, ips_all, None, self.graph, self.memory, self.scope)
-            if self.target.kind == "domain":
-                w = self._run_once(f"whois:{self.target.registered_domain or self.target.value}",
-                                   ToolAction("whois_lookup", {"domain": self.target.registered_domain or self.target.value},
+            if (self.target.kind == "domain" and not self.target.url
+                    and not is_shared_hosting_target(self.target)):
+                w = self._run_once(f"whois:{self.target.value}",
+                                   ToolAction("whois_lookup", {"domain": self.target.value},
                                               rationale="Collect registrar and ownership metadata"))
                 if w and w.get("ok"):
                     self.results["whois"] = w["data"]
@@ -2298,7 +2393,12 @@ class AutonomousEngine:
                 self._emit("DECISION", p, "Target is IP/CIDR; skipping domain subdomain enumeration.",
                            rationale="Subdomain OSINT only applies to domain targets.")
                 return
-            dom = self.target.registered_domain or self.target.value
+            if self.target.value not in self.scope.authorized_domains:
+                self.results["subdomains"] = {"subdomains": [], "provenance": {}}
+                self._emit("DECISION", p, "Skipping subdomain discovery for this exact-host target.",
+                           rationale="Only a bare registrable apex domain authorizes subdomain expansion.")
+                return
+            dom = self.target.value
             subs_all: list[str] = []
             prov: dict[str, list[str]] = {}
             r1 = self._run_once(f"subdomains_osint:{dom}",
@@ -2328,6 +2428,10 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.DNS_INTELLIGENCE:
+            if self.target.url or is_shared_hosting_target(self.target):
+                self._emit("DECISION", p, "Skipping domain-wide DNS intelligence for this URL/hosted tenant.",
+                           rationale="The assessment is limited to the supplied application host.")
+                return
             if self.target.kind == "domain":
                 res = self._run_once(f"dns_records:{self.target.value}",
                                      ToolAction("dns_records", {"host": self.target.value},
@@ -2348,12 +2452,16 @@ class AutonomousEngine:
                 if geo and geo.get("ok"):
                     self.results["asn_geo"] = geo["data"]
             self._run_once(f"dorks:{self.target.value}",
-                           ToolAction("dorks_build", {"scope": self.target.registered_domain or self.target.value,
+                           ToolAction("dorks_build", {"scope": self.target.value,
                                                       "is_ip": self.target.is_ip},
                                       rationale="Build targeted Google dork catalogue"))
             return
 
         if phase == AssessmentPhase.PORT_SERVICE_DISCOV:
+            if self.target.url or is_shared_hosting_target(self.target):
+                self._emit("DECISION", p, "Skipping IP port scans for this URL/hosted tenant.",
+                           rationale="Shared hosting IPs may serve unrelated tenants; test the supplied web host only.")
+                return
             if self.profile == "passive":
                 self._emit("DECISION", p, "Skipping active port scanning in passive mode.",
                            rationale="Passive profile prohibits packets to target.")
@@ -2424,7 +2532,7 @@ class AutonomousEngine:
                 if r and r.get("ok"):
                     http_all.extend((r["data"] or {}).get("http") or [])
 
-            if tools_mod.container_running():
+            if tools_mod.container_running() and not self.target.url and not is_shared_hosting_target(self.target):
                 subs = (self.results.get("subdomains") or {}).get("subdomains") or []
                 hx_targets = subs[:40] or [self.target.value]
                 hx = self._run_once(f"httpx:{self.target.value}",
@@ -2492,10 +2600,13 @@ class AutonomousEngine:
         if phase == AssessmentPhase.URL_ENDPOINT_DISCOV:
             live_ok = [h for h in (self.results.get("http") or []) if not h.get("error") and h.get("status")]
             if self.profile == "passive":
-                if self.target.kind == "domain":
+                if self.target.url or is_shared_hosting_target(self.target):
+                    self._emit("DECISION", p, "Skipping domain-wide historical URL lookup for this URL/hosted tenant.",
+                               rationale="The assessment is limited to the supplied application host.")
+                elif self.target.kind == "domain":
                     ui = self._run_once(f"url_intel_passive:{self.target.value}",
                                         ToolAction("url_intel_passive",
-                                                   {"domain": self.target.registered_domain or self.target.value},
+                                                   {"domain": self.target.value},
                                                    rationale="Gather historical URLs passively without contacting target"))
                     if ui and ui.get("ok"):
                         self.results["url_intel"] = ui["data"]
@@ -2578,7 +2689,7 @@ class AutonomousEngine:
                         discovered_params.append({"url": endpoint, "result": ar["data"]})
                 if discovered_params:
                     self.results.setdefault("tools", {})["arjun"] = discovered_params
-            dom = self.target.registered_domain or self.target.value
+            dom = self.target.value
             ui = self._run_once(f"url_intel_active:{dom}",
                                 ToolAction("url_intel_active", {"domain": dom, "crawl_urls": crawl_urls},
                                            rationale="Categorize discovered URLs into vulnerability test buckets"))

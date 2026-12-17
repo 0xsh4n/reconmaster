@@ -8,4 +8,4 @@ that summarises the attack surface and recommends concrete next steps.
 For authorized security testing only.
 """
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"

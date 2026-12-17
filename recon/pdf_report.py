@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import textwrap
 from typing import Any
+from urllib.parse import urlsplit
 
 from .report import _SEV_ORDER, build_report_context
 
@@ -383,7 +384,10 @@ def build_pdf_report(results: dict) -> bytes:
             pdf.paragraph(f"- {lim}", size=9.0, indent=6)
 
     # ---- 3. Attack-Surface Overview ----
-    if ctx["ips"] or ctx["subdomains"] or ctx["ports_map"] or ctx["http_list"]:
+    _surface = results.get("agentic_surface") or {}
+    _sroutes = _surface.get("discovered_api_routes") or []
+    _sunauth = _surface.get("unauthenticated_endpoints") or []
+    if ctx["ips"] or ctx["subdomains"] or ctx["ports_map"] or ctx["http_list"] or _sroutes:
         pdf.section_heading("3. Attack-Surface Overview")
         pdf.kv_table([
             ("Resolved IPs", ", ".join(ctx["ips"])),
@@ -406,6 +410,29 @@ def build_pdf_report(results: dict) -> bytes:
             ]
             pdf.subheading("HTTP Applications")
             pdf.data_table(["URL", "Status", "Server", "Technologies"], hrows, [0.42, 0.12, 0.20, 0.26])
+        if _sroutes:
+            def _spath(u: Any) -> str:
+                try:
+                    return urlsplit(str(u)).path or str(u)
+                except Exception:
+                    return str(u)
+            if _sunauth:
+                pdf.subheading(f"Unauthenticated API Endpoints ({len(_sunauth)})")
+                pdf.paragraph("Endpoints returning a successful response with no authentication. "
+                              "Review each for sensitive data exposure or missing access control.",
+                              size=9.0)
+                urows = [[_spath(r.get("url")), str(r.get("status") or ""), str(r.get("content_type") or "")]
+                         for r in _sunauth[:30]]
+                pdf.data_table(["Endpoint", "Status", "Content-Type"], urows, [0.52, 0.16, 0.32])
+            pdf.subheading(f"Discovered API Surface ({len(_sroutes)})")
+            srows = []
+            for r in _sroutes[:60]:
+                try:
+                    access = "Auth-gated" if r.get("gated") else ("Open" if int(r.get("status") or 0) < 300 else "Responds")
+                except Exception:
+                    access = "Responds"
+                srows.append([_spath(r.get("url")), str(r.get("status") or ""), access, str(r.get("content_type") or "")])
+            pdf.data_table(["Endpoint", "Status", "Access", "Content-Type"], srows, [0.42, 0.13, 0.19, 0.26])
 
     # ---- 4. Vulnerability Summary ----
     pdf.section_heading("4. Vulnerability Summary")

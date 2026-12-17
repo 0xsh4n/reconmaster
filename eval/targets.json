@@ -78,6 +78,39 @@
           "note": "High-privilege account for role-differential checks."
         }
       ]
+    },
+    {
+      "name": "peopleflow-local",
+      "surface": "web",
+      "hosted": true,
+      "base_url": "http://127.0.0.1:5055",
+      "ready_path": "/api/healthz",
+      "ready_timeout": 20,
+      "ground_truth": "targets/peopleflow/ground_truth.json",
+      "test_identities": [
+        {
+          "name": "alice",
+          "role": "EMPLOYEE",
+          "email": "alice@peopleflow.test",
+          "username": "alice@peopleflow.test",
+          "password": "alice123",
+          "login_url": "http://127.0.0.1:5055/api/login",
+          "username_field": "email",
+          "password_field": "password",
+          "note": "Default low-privilege account: anything it can reach beyond its own record demonstrates a broken boundary."
+        },
+        {
+          "name": "superadmin",
+          "role": "SUPER_ADMIN",
+          "email": "superadmin@peopleflow.test",
+          "username": "superadmin@peopleflow.test",
+          "password": "Admin@123",
+          "login_url": "http://127.0.0.1:5055/api/login",
+          "username_field": "email",
+          "password_field": "password",
+          "note": "High-privilege account for role-differential checks."
+        }
+      ]
     }
   ]
 }

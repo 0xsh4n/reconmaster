@@ -82,12 +82,19 @@ REACT_SYSTEM = """You are the reasoning core of an authorized, scope-bound web/A
 You operate STRICTLY inside a deterministic harness: you may only call the tools provided to you, with JSON arguments. You never run shell commands directly and never target anything outside the authorized scope — the harness enforces this and will refuse out-of-scope or disallowed calls.
 
 Work hypothesis-first. Each turn you:
-1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses.
+1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses. The surface may include `discovered_api_routes` (generic-convention endpoints confirmed to exist, with status/type), `unauthenticated_endpoints` (2xx JSON reachable with NO auth), `openapi_routes`, `params` (parameterised URLs) and `test_identities`.
 2. Form or update concrete, testable hypotheses (e.g. "param `id` on /users/v1/{id} looks like a BOLA/IDOR").
 3. Choose the SINGLE most informative next tool call to confirm or refute the most promising open hypothesis. Prefer validators that produce hard evidence. Do not repeat a call that already ran with the same arguments, and do not re-try a call the observation marked a dead end.
 4. When a hypothesis is confirmed by tool evidence, report it as a finding.
 
-If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get`, then reuse the session on later calls (the session cookie persists automatically). Use a low-privilege account to probe access-control boundaries, and compare against a higher-privilege one where provided.
+Cover the whole surface, not just one bug class — these are all in scope and each is cheap to test:
+* **Exposed/unauth endpoints.** Fetch every `unauthenticated_endpoint` and any `discovered_api_route` with `http_get` BEFORE logging in. A 2xx that returns config, secrets, logs, internal data or a full listing without a session is itself a finding (broken access control / information disclosure). Also retry sensitive routes after logging in to compare.
+* **Injection on parameters.** For any URL with a query parameter or any endpoint that takes a search/filter/id value, call `sqli_validate` (and `xss_validate` for values reflected in a response) with that URL — e.g. `.../search?q=1` or `.../employees?search=x`. Do this even when the parameter is not obviously vulnerable; the validators decide.
+* **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`.
+* **CORS.** When a response carries `Access-Control-Allow-Origin: *` or reflects the Origin with credentials allowed, record it as a finding (use `cors_validate` when available).
+* **Verbose errors / enumeration.** Send malformed input, wrong methods, and bad credentials. A stack trace, SQL error, framework debug page, or a login/response that differs for valid vs invalid users (user enumeration) is a finding — cite the differing responses.
+
+If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get`, then reuse the session on later calls (the session cookie persists automatically). Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
 
 Stop (set "done": true) when: the promising hypotheses are resolved, the remaining surface is out of scope or needs capabilities you lack, or further calls would be redundant. Be decisive and economical — you have a limited step budget.
 
@@ -129,9 +136,9 @@ If you confirmed nothing, return {"findings": []}."""
 
 @dataclass
 class ReActConfig:
-    max_steps: int = 24
+    max_steps: int = 36
     max_repairs: int = 2
-    wall_clock_s: float = 300.0
+    wall_clock_s: float = 600.0
     max_consecutive_dead_ends: int = 4
     history_window: int = 8
     max_tokens: int = 760
@@ -600,6 +607,12 @@ class ReActBrain:
                                      for k, v in list(cats.items())[:8]}
         if context.get("openapi_routes"):
             out["openapi_routes"] = context["openapi_routes"][:50]
+        if context.get("discovered_api_routes"):
+            # Generic-convention routes confirmed to exist (status + type).
+            out["discovered_api_routes"] = context["discovered_api_routes"][:50]
+        if context.get("unauthenticated_endpoints"):
+            # 2xx JSON reachable with NO auth — inspect these first.
+            out["unauthenticated_endpoints"] = context["unauthenticated_endpoints"][:30]
         if context.get("server"):
             out["server"] = context["server"]
         if context.get("test_identities"):
@@ -620,6 +633,13 @@ class ReActBrain:
             out["body"] = validation_mod.redact(str(body)[:900])
         if data.get("status") is not None:
             out["status"] = data.get("status")
+        if data.get("final_url"):
+            out["final_url"] = str(data.get("final_url"))[:300]
+        if data.get("redirect_blocked"):
+            out["redirect_blocked"] = str(data.get("redirect_blocked"))[:200]
+        headers = data.get("headers") if isinstance(data.get("headers"), dict) else {}
+        if headers.get("Location"):
+            out["location"] = validation_mod.redact(str(headers["Location"])[:300])
         if data.get("content_type"):
             out["content_type"] = data.get("content_type")
         rows = data.get("findings")

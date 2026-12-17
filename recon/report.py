@@ -572,6 +572,48 @@ def build_html_report(results: dict) -> str:
             for h in ctx["http_list"][:50]
         )
         as_blocks.append(f"<h3>HTTP Applications</h3><table class='data'><thead><tr><th>URL</th><th>Status</th><th>Server</th><th>Technologies</th></tr></thead><tbody>{hrows}</tbody></table>")
+    surface = results.get("agentic_surface") or {}
+    sroutes = surface.get("discovered_api_routes") or []
+    sunauth = surface.get("unauthenticated_endpoints") or []
+    if sroutes:
+        def _spath(u: str) -> str:
+            try:
+                return urlsplit(str(u)).path or str(u)
+            except Exception:
+                return str(u)
+        def _access(r: dict) -> str:
+            if r.get("gated"):
+                return "<span class='access gated'>Auth-gated</span>"
+            try:
+                return "<span class='access open'>Open</span>" if int(r.get("status") or 0) < 300 else "<span class='access other'>Responds</span>"
+            except Exception:
+                return "<span class='access other'>Responds</span>"
+        if sunauth:
+            ulist = "".join(
+                f"<li><code>{html.escape(_spath(r.get('url')))}</code> &mdash; "
+                f"HTTP {html.escape(str(r.get('status', '')))} ({html.escape(str(r.get('content_type', '') or 'unknown'))})</li>"
+                for r in sunauth[:30]
+            )
+            as_blocks.append(
+                f"<h3>Unauthenticated API Endpoints ({len(sunauth)})</h3>"
+                "<p class='note'>These endpoints returned a successful response with no authentication. "
+                "Review each for sensitive data exposure or missing access control.</p>"
+                f"<ul class='exposed-list'>{ulist}</ul>"
+            )
+        rrows = "".join(
+            f"<tr><td><code>{html.escape(_spath(r.get('url')))}</code></td>"
+            f"<td>{html.escape(str(r.get('status', '')))}</td>"
+            f"<td>{_access(r)}</td>"
+            f"<td>{html.escape(str(r.get('content_type', '') or ''))}</td></tr>"
+            for r in sroutes[:80]
+        )
+        as_blocks.append(
+            f"<h3>Discovered API Surface ({len(sroutes)})</h3>"
+            "<p class='note'>Endpoints confirmed live by the agent probing generic REST/API conventions "
+            "&mdash; the reachable surface, independent of any linked or documented routes.</p>"
+            "<table class='data'><thead><tr><th>Endpoint</th><th>Status</th><th>Access</th>"
+            f"<th>Content-Type</th></tr></thead><tbody>{rrows}</tbody></table>"
+        )
     attack_sec = f"<section class='sec'><h2>3. Attack-Surface Overview</h2>{''.join(as_blocks)}</section>" if as_blocks else ""
 
     # 4. Vulnerability Summary
@@ -772,6 +814,14 @@ _REPORT_TMPL = """<!doctype html>
   .sevtag.sev-medium {{ background: #b45309; }}
   .sevtag.sev-low {{ background: #1e3a5f; }}
   .sevtag.sev-info {{ background: #4b5563; }}
+  .exposed-list {{ margin: 8px 0 14px; padding: 10px 14px 10px 16px; list-style: none;
+    border-left: 4px solid #991b1b; background: #fef2f2; }}
+  .exposed-list li {{ margin: 3px 0; font-size: 12.5px; }}
+  .access {{ font: 700 10px "IBM Plex Mono", monospace; padding: 1px 7px; border-radius: 3px;
+    text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }}
+  .access.open {{ background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }}
+  .access.gated {{ background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }}
+  .access.other {{ color: var(--muted); border: 1px solid var(--line); }}
   .confpill {{
     margin-left: auto; font: 600 10.5px "IBM Plex Mono", monospace; padding: 2px 8px;
     border: 1px solid var(--line); border-radius: 3px; color: var(--muted); text-transform: uppercase;
@@ -832,6 +882,32 @@ def build_markdown_report(results: dict) -> str:
         out.append(f"- **Resolved IPs:** {', '.join(ctx['ips'])}")
     out.append(f"- **Assessment window:** {ctx['started']} -> {ctx['finished']} ({ctx['duration']}s)")
     out.append(f"- **Total findings:** {ctx['total_findings']}\n")
+
+    surface = results.get("agentic_surface") or {}
+    sroutes = surface.get("discovered_api_routes") or []
+    sunauth = surface.get("unauthenticated_endpoints") or []
+    if sroutes:
+        def _spath(u: str) -> str:
+            try:
+                return urlsplit(str(u)).path or str(u)
+            except Exception:
+                return str(u)
+        out.append("## Attack surface — discovered API endpoints\n")
+        out.append(
+            f"The agent confirmed **{len(sroutes)}** live endpoint(s) by probing generic "
+            f"REST/API conventions, **{len(sunauth)}** of them reachable without authentication.\n"
+        )
+        if sunauth:
+            out.append("**Unauthenticated endpoints (review for data exposure / access control):**\n")
+            for r in sunauth[:30]:
+                out.append(f"- `{_spath(r.get('url'))}` — HTTP {r.get('status', '')} ({r.get('content_type', '') or 'unknown'})")
+            out.append("")
+        out.append("| Endpoint | Status | Access | Content-Type |")
+        out.append("| --- | --- | --- | --- |")
+        for r in sroutes[:80]:
+            access = "Auth-gated" if r.get("gated") else ("Open" if int(r.get("status") or 0) < 300 else "Responds")
+            out.append(f"| `{_spath(r.get('url'))}` | {r.get('status', '')} | {access} | {r.get('content_type', '') or ''} |")
+        out.append("")
 
     all_fs = ctx["vulns"] + ctx["infos"]
     if all_fs:

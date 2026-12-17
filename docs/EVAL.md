@@ -66,7 +66,9 @@ python -m eval.harness --profile advanced_authorized --targets peopleflow --no-u
 python -m eval.harness --dry-run
 ```
 
-Flags: `--targets a,b`, `--no-up`, `--down`, `--dry-run`, `--profile`, `--budget <s>`, `--db <path>`.
+Flags: `--targets a,b`, `--no-up`, `--down`, `--dry-run`, `--profile`, `--budget <s>`, `--db <path>`, `--skip-docker-tools`.
+
+For a focused hosted-target ReAct run, `--skip-docker-tools` skips container-backed crawlers and parameter enumerators while keeping the native scope-aware crawl and reasoning loop.
 
 The AI key is resolved from `RECON_EVAL_AI_KEY` / `RECON_EVAL_AI_PROVIDER` / `RECON_EVAL_AI_MODEL` / `RECON_EVAL_AI_BASE_URL`, or — when unset — from the app's stored settings via a subprocess (`eval/_resolve_ai.py`) so the key never passes through logs. Scorecards land in `eval/scorecards/` (`scorecard-<ts>.json` + `latest.json`).
 

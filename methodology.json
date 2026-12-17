@@ -1,8 +1,8 @@
 {
   "version": 1,
   "created": "2026-12-08 17:41:25",
-  "updated": "2026-12-17 17:19:23",
-  "runs": 35,
+  "updated": "2026-12-18 00:39:37",
+  "runs": 44,
   "module_stats": {
     "dns": {
       "runs": 9,
@@ -61,28 +61,28 @@
       "hits": 0
     },
     "native_spider": {
-      "runs": 25,
-      "hits": 25
+      "runs": 34,
+      "hits": 34
     },
     "katana": {
-      "runs": 25,
-      "hits": 25
+      "runs": 34,
+      "hits": 27
     },
     "ffuf": {
-      "runs": 25,
+      "runs": 34,
       "hits": 0
     },
     "arjun": {
-      "runs": 25,
-      "hits": 25
+      "runs": 34,
+      "hits": 27
     },
     "http_interception": {
-      "runs": 25,
+      "runs": 34,
       "hits": 0
     },
     "validated_dast": {
-      "runs": 25,
-      "hits": 17
+      "runs": 34,
+      "hits": 23
     }
   },
   "signals": {
@@ -106,20 +106,152 @@
       "redirect": 11
     },
     "finding_categories": {
+      "Information disclosure": 17,
       "API exposure": 9,
-      "Information disclosure": 9,
-      "Sensitive file": 5,
-      "API security": 4,
-      "SQL injection": 3
+      "API security": 8,
+      "Sensitive file": 7,
+      "Broken access control": 5,
+      "SQL injection": 3,
+      "Security misconfiguration": 2,
+      "Broken access control (privilege escalation)": 1,
+      "Broken object-level authorization (IDOR)": 1,
+      "Broken object-level authorization (IDOR/BOLA)": 1
     },
     "effective_tools": {
-      "native_spider": 25,
-      "katana": 25,
-      "arjun": 25,
-      "validated_dast": 17
+      "native_spider": 34,
+      "katana": 27,
+      "arjun": 27,
+      "validated_dast": 23
     }
   },
   "targets": [
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-18 00:20:52",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 6,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-18 00:07:54",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 6,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-18 00:03:15",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 5,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 19:07:56",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 3,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-17 19:05:28",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider"
+      ]
+    },
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 18:57:21",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 3,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 18:51:10",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 1,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 18:14:13",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
+    {
+      "target": "peopleflow-services.vercel.app",
+      "targets": [
+        "peopleflow-services.vercel.app"
+      ],
+      "kind": "domain",
+      "when": "2026-12-17 17:47:34",
+      "workflow": "autonomous:active_controlled",
+      "verified_findings": 0,
+      "hits": [
+        "native_spider",
+        "katana",
+        "arjun"
+      ]
+    },
     {
       "target": "peopleflow-services.vercel.app",
       "targets": [
@@ -678,28 +810,12 @@
       "step": 1,
       "module": "native_spider",
       "yield_rate": 1.0,
-      "hits": 25,
-      "runs": 25,
+      "hits": 34,
+      "runs": 34,
       "note": "crawl in-scope routes and forms before targeted tests (high-yield here)"
     },
     {
       "step": 2,
-      "module": "katana",
-      "yield_rate": 1.0,
-      "hits": 25,
-      "runs": 25,
-      "note": "follow JavaScript routes to uncover client-side endpoints (high-yield here)"
-    },
-    {
-      "step": 3,
-      "module": "arjun",
-      "yield_rate": 1.0,
-      "hits": 25,
-      "runs": 25,
-      "note": "discover accepted parameters on representative endpoints (high-yield here)"
-    },
-    {
-      "step": 4,
       "module": "geo",
       "yield_rate": 0.88,
       "hits": 7,
@@ -707,12 +823,28 @@
       "note": "high-yield here"
     },
     {
-      "step": 5,
+      "step": 3,
       "module": "dorks",
       "yield_rate": 0.88,
       "hits": 7,
       "runs": 8,
       "note": "keep the dork catalogue handy for manual pivoting (high-yield here)"
+    },
+    {
+      "step": 4,
+      "module": "katana",
+      "yield_rate": 0.79,
+      "hits": 27,
+      "runs": 34,
+      "note": "follow JavaScript routes to uncover client-side endpoints (high-yield here)"
+    },
+    {
+      "step": 5,
+      "module": "arjun",
+      "yield_rate": 0.79,
+      "hits": 27,
+      "runs": 34,
+      "note": "discover accepted parameters on representative endpoints (high-yield here)"
     },
     {
       "step": 6,
@@ -726,8 +858,8 @@
       "step": 7,
       "module": "validated_dast",
       "yield_rate": 0.68,
-      "hits": 17,
-      "runs": 25,
+      "hits": 23,
+      "runs": 34,
       "note": "prioritize methods that produced reproducible web findings (high-yield here)"
     },
     {
@@ -799,7 +931,7 @@
       "module": "ffuf",
       "yield_rate": 0.0,
       "hits": 0,
-      "runs": 25,
+      "runs": 34,
       "note": "probe a small common-path list at the configured request rate (low yield so far)"
     },
     {
@@ -807,7 +939,7 @@
       "module": "http_interception",
       "yield_rate": 0.0,
       "hits": 0,
-      "runs": 25,
+      "runs": 34,
       "note": "review captured request/response evidence from the proxy (low yield so far)"
     },
     {

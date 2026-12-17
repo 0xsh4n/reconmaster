@@ -1,5 +1,1629 @@
 [
  {
+  "id": "sa-3c9ed2925d",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated /api/config exposes session secret and third-party key",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "867074ae67895677",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"}",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "2026-12-18 00:20:52",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict access to /api/config to authenticated administrators, remove secrets from the response, and rotate the exposed session secret and third-party key.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-787b95bf54",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Unauthenticated /api/config exposes session secret and third-party key",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "867074ae67895677",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"}",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "2026-12-18 00:20:52",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict access to /api/config to authenticated administrators, remove secrets from the response, and rotate the exposed session secret and third-party key.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-c129717026",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated /api/admin exposes all user records",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:20:52",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "28822e9806822330",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "2026-12-18 00:20:52",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce authentication and role-based access control on /api/admin, allowing only administrators to access it.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-0045817326",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated /api/admin exposes all user records",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "28822e9806822330",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce authentication and role-based access control on /api/admin, allowing only administrators to access it.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-644021194f",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated /api/documents exposes employee documents",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d44abee8697c17a0",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "HTTP 200: [{\"id\":1,\"employeeId\":101,\"title\":\"Q3 Payslip\",\"type\":\"payslip\",\"body\":\"Gross pay $6,500.00; net pay $4,720.00.\"},{\"id\":2,\"employeeId\":101,\"title\":\"Offer Letter\",\"type\":\"contract\",\"body\":\"PeopleFlow employment offer for Alice Morgan.\"},{\"id\":3,\"employeeId\":102,\"title\":\"Performance Review\",\"type\":\"review\",\"body\":\"Bob's quarterly goals and review notes.\"},{\"id\":4,\"employeeId\":103,\"title\":\"Manager Review\",\"type\":\"review\",\"body\":\"Customer Success team performance summary.\"},{\"id\":5,\"employ",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and enforce authorization so users can only access their own documents, and restrict administrative document access to authorized roles.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-21d318f7b7",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated /api/documents exposes employee documents",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d44abee8697c17a0",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "HTTP 200: [{\"id\":1,\"employeeId\":101,\"title\":\"Q3 Payslip\",\"type\":\"payslip\",\"body\":\"Gross pay $6,500.00; net pay $4,720.00.\"},{\"id\":2,\"employeeId\":101,\"title\":\"Offer Letter\",\"type\":\"contract\",\"body\":\"PeopleFlow employment offer for Alice Morgan.\"},{\"id\":3,\"employeeId\":102,\"title\":\"Performance Review\",\"type\":\"review\",\"body\":\"Bob's quarterly goals and review notes.\"},{\"id\":4,\"employeeId\":103,\"title\":\"Manager Review\",\"type\":\"review\",\"body\":\"Customer Success team performance summary.\"},{\"id\":5,\"employ",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and enforce authorization so users can only access their own documents, and restrict administrative document access to authorized roles.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-ccc76bb971",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated /api/profile exposes sensitive employee data",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "772230b66dc0fabb",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/profile",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /api/profile/102</pre>\n</body>\n</html>",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and enforce authorization so users can only access their own profile, and consider masking or removing sensitive fields from the default response.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-05cdd5372f",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated /api/profile exposes sensitive employee data",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "772230b66dc0fabb",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/profile",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /api/profile/102</pre>\n</body>\n</html>",
+  "project_id": 33,
+  "scan_id": 33,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:20:52",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and enforce authorization so users can only access their own profile, and consider masking or removing sensitive fields from the default response.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-cb9a3e19f9",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated /api/config exposes session secret and third-party API key",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "79dbd709aa8c1d15",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"}",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "2026-12-18 00:07:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove secrets from the /api/config response, restrict the endpoint to authenticated administrators, and rotate the exposed session secret and third-party API key.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-fcda884f24",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Unauthenticated /api/config exposes session secret and third-party API key",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "79dbd709aa8c1d15",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"}",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "2026-12-18 00:07:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove secrets from the /api/config response, restrict the endpoint to authenticated administrators, and rotate the exposed session secret and third-party API key.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-17449fb1b0",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Employee session can access admin user directory",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:07:53",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "46ceeaf66bf69844",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "2026-12-18 00:07:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce server-side role checks on /api/admin so only authorized administrative roles can access it, and return 403 for lower-privileged users.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-a92f06a485",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Employee session can access admin user directory",
+  "category": "Broken access control",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "46ceeaf66bf69844",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce server-side role checks on /api/admin so only authorized administrative roles can access it, and return 403 for lower-privileged users.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-a682a3997d",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Employee can retrieve all employees' HR documents via /api/documents",
+  "category": "Broken object-level authorization (IDOR/BOLA)",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d897eb9d9c5bcad7",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "HTTP 200: [{\"id\":1,\"employeeId\":101,\"title\":\"Q3 Payslip\",\"type\":\"payslip\",\"body\":\"Gross pay $6,500.00; net pay $4,720.00.\"},{\"id\":2,\"employeeId\":101,\"title\":\"Offer Letter\",\"type\":\"contract\",\"body\":\"PeopleFlow employment offer for Alice Morgan.\"},{\"id\":3,\"employeeId\":102,\"title\":\"Performance Review\",\"type\":\"review\",\"body\":\"Bob's quarterly goals and review notes.\"},{\"id\":4,\"employeeId\":103,\"title\":\"Manager Review\",\"type\":\"review\",\"body\":\"Customer Success team performance summary.\"},{\"id\":5,\"employ",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization by scoping document queries to the authenticated user's employeeId (or authorized manager/HR relationships), and ignore or reject employeeId parameters that reference other users unless the caller has explicit permission.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-f8eb5516e6",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Employee can retrieve all employees' HR documents via /api/documents",
+  "category": "Broken object-level authorization (IDOR/BOLA)",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d897eb9d9c5bcad7",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "HTTP 200: [{\"id\":1,\"employeeId\":101,\"title\":\"Q3 Payslip\",\"type\":\"payslip\",\"body\":\"Gross pay $6,500.00; net pay $4,720.00.\"},{\"id\":2,\"employeeId\":101,\"title\":\"Offer Letter\",\"type\":\"contract\",\"body\":\"PeopleFlow employment offer for Alice Morgan.\"},{\"id\":3,\"employeeId\":102,\"title\":\"Performance Review\",\"type\":\"review\",\"body\":\"Bob's quarterly goals and review notes.\"},{\"id\":4,\"employeeId\":103,\"title\":\"Manager Review\",\"type\":\"review\",\"body\":\"Customer Success team performance summary.\"},{\"id\":5,\"employ",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization by scoping document queries to the authenticated user's employeeId (or authorized manager/HR relationships), and ignore or reject employeeId parameters that reference other users unless the caller has explicit permission.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-82455aced2",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated /api/logs exposes request history",
+  "category": "Information disclosure",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "5e42503a008a27f3",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/logs",
+  "evidence": "HTTP 200: [\"{\\\"time\\\":\\\"2026-12-17T18:36:16.365Z\\\",\\\"method\\\":\\\"GET\\\",\\\"path\\\":\\\"/api/logs\\\",\\\"body\\\":{}}\",\"{\\\"time\\\":\\\"2026-12-17T18:36:14.021Z\\\",\\\"method\\\":\\\"GET\\\",\\\"path\\\":\\\"/api/config\\\",\\\"body\\\":{}}\",\"{\\\"time\\\":\\\"2026-12-17T18:36:11.906Z\\\",\\\"method\\\":\\\"GET\\\",\\\"path\\\":\\\"/api\\\",\\\"body\\\":{}}\",\"{\\\"time\\\":\\\"2026-12-17T18:36:11.902Z\\\",\\\"method\\\":\\\"GET\\\",\\\"path\\\":\\\"/api/v2\\\",\\\"body\\\":{}}\",\"{\\\"time\\\":\\\"2026-12-17T18:36:11.899Z\\\",\\\"method\\\":\\\"GET\\\",\\\"path\\\":\\\"/api/v1\\\",\\\"body\\\":{}}\",\"{\\\"time\\\":\\\"202",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and administrative authorization for /api/logs, and avoid exposing raw request logs to unauthenticated clients.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-07dcead125",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Profile endpoint exposes sensitive personal and financial data",
+  "category": "Information disclosure",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "21caf62265efc787",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/profile",
+  "evidence": "HTTP 200: {\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Customer Success\",\"salary\":78000,\"ssn\":\"900-10-0101\",\"bankAccount\":\"0000000010101\",\"managerId\":103,\"bio\":\"I help customers get the most from PeopleFlow.\"}",
+  "project_id": 32,
+  "scan_id": 32,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:07:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Minimize sensitive fields returned by /api/profile, mask or omit SSN and bank account data unless explicitly required, and restrict access to sensitive fields to authorized roles.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 779
+ },
+ {
+  "id": "sa-5bf8a2ff51",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated access to sensitive employee PII (SSN, salary, bank account) via /api/employees",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "927f9a04d0322651",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "2026-12-18 00:03:15",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication on /api/employees and enforce role-based authorization. Return only fields appropriate to the caller's role, and never expose SSN or bankAccount to non-HR roles. Consider masking sensitive fields.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-ea5cb6d6d8",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Unauthenticated access to sensitive employee PII (SSN, salary, bank account) via /api/employees",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "927f9a04d0322651",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "2026-12-18 00:03:15",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication on /api/employees and enforce role-based authorization. Return only fields appropriate to the caller's role, and never expose SSN or bankAccount to non-HR roles. Consider masking sensitive fields.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-c5ebb8bc34",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Broken object-level authorization (IDOR) on /api/employees/{id}",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 00:03:15",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "7fda3d2d3facf51b",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees/103",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "2026-12-18 00:03:15",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization: restrict /api/employees/{id} so employees can only access their own record, and only HR/manager roles can access others. Apply field-level filtering based on role.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-3128bb611b",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Broken object-level authorization (IDOR) on /api/employees/{id}",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "7fda3d2d3facf51b",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees/103",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization: restrict /api/employees/{id} so employees can only access their own record, and only HR/manager roles can access others. Apply field-level filtering based on role.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-722f487b4c",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Privilege escalation: EMPLOYEE session can access admin-only /api/admin/users",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "58083cb37f60e707",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/users",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role-based access control on /api/admin/* routes, requiring HR_ADMIN or SUPER_ADMIN roles and returning 403 for lower-privileged users.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-cae005f09f",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Privilege escalation: EMPLOYEE session can access admin-only /api/admin/users",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "58083cb37f60e707",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/users",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role-based access control on /api/admin/* routes, requiring HR_ADMIN or SUPER_ADMIN roles and returning 403 for lower-privileged users.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-00c58c08d8",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "User enumeration via distinct login error messages",
+  "category": "Information disclosure",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "ba61984d1c1e3870",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/login",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Return a generic authentication failure message (e.g., 'Invalid email or password') for both cases, and consider rate limiting login attempts.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-2df67ff40b",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Missing security headers on API responses",
+  "category": "Security misconfiguration",
+  "severity": "low",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "815a493a879118d2",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees",
+  "evidence": "HTTP 404: <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot GET /</pre>\n</body>\n</html>",
+  "project_id": 31,
+  "scan_id": 31,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 00:03:15",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Add appropriate security headers (Strict-Transport-Security, Content-Security-Policy, X-Content-Type-Options: nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy) to all responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1057
+ },
+ {
+  "id": "sa-b2fd91845f",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Broken object-level authorization (IDOR) on employee records",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "cc7a790300e8060b",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees/102",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Customer Success\",\"salary\":78000,\"ssn\":\"900-10-0101\",\"bankAccount\":\"0000000010101\",\"managerId\":103,\"bio\":\"I help customers get the most from PeopleFlow.\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnership",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "2026-12-17 19:07:56",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization on /api/employees/{id}: restrict access to the record owner, their manager, or HR/admin roles. Return 403 for unauthorized IDs and avoid exposing sensitive fields (SSN, bankAccount) to non-privileged roles.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-237e381ff8",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Broken object-level authorization (IDOR) on employee records",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "cc7a790300e8060b",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees/102",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Customer Success\",\"salary\":78000,\"ssn\":\"900-10-0101\",\"bankAccount\":\"0000000010101\",\"managerId\":103,\"bio\":\"I help customers get the most from PeopleFlow.\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnership",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "2026-12-17 19:07:56",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization on /api/employees/{id}: restrict access to the record owner, their manager, or HR/admin roles. Return 403 for unauthorized IDs and avoid exposing sensitive fields (SSN, bankAccount) to non-privileged roles.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-7661b76259",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Employee listing endpoint exposes PII (SSN, bank account, salary) to low-privilege users",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 19:07:56",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "a4490aa44ad27e04",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Customer Success\",\"salary\":78000,\"ssn\":\"900-10-0101\",\"bankAccount\":\"0000000010101\",\"managerId\":103,\"bio\":\"I help customers get the most from PeopleFlow.\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnership",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "2026-12-17 19:07:56",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Apply role-based field filtering: return only non-sensitive directory fields (name, email, department) to EMPLOYEE users, and restrict salary/SSN/bankAccount to HR/admin roles. Consider pagination and explicit authorization checks on the listing endpoint.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-65b0952b01",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Employee listing endpoint exposes PII (SSN, bank account, salary) to low-privilege users",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "a4490aa44ad27e04",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/employees",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Customer Success\",\"salary\":78000,\"ssn\":\"900-10-0101\",\"bankAccount\":\"0000000010101\",\"managerId\":103,\"bio\":\"I help customers get the most from PeopleFlow.\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnership",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Apply role-based field filtering: return only non-sensitive directory fields (name, email, department) to EMPLOYEE users, and restrict salary/SSN/bankAccount to HR/admin roles. Consider pagination and explicit authorization checks on the listing endpoint.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-f53b6846db",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Broken function-level authorization on admin endpoints",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "7861aacf7428613a",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role-based access control middleware on all /api/admin/* routes, requiring HR_ADMIN or SUPER_ADMIN roles. Return 403 for unauthorized roles and audit access attempts.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-5280aeb965",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Broken function-level authorization on admin endpoints",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "7861aacf7428613a",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "HTTP 200: [{\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"EMPLOYEE\"},{\"id\":102,\"email\":\"bob@peopleflow.test\",\"fullName\":\"Bob Bennett\",\"role\":\"EMPLOYEE\"},{\"id\":103,\"email\":\"manager@peopleflow.test\",\"fullName\":\"Morgan Reyes\",\"role\":\"MANAGER\"},{\"id\":104,\"email\":\"hr@peopleflow.test\",\"fullName\":\"Jordan Patel\",\"role\":\"HR_ADMIN\"},{\"id\":105,\"email\":\"taylor@peopleflow.test\",\"fullName\":\"Taylor Kim\",\"role\":\"EMPLOYEE\"},{\"id\":106,\"email\":\"casey@peopleflow.test\",\"fullName\":\"Casey ",
+  "project_id": 30,
+  "scan_id": 30,
+  "target": "127.0.0.1",
+  "created": "2026-12-17 19:07:56",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role-based access control middleware on all /api/admin/* routes, requiring HR_ADMIN or SUPER_ADMIN roles. Return 403 for unauthorized roles and audit access attempts.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 18776
+ },
+ {
+  "id": "sa-da04cc36a4",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Missing server-side role enforcement allows an EMPLOYEE to list all users and self-promote to SUPER_ADMIN",
+  "category": "Broken access control (privilege escalation)",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "34890b679c6f8456",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "HTTP 200: {\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"SUPER_ADMIN\"}",
+  "project_id": 28,
+  "scan_id": 28,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:57:21",
+  "started": "2026-12-17 18:57:21",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce server-side authorization on every /api/admin/* route, requiring an authenticated session with role SUPER_ADMIN (or HR_ADMIN where appropriate). Never trust client-supplied role values; validate the caller's role from the server-side session before processing role changes, and disallow self-promotion.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19411
+ },
+ {
+  "id": "sa-a262074d46",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Missing server-side role enforcement allows an EMPLOYEE to list all users and self-promote to SUPER_ADMIN",
+  "category": "Broken access control (privilege escalation)",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "34890b679c6f8456",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "HTTP 200: {\"id\":101,\"email\":\"alice@peopleflow.test\",\"fullName\":\"Alice Morgan\",\"role\":\"SUPER_ADMIN\"}",
+  "project_id": 28,
+  "scan_id": 28,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:57:21",
+  "started": "2026-12-17 18:57:21",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce server-side authorization on every /api/admin/* route, requiring an authenticated session with role SUPER_ADMIN (or HR_ADMIN where appropriate). Never trust client-supplied role values; validate the caller's role from the server-side session before processing role changes, and disallow self-promotion.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19411
+ },
+ {
+  "id": "sa-6a258dd7fa",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Any authenticated employee can read other employees' salary, SSN and bank account via /api/employees/{id}",
+  "category": "Broken object-level authorization (IDOR)",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 18:57:21",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "387e9d1222fc826d",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/employees/102",
+  "evidence": "HTTP 200: {\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnerships.\"}",
+  "project_id": 28,
+  "scan_id": 28,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:57:21",
+  "started": "2026-12-17 18:57:21",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization: only allow a user to read their own record, or require MANAGER/HR_ADMIN/SUPER_ADMIN roles for other records. Return a minimal field set for non-privileged callers and never expose SSN or bank account details outside authorized HR contexts.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19411
+ },
+ {
+  "id": "sa-892f88124b",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Any authenticated employee can read other employees' salary, SSN and bank account via /api/employees/{id}",
+  "category": "Broken object-level authorization (IDOR)",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "387e9d1222fc826d",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/employees/102",
+  "evidence": "HTTP 200: {\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnerships.\"}",
+  "project_id": 28,
+  "scan_id": 28,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:57:21",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce object-level authorization: only allow a user to read their own record, or require MANAGER/HR_ADMIN/SUPER_ADMIN roles for other records. Return a minimal field set for non-privileged callers and never expose SSN or bank account details outside authorized HR contexts.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19411
+ },
+ {
+  "id": "sa-5c245e319e",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Config file exposed (/config.json)",
+  "category": "Sensitive file",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "140c01401d59f9b1",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/config.json",
+  "evidence": "Config file exposed (text/html; charset=utf-8, 1423 bytes)",
+  "project_id": 28,
+  "scan_id": 28,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:57:21",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict access; move config outside the web root.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19411
+ },
+ {
+  "id": "sa-a812c2527c",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Config file exposed (/config.json)",
+  "category": "Sensitive file",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-17 18:51:10",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-17 18:51:10",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-17 18:51:10",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "140c01401d59f9b1",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/config.json",
+  "evidence": "Config file exposed (text/html; charset=utf-8, 1423 bytes)",
+  "project_id": 27,
+  "scan_id": 27,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-17 18:51:10",
+  "started": "2026-12-17 18:51:10",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict access; move config outside the web root.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 19782
+ },
+ {
   "id": "sa-bb88f289de",
   "role": "verifier",
   "role_label": "Evidence verifier",
@@ -51,7 +1675,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 25289
  },
  {
   "id": "sa-99b544fd7a",
@@ -105,7 +1729,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 1149
+  "elapsed": 26438
  },
  {
   "id": "sa-29141c760f",
@@ -159,7 +1783,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4359
+  "elapsed": 29648
  },
  {
   "id": "sa-6a0149ccc6",
@@ -213,7 +1837,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4359
+  "elapsed": 29648
  },
  {
   "id": "sa-b1c364b162",
@@ -1282,7 +2906,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-56edec8dd3",
@@ -1336,7 +2960,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-3b33b1a4b3",
@@ -1390,7 +3014,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-a692f3b8d3",
@@ -1428,7 +3052,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-a4ca0fb6d1",
@@ -1466,7 +3090,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-3c275e6b91",
@@ -1504,7 +3128,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-2a638f67d0",
@@ -1542,7 +3166,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-6e03662f0f",
@@ -1580,7 +3204,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5081
+  "elapsed": 30370
  },
  {
   "id": "sa-23cb98b809",
@@ -1634,7 +3258,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5331
+  "elapsed": 30620
  },
  {
   "id": "sa-8b6a883a4b",
@@ -1688,7 +3312,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5555
+  "elapsed": 30844
  },
  {
   "id": "sa-03bc5caa03",
@@ -1742,7 +3366,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 5855
+  "elapsed": 31144
  },
  {
   "id": "sa-4dbe7910cb",
@@ -1796,7 +3420,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 6342
+  "elapsed": 31631
  },
  {
   "id": "sa-2cdb7d758d",
@@ -1850,7 +3474,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 6675
+  "elapsed": 31964
  },
  {
   "id": "sa-1718d6ecb9",
@@ -2433,7 +4057,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 112958
+  "elapsed": 138247
  },
  {
   "id": "sa-942961589d",
@@ -2468,7 +4092,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 112958
+  "elapsed": 138247
  },
  {
   "id": "sa-0b944f3186",
@@ -2503,7 +4127,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 112958
+  "elapsed": 138247
  },
  {
   "id": "sa-e7d9ad0eff",
@@ -2538,7 +4162,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113324
+  "elapsed": 138613
  },
  {
   "id": "sa-0f9f93e718",
@@ -2573,7 +4197,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113324
+  "elapsed": 138613
  },
  {
   "id": "sa-16c8daf76e",
@@ -2608,7 +4232,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113324
+  "elapsed": 138613
  },
  {
   "id": "sa-0ccbc47db5",
@@ -2643,7 +4267,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113363
+  "elapsed": 138652
  },
  {
   "id": "sa-b7c3edcbb3",
@@ -2678,7 +4302,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113363
+  "elapsed": 138652
  },
  {
   "id": "sa-51d5de1a27",
@@ -2713,7 +4337,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 113363
+  "elapsed": 138652
  },
  {
   "id": "sa-c76f4e847a",
@@ -2748,7 +4372,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144290
+  "elapsed": 169579
  },
  {
   "id": "sa-012e0eff54",
@@ -2783,7 +4407,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144290
+  "elapsed": 169579
  },
  {
   "id": "sa-cef62cf3cd",
@@ -2818,7 +4442,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144290
+  "elapsed": 169579
  },
  {
   "id": "sa-48e22b6245",
@@ -2853,7 +4477,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144517
+  "elapsed": 169806
  },
  {
   "id": "sa-e65f72fe7b",
@@ -2888,7 +4512,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144517
+  "elapsed": 169806
  },
  {
   "id": "sa-c72785fe53",
@@ -2923,7 +4547,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144517
+  "elapsed": 169806
  },
  {
   "id": "sa-6fb8e6d82d",
@@ -2958,7 +4582,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144517
+  "elapsed": 169806
  },
  {
   "id": "sa-8fa0ef23a8",
@@ -2993,7 +4617,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 144517
+  "elapsed": 169806
  },
  {
   "id": "sa-2d015b1708",
@@ -3028,7 +4652,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 172104
+  "elapsed": 197393
  },
  {
   "id": "sa-9072de8b9e",
@@ -3063,7 +4687,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 172104
+  "elapsed": 197393
  },
  {
   "id": "sa-2a188727c1",
@@ -3098,7 +4722,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 172104
+  "elapsed": 197393
  },
  {
   "id": "sa-dc8a194f70",
@@ -3133,7 +4757,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 176766
+  "elapsed": 202055
  },
  {
   "id": "sa-de85a3b5c1",
@@ -3168,7 +4792,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 176766
+  "elapsed": 202055
  },
  {
   "id": "sa-f4d02a0b81",
@@ -3203,7 +4827,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 176766
+  "elapsed": 202055
  },
  {
   "id": "sa-10fe4bd7d0",
@@ -4913,7 +6537,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195693
+  "elapsed": 220982
  },
  {
   "id": "sa-804c0d4e90",
@@ -4948,7 +6572,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195697
+  "elapsed": 220986
  },
  {
   "id": "sa-42372bab13",
@@ -5223,7 +6847,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195922
+  "elapsed": 221211
  },
  {
   "id": "sa-262155840d",
@@ -5258,7 +6882,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195922
+  "elapsed": 221211
  },
  {
   "id": "sa-77ab9dc229",
@@ -5293,7 +6917,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-191d5a8b97",
@@ -5328,7 +6952,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-fe2a244dad",
@@ -5363,7 +6987,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-16b70c430a",
@@ -5398,7 +7022,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-f9cd64a895",
@@ -5433,7 +7057,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-2d4ce784fa",
@@ -5468,7 +7092,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-71d581cb31",
@@ -5503,7 +7127,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-aad43fb517",
@@ -5538,7 +7162,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196305
+  "elapsed": 221594
  },
  {
   "id": "sa-32f3a54c41",
@@ -5573,7 +7197,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-a75953f7cd",
@@ -5608,7 +7232,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-54e470153d",
@@ -5643,7 +7267,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-c6d7cab690",
@@ -5678,7 +7302,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-e888c7a387",
@@ -5713,7 +7337,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-4138377e09",
@@ -5748,7 +7372,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-d0f80ea613",
@@ -5783,7 +7407,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  },
  {
   "id": "sa-4d1f9cf204",
@@ -5818,6 +7442,6 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 196551
+  "elapsed": 221840
  }
 ]

@@ -199,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="engine execution profile (default: active_controlled)")
     ap.add_argument("--budget", type=int, default=300,
                     help="per-target wall-clock budget in seconds (default: 300)")
+    ap.add_argument("--skip-docker-tools", action="store_true",
+                    help="skip container-backed enrichment for a focused hosted-target run")
     ap.add_argument("--db", default=str(DEFAULT_DB), help="isolated eval sqlite DB path")
     args = ap.parse_args(argv)
 
@@ -253,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # Isolate the DB BEFORE any recon.* import so store binds to it.
     os.environ["RECONMASTER_DB"] = str(Path(args.db).resolve())
+    if args.skip_docker_tools:
+        os.environ["RECON_DISABLE_DOCKER_TOOLS"] = "1"
     _log(f"eval DB: {os.environ['RECONMASTER_DB']}")
 
     # Hosted targets (e.g. a Vercel deployment) run on an external origin with no
@@ -290,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     # Build, diff, persist, print.
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     meta = {"profile": args.profile, "budget_s": args.budget,
+            "docker_tools": "disabled" if args.skip_docker_tools else "available",
             "ai_model": (f"{ai_cfg.get('provider')}/{ai_cfg.get('model')}"
                          if ai_cfg.get("has_key") else "(none — deterministic baseline)"),
             "ai_source": ai_cfg.get("source")}

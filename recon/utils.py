@@ -45,6 +45,33 @@ class Target:
         return not self.errors
 
 
+_SHARED_HOSTING_ROOTS = {
+    "vercel.app", "netlify.app", "pages.dev", "github.io", "web.app",
+    "firebaseapp.com", "onrender.com", "fly.dev", "herokuapp.com",
+    "azurewebsites.net", "cloudfront.net", "workers.dev", "glitch.me",
+    "replit.app", "repl.co", "surge.sh",
+}
+
+
+def is_shared_hosting_target(target: Target) -> bool:
+    """Return whether a host sits on a shared deployment/hosting namespace."""
+    if not target or target.is_ip:
+        return False
+    host = target.value.lower().rstrip(".")
+    return any(host == root or host.endswith("." + root) for root in _SHARED_HOSTING_ROOTS)
+
+
+def allows_subdomain_expansion(target: Target) -> bool:
+    """Whether this input grants discovery beyond its exact host.
+
+    URL inputs are exact-host requests. Bare registrable apex domains may
+    expand to subdomains; a supplied subdomain/tenant remains exact-host scoped.
+    """
+    if not target or target.is_ip or target.url or not target.value or is_shared_hosting_target(target):
+        return False
+    return not target.registered_domain or target.value.lower() == target.registered_domain.lower()
+
+
 def clean_host(raw: str) -> str:
     """Strip scheme, path, port, credentials and trailing dot from input."""
     raw = (raw or "").strip()

@@ -102,15 +102,125 @@ _REMEDIATION = {
 
 _RANDOM_LEN = 24
 
+# Generic REST/API endpoint conventions — the stock paths any API enumeration
+# tries (cf. SecLists api/* wordlists), NOT a target-specific route manifest.
+# Discovering which of these respond gives the agentic planner a real surface
+# to reason over on hosts that expose no OpenAPI spec and serve no client
+# bundle to crawl (e.g. a bare JSON API), where a spider sees "root only".
+# Domain nouns (employees, payslip, …) are deliberately absent: the planner
+# guesses those; this list fills the generic infra/auth/resource gap.
+_API_NOUNS: tuple[str, ...] = (
+    # infra / operational (frequently unauthenticated)
+    "config", "configuration", "settings", "env", "health", "healthz",
+    "status", "ping", "version", "info", "logs", "log", "metrics", "debug",
+    # identity / session / auth flows
+    "me", "user", "users", "account", "accounts", "profile", "session",
+    "auth", "login", "logout", "register", "signup", "token", "refresh",
+    "forgot-password", "reset-password", "password", "verify",
+    # authority / admin
+    "admin", "roles", "role", "permissions",
+    # resources / actions
+    "documents", "files", "upload", "download", "search", "export", "import",
+    "notifications", "messages", "orders", "products", "items", "data",
+)
+_API_PREFIXES: tuple[str, ...] = ("/api", "/api/v1", "/api/v2", "")
+
+
+def _api_probe_paths() -> list[str]:
+    seen: dict[str, None] = {}
+    # richest convention first (/api/*), then versioned, then root-mounted
+    for pref in _API_PREFIXES:
+        for noun in _API_NOUNS:
+            seen.setdefault(f"{pref}/{noun}", None)
+    for extra in ("/api", "/api/v1", "/api/v2", "/graphql"):
+        seen.setdefault(extra, None)
+    return list(seen.keys())
+
+
+def discover_api_routes(host: str, timeout: float = 8.0, verify: bool = False,
+                        session=None, workers: int = 10, limit: int = 60) -> dict:
+    """Probe generic REST/API conventions on ``host`` and report which exist.
+
+    A route "exists" when it answers with anything other than the soft-404
+    baseline: a JSON/non-HTML body, or a status that signals a real handler
+    (401/403 = present but gated; 400/405/422 = wrong input/method; 200 = open).
+    ``unauth`` flags 2xx JSON responses reachable without authentication — those
+    are often findings in themselves (exposed /api/config, /api/logs, …).
+
+    This never stores response bodies; it records only path, status and type.
+    """
+    http = session or requests
+    base = _base_url(host, http, verify, timeout)
+    out = {"base": base, "checked": 0, "routes": [], "unauth": [], "error": None}
+    if not base:
+        out["error"] = "no HTTP/HTTPS service responded"
+        return out
+    bl = _baseline(base, http, verify, timeout)
+
+    def probe(path: str):
+        url = base + path
+        try:
+            r = http.get(url, timeout=timeout, verify=verify, allow_redirects=False,
+                         headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"})
+        except Exception:
+            return None
+        st = r.status_code
+        if st in (301, 302, 307, 308):
+            return None
+        ctype = (r.headers.get("Content-Type", "") or "").lower()
+        is_json = "json" in ctype
+        is_html = "text/html" in ctype
+        if st == 404:
+            return None
+        # soft-404: HTML 200 matching the baseline signature is the SPA catch-all
+        if st == 200 and is_html and bl["html"] and abs(len((r.text or "")[:4096]) - bl["len"]) <= 64:
+            return None
+        present = st in (200, 201, 202, 400, 401, 403, 405, 409, 422, 500, 503) or is_json
+        if not present:
+            return None
+        row = {"path": path, "url": url, "status": st,
+               "content_type": ctype.split(";")[0] or "unknown",
+               "gated": st in (401, 403)}
+        return row
+
+    paths = _api_probe_paths()
+    checked = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for fut in as_completed([pool.submit(probe, p) for p in paths]):
+            checked += 1
+            res = fut.result()
+            if res:
+                out["routes"].append(res)
+                if res["status"] in (200, 201, 202) and not res["gated"] \
+                        and res["content_type"] != "text/html":
+                    out["unauth"].append(res)
+    out["checked"] = checked
+    # stable, useful ordering: open-unauth first, then gated, then the rest
+    out["routes"].sort(key=lambda r: (0 if r in out["unauth"] else (1 if r["gated"] else 2),
+                                      r["path"]))
+    out["routes"] = out["routes"][:limit]
+    return out
+
 
 def _base_url(host: str, http, verify: bool, timeout: float) -> str | None:
-    """Pick the scheme that answers (prefer https)."""
-    for scheme in ("https", "http"):
+    """Pick the scheme that answers (prefer https).
+
+    Accepts either a bare host (``example.com`` / ``127.0.0.1:5055``) or a full
+    URL (``http://127.0.0.1:5055``); a supplied scheme is honoured as-is so the
+    probe does not misfire against a port-qualified local origin.
+    """
+    host = (host or "").strip().rstrip("/")
+    if host.startswith(("http://", "https://")):
+        scheme, _, hostpart = host.partition("://")
+        schemes = (scheme,)
+    else:
+        schemes, hostpart = ("https", "http"), host
+    for scheme in schemes:
         try:
-            r = http.get(f"{scheme}://{host}/", timeout=timeout, verify=verify,
+            r = http.get(f"{scheme}://{hostpart}/", timeout=timeout, verify=verify,
                          allow_redirects=True, headers={"User-Agent": DEFAULT_UA})
             if r.status_code < 500:
-                return f"{scheme}://{host}"
+                return f"{scheme}://{hostpart}"
         except Exception:
             continue
     return None

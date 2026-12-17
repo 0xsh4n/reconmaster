@@ -192,9 +192,9 @@ function intgRow(it) {
       <label class="chk"><input type="checkbox" class="intg-en" ${it.enabled ? "checked" : ""}> enabled</label>
     </div>
     <div class="intg-fields">
-      <input type="password" class="intg-key" placeholder="${it.has_key ? "replace key…" : esc(it.key_label || "API key")}" autocomplete="off">
-      ${it.needs_secret ? `<input type="password" class="intg-secret" placeholder="${esc(it.secret_label || "API secret")}" autocomplete="off">` : ""}
-      <input class="intg-base" placeholder="base URL" value="${esc(it.base_url || "")}">
+      <input type="password" class="intg-key" aria-label="${esc(it.name || "Integration")} API key" placeholder="${it.has_key ? "replace key…" : esc(it.key_label || "API key")}" autocomplete="off">
+      ${it.needs_secret ? `<input type="password" class="intg-secret" aria-label="${esc(it.name || "Integration")} API secret" placeholder="${esc(it.secret_label || "API secret")}" autocomplete="off">` : ""}
+      <input class="intg-base" aria-label="${esc(it.name || "Integration")} base URL" placeholder="base URL" value="${esc(it.base_url || "")}">
     </div>
     <div class="intg-actions">
       <button class="btn primary small intg-save">Save</button>

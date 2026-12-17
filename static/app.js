@@ -245,7 +245,7 @@ function renderSidebarSubagents(items, counts) {
   const active = (counts.running || 0) + (counts.queued || 0);
   if (count) count.textContent = items.length ? `${active}/${items.length}` : "";
   if (!items.length) {
-    list.innerHTML = '<li class="muted small">No subagents yet. Start an assessment — new findings spawn verifiers automatically.</li>';
+    list.innerHTML = '<li class="muted small">No subagents yet. Start an assessment; new findings spawn verifiers automatically.</li>';
     return;
   }
   list.innerHTML = items.map((a) => {
@@ -879,7 +879,9 @@ function reportsMarkup() {
     <div id="auto-aiusage" class="auto-aiusage"><div class="muted small">AI usage appears once the planner and analyzers run.</div></div></section>`;
 }
 function intelMarkup() {
-  return `<section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked — and why.</div></div></div>
+  return `<section class="card auto-surface-card"><div class="auto-traffic-head"><div><h3>Discovered API surface</h3><div id="auto-surface-meta" class="muted small">Endpoints the agent mapped by probing generic REST conventions, before it guessed anything.</div></div><span id="auto-surface-count" class="muted small"></span></div>
+    <div id="auto-surface" class="auto-surface"><div class="muted small">The surface map builds when the agentic phase runs (advanced profile).</div></div></section>
+  <section class="card auto-coverage-card"><div class="auto-traffic-head"><div><h3>Coverage ledger</h3><div id="auto-cov-meta" class="muted small">Every host and check: tested, skipped, blocked, and why.</div></div></div>
     <div id="auto-coverage" class="auto-coverage"><div class="muted small">Coverage builds as hosts are assessed.</div></div></section>
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
@@ -918,7 +920,7 @@ function scopeFormMarkup() {
           <summary class="auto-ident-summary">Import API spec <span class="muted">(OpenAPI / Postman, optional)</span><span class="auto-ident-count" id="auto-spec-count"></span></summary>
           <p class="auto-ident-help">Paste an OpenAPI 3 / Swagger 2 or Postman collection (JSON). Declared endpoints seed the crawler so documented routes are tested even when nothing links to them &mdash; only in-scope hosts are used. YAML: export it as JSON first.</p>
           <textarea id="auto-spec" class="auto-targets" rows="4" placeholder='{ "openapi": "3.0.0", "servers": [...], "paths": { ... } }'></textarea>
-          <input id="auto-spec-base" type="text" placeholder="Base URL override (optional, e.g. https://api.example.com)" autocomplete="off">
+          <input id="auto-spec-base" type="text" placeholder="Base URL override (optional, e.g. https://api.example.com)" aria-label="Base URL override" autocomplete="off">
           <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
           <div id="auto-spec-result" class="auto-spec-result muted small"></div>
         </details>
@@ -1124,7 +1126,7 @@ async function previewAutonomousScope() {
 function identityRowMarkup() {
   return `<div class="auto-identity" data-identity>
     <div class="auto-identity-head">
-      <input class="id-name" placeholder="Name (e.g. admin)" autocomplete="off" spellcheck="false">
+      <input class="id-name" placeholder="Name (e.g. admin)" aria-label="Identity name" autocomplete="off" spellcheck="false">
       <select class="id-role" aria-label="Role">
         <option value="user">user</option><option value="admin">admin</option>
         <option value="low">low-priv</option><option value="guest">guest</option>
@@ -1313,6 +1315,40 @@ async function pollAutonomousOnce() {
   }
 }
 
+function renderApiSurface(surface) {
+  const host = $("#auto-surface");
+  const meta = $("#auto-surface-meta");
+  const countEl = $("#auto-surface-count");
+  if (!host) return;
+  const routes = surface.discovered_api_routes || [];
+  const unauth = surface.unauthenticated_endpoints || [];
+  const openapi = surface.openapi_routes || [];
+  if (!routes.length && !openapi.length) {
+    host.innerHTML = '<div class="muted small">The surface map builds when the agentic phase runs (advanced profile).</div>';
+    if (countEl) countEl.textContent = "";
+    return;
+  }
+  const pathOf = (u) => { try { return new URL(u).pathname; } catch { return u || ""; } };
+  const chip = (s) => { const n = Number(s) || 0; const k = n >= 500 ? "err" : n >= 400 ? "warn" : "ok"; return `<span class="surf-status s-${k}">${esc(String(s))}</span>`; };
+  const gated = routes.filter((r) => r.gated).length;
+  if (countEl) countEl.textContent = `${routes.length} route(s)` + (unauth.length ? ` · ${unauth.length} exposed` : "");
+  if (meta) meta.textContent = `${routes.length} endpoint(s) confirmed live · ${unauth.length} reachable unauthenticated · ${gated} auth-gated`;
+  const exposed = unauth.length
+    ? `<div class="surf-alert"><div class="surf-alert-head"><svg class="ico" aria-hidden="true"><use href="#i-alert"></use></svg>${unauth.length} endpoint(s) reachable without authentication</div>
+        <div class="surf-alert-body">${unauth.slice(0, 20).map((r) => `<div class="surf-ep is-exposed">${chip(r.status)}<code>${esc(pathOf(r.url))}</code><small>${esc(r.content_type || "")}</small></div>`).join("")}</div></div>`
+    : "";
+  const rows = routes.slice(0, 60).map((r) => {
+    const n = Number(r.status) || 0;
+    const tag = r.gated ? '<span class="surf-tag gated">auth-gated</span>'
+      : (n < 300 ? '<span class="surf-tag open">open</span>' : '<span class="surf-tag other">responds</span>');
+    return `<div class="surf-ep">${chip(r.status)}<code>${esc(pathOf(r.url))}</code>${tag}<small>${esc(r.content_type || "")}</small></div>`;
+  }).join("");
+  const specNote = openapi.length
+    ? `<div class="muted small surf-spec">+ ${openapi.length} route(s) mapped from an OpenAPI / Swagger spec.</div>`
+    : "";
+  host.innerHTML = exposed + `<div class="surf-list">${rows}</div>` + specNote;
+}
+
 function renderCoverage(cov) {
   const hosts = cov.hosts || [];
   const rows = hosts.map((h) => {
@@ -1430,13 +1466,14 @@ function renderAutonomous(st) {
     const assessable = (covSum.hosts_total || 0) - (covSum.hosts_blocked || 0);
     $("#auto-cov-meta").textContent = covHosts.length
       ? `${covSum.hosts_tested || 0}/${assessable} in-scope hosts assessed · ${covSum.checks_run || 0} checks run · ${covSum.checks_skipped || 0} skipped · ${covSum.hosts_blocked || 0} blocked out of scope`
-      : "Every host and check: tested, skipped, blocked — and why.";
+      : "Every host and check: tested, skipped, blocked, and why.";
   }
   if ($("#auto-coverage")) {
     $("#auto-coverage").innerHTML = covHosts.length
       ? renderCoverage(cov)
       : '<div class="muted small">Coverage builds as hosts are assessed.</div>';
   }
+  renderApiSurface((st.results || {}).agentic_surface || {});
   const ac = st.auth_crawl || (st.results || {}).auth_crawl || {};
   if ($("#auto-ac-meta")) {
     $("#auto-ac-meta").textContent = ac.configured
@@ -1704,14 +1741,14 @@ function browserShellMarkup() {
       </section>
 
       <section class="card br-live-card">
-        <div class="br-live-head"><div><h3>Live agent</h3><div id="br-activity" class="muted small">Idle — configure a target and start.</div></div><span id="br-elapsed" class="muted small"></span></div>
+        <div class="br-live-head"><div><h3>Live agent</h3><div id="br-activity" class="muted small">Idle. Configure a target and start.</div></div><span id="br-elapsed" class="muted small"></span></div>
         <div class="br-progress"><i id="br-progress" style="transform:scaleX(0)"></i></div>
         <div id="br-stats" class="br-stats"></div>
         <div id="br-ai-note" class="br-ai-note muted small"></div>
         <div id="br-verify-box" class="br-verify hidden">
           <b>Email verification required</b>
           <p id="br-verify-hint" class="muted small">Enter the OTP or paste the verification link.</p>
-          <div class="br-verify-row"><input id="br-verify-input" type="text" placeholder="123456 or https://…/verify?token=…" autocomplete="one-time-code"><button class="btn primary small" id="br-verify-send" type="button">Submit verification</button></div>
+          <div class="br-verify-row"><input id="br-verify-input" type="text" placeholder="123456 or https://…/verify?token=…" aria-label="Verification code or link" autocomplete="one-time-code"><button class="btn primary small" id="br-verify-send" type="button">Submit verification</button></div>
         </div>
         <div class="br-actions br-live-actions"><button class="btn ghost small" id="br-copy-report" type="button" disabled>Copy report</button><button class="btn ghost small" id="br-download-report" type="button" disabled>Download Markdown</button><button class="btn ghost small" id="br-copy-findings" type="button" disabled>Copy findings JSON</button><button class="btn ghost small" id="br-reset" type="button">New run</button></div>
         <section class="br-section"><h3>Confirmed findings <span id="br-f-count" class="muted small"></span></h3><div id="br-findings" class="br-findings"><div class="muted small">No confirmed findings yet. Unconfirmed signals are withheld.</div></div></section>
@@ -1767,7 +1804,7 @@ function renderBrowser(job) {
   const state = job ? (job.status || "idle") : "idle";
   const pill = $("#br-state");
   if (pill) { pill.textContent = state.replace(/_/g, " ").toUpperCase(); pill.className = `auto-state st-${esc(state)}`; }
-  if ($("#br-activity")) $("#br-activity").textContent = job ? (job.activity || state) : "Idle — configure a target and start.";
+  if ($("#br-activity")) $("#br-activity").textContent = job ? (job.activity || state) : "Idle. Configure a target and start.";
   const pct = job ? Math.max(0, Math.min(100, Number(job.progress) || 0)) : 0;
   if ($("#br-progress")) $("#br-progress").style.transform = `scaleX(${pct / 100})`;
   if ($("#br-elapsed")) $("#br-elapsed").textContent = job ? agentElapsed(job.elapsed) : "";

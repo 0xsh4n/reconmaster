@@ -24,7 +24,7 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlparse
 
-from .utils import Target
+from .utils import Target, allows_subdomain_expansion
 
 
 def host_of(value: str) -> str:
@@ -75,7 +75,10 @@ class ScopeFilter:
                 self.authorized_ips.add(value)
             elif value:
                 self.authorized_hosts.add(value)
-                self.authorized_domains.add((t.registered_domain or value).lower())
+                # URLs and supplied subdomains stay exact-host scoped. Only a
+                # bare registrable apex grants its descendants.
+                if allows_subdomain_expansion(t):
+                    self.authorized_domains.add(value)
             if t.cidr:
                 try:
                     self.authorized_cidrs.append(ipaddress.ip_network(t.cidr, strict=False))
