@@ -164,6 +164,22 @@ body::after{
   linear-gradient(rgba(23,35,55,.035) 1px,transparent 1px),
   linear-gradient(90deg,rgba(23,35,55,.035) 1px,transparent 1px);}
 
+/* Light theme: the nav chrome used translucent --glass over a near-white page
+   (sidebar + top bar washed out) and a dark hardcoded tab fill (out-of-place
+   band). Give each an opaque surface and a defined border so they read clearly. */
+:root[data-theme="light"] .sidebar{
+  background:#fff;
+  border-right:1px solid var(--line-strong);
+}
+:root[data-theme="light"] .topbar{
+  background:rgba(255,255,255,.92);
+  border-bottom:1px solid var(--line-strong);
+}
+:root[data-theme="light"] .tabs{
+  background:rgba(255,255,255,.92);
+  border-bottom:1px solid var(--line-strong);
+}
+
 @keyframes ambientDrift{
   0%{transform:translate3d(0,0,0) scale(1)}
   100%{transform:translate3d(2.5%,2%,0) scale(1.06)}
@@ -348,7 +364,7 @@ a:hover{text-decoration:underline}
 }
 .topbar.is-scrolled{box-shadow:0 10px 28px rgba(0,0,0,.18)}
 .topbar-left{display:flex;align-items:center;gap:10px;min-width:0}
-.nav-toggle{display:none}
+.nav-toggle{display:none;flex:none}
 .crumbs{display:flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;white-space:nowrap}
 .crumb-root{color:var(--faint);font:500 10.5px var(--mono);text-transform:uppercase;letter-spacing:.08em}
 .crumb-sep{color:var(--faint);opacity:.55}
@@ -1113,7 +1129,7 @@ kbd{padding:2px 6px;border:1px solid var(--line);border-bottom-color:var(--line-
     box-shadow:var(--shadow-lg);background:var(--glass-strong);
   }
   .sidebar.open{transform:none}
-  .nav-toggle{display:grid}
+  .nav-toggle{display:grid;width:40px;height:40px}
   .nav-scrim{position:fixed;inset:0;z-index:70;background:rgba(2,4,7,.55);backdrop-filter:blur(3px)}
   .topbar{padding:9px 14px;gap:8px}
   .userbar .who{display:none}
