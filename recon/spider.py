@@ -317,9 +317,16 @@ class Spider:
                         link = clean_url(link)
                         if not link:
                             continue
+                        # JavaScript bundles are the richest source of API
+                        # routes on a SPA. Record them before the generic asset
+                        # filter (which intentionally skips images/fonts) and
+                        # do not waste a crawl request re-fetching them as HTML.
+                        if link.lower().split("?")[0].endswith(".js"):
+                            self.js_files.add(link)
+                            if link not in self.urls:
+                                self.urls.append(link)
+                            continue
                         if _is_asset(link):
-                            if link.lower().split("?")[0].endswith(".js"):
-                                self.js_files.add(link)
                             if link not in self.urls:
                                 self.urls.append(link)
                             continue
@@ -350,10 +357,14 @@ class Spider:
                                     self.visited.add(path)
                                     queue.append((path, depth + 1))
                 elif ctype in ("application/json", "application/javascript"):
+                    if "javascript" in ctype:
+                        self.js_files.add(resp.url)
                     for path in _extract_js_paths(body, resp.url):
                         path = clean_url(path)
                         if path and path not in self.urls:
                             self.urls.append(path)
+                            if path.lower().split("?")[0].endswith(".js"):
+                                self.js_files.add(path)
                 self.pages.append(page)
                 fetched += 1
             except Exception as exc:  # noqa: BLE001 - a dead link must not stop the crawl

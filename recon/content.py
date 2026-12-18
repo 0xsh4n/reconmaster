@@ -34,7 +34,7 @@ PATHS: list[tuple[str, str, str, str | None]] = [
     ("/.env", "Environment file", "critical", r"(?m)^[A-Z0-9_]{2,}="),
     ("/.env.local", "Environment file", "critical", r"(?m)^[A-Z0-9_]{2,}="),
     ("/.env.production", "Environment file", "critical", r"(?m)^[A-Z0-9_]{2,}="),
-    ("/config.json", "Config file", "medium", r"[:{]"),
+    ("/config.json", "Config file", "medium", r'^\s*[\{\[]'),
     ("/appsettings.json", "Config file", "high", r"ConnectionStrings|AllowedHosts"),
     ("/application.properties", "Config file", "high", r"(?m)^[a-z0-9.]+="),
     ("/wp-config.php.bak", "Config backup", "critical", r"DB_(?:NAME|USER|PASSWORD)"),
@@ -272,6 +272,13 @@ def discover(host: str, js_files: list[str] | None = None, timeout: float = 8.0,
         ctype = (r.headers.get("Content-Type", "") or "").lower()
         body = r.text[:8192] if r.text else ""
         clen = int(r.headers.get("Content-Length") or len(r.content or b""))
+        # Soft-404 baseline: a 200 HTML response matching the SPA catch-all is
+        # the same shell for every unknown path, not a real exposed file — even
+        # if a broad marker (e.g. ':' or '{') happens to occur in the shell.
+        if ("text/html" in ctype and bl.get("html")
+                and r.status_code == bl.get("status")
+                and abs(len(r.text[:4096]) - int(bl.get("len") or 0)) <= 64):
+            return None
         # directory listing
         if re.search(r"Index of /|<title>\s*Index of", body, re.I):
             return {"path": path, "url": url, "status": 200, "category": "Directory listing",

@@ -90,18 +90,40 @@ def baseline_severity(secret_type: str) -> str:
     """Deterministic severity for a secret type (fallback when AI triage is off)."""
     return _SEVERITY_BY_TYPE.get(secret_type, "medium")
 
-# LinkFinder-style endpoint/path extraction (trimmed).
+# LinkFinder-style endpoint/path extraction (trimmed).  Template literals are
+# included because modern bundles build API routes as `/api/employees/${id}`;
+# the placeholder is normalised to a testable `{id}` token below.
 _ENDPOINT_RE = re.compile(
-    r"""(?:"|')(
-        (?:/|\.\./|\./)[^"'><,;|*()%$^\\\[\]\s]{1,}            # paths starting / ./ ../
-        |[\w\-/]{1,}/[\w\-/]{1,}\.(?:php|asp|aspx|jsp|json|action|html?|do|js)(?:[?#][^"']*)?
-        |[\w\-/]{1,}/[\w\-/]{3,}(?:[?#][^"']*)?                 # dir/dir style routes
-        |[\w\-]{1,}\.(?:php|asp|aspx|jsp|json|action|do)(?:[?#][^"']*)?
-    )(?:"|')""",
+    r"""(?:"|'|`)(
+        (?:/|\.\./|\./)(?:[^"'`><,;|*()%^\\\[\]\s]|\$\{[^}]{0,80}\}){1,220}  # paths starting / ./ ../
+        |[\w\-/]{1,}/[\w\-/]{1,}\.(?:php|asp|aspx|jsp|json|action|html?|do|js)(?:[?#][^"'`]*)?
+        |[\w\-/]{1,}/[\w\-/]{3,}(?:[?#][^"'`]*)?                 # dir/dir style routes
+        |[\w\-]{1,}\.(?:php|asp|aspx|jsp|json|action|do)(?:[?#][^"'`]*)?
+    )(?:"|'|`)""",
     re.VERBOSE,
 )
 
 _IGNORE_ENDPOINT = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|css|woff2?|ttf|eot|ico|mp4|map)$", re.I)
+
+
+def normalize_endpoint(ep: str) -> str:
+    """Turn a bundle route into a stable, testable endpoint shape.
+
+    ``/api/employees/${a}/payslip`` -> ``/api/employees/{id}/payslip`` and
+    ``/api/employees?${i}`` -> ``/api/employees``.  This keeps templated routes
+    visible to the parameter inventory and the behavioral validators instead
+    of dropping them because they contain a JavaScript expression.
+    """
+    s = (ep or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\$\{[^}]{0,120}\}", "{id}", s)
+    # Query strings assembled entirely from template variables carry no testable
+    # value; keep the route itself.
+    s = re.sub(r"\?\{id\}$", "", s)
+    s = re.sub(r"&?[^=&/?]+=\{id\}(?=&|$)", "", s)
+    s = s.rstrip("?&")
+    return s
 
 
 def _scan_text(text: str, src_url: str) -> dict:
@@ -117,7 +139,7 @@ def _scan_text(text: str, src_url: str) -> dict:
             if len(secrets) >= 60:
                 break
     for m in _ENDPOINT_RE.finditer(text):
-        ep = m.group(1).strip()
+        ep = normalize_endpoint(m.group(1))
         if not ep or len(ep) > 180 or _IGNORE_ENDPOINT.search(ep):
             continue
         endpoints.add(ep)

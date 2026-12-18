@@ -35,6 +35,7 @@ from . import active as active_mod
 from . import ai as ai_mod
 from . import autonomous_memory as mem_mod
 from . import baseline as baseline_mod
+from . import behavior_checks
 from . import checklist as checklist_mod
 from . import content as content_mod
 from . import cvss as cvss_mod
@@ -1055,7 +1056,14 @@ class AutonomousExecutor:
         )
 
     def _cap_js_analyze(self, args: dict) -> dict:
-        return js_mod.analyze(args.get("js_urls", [])[:40], verify=self.verify_ssl, session=self.session)
+        raw = args.get("js_urls")
+        if not raw:
+            raw = args.get("urls") or args.get("url") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        js_urls = [u for u in (raw or []) if isinstance(u, str) and u.strip()][:40]
+        js_urls = [u for u in js_urls if self.scope.is_host_in_scope(u)[0]]
+        return js_mod.analyze(js_urls, verify=self.verify_ssl, session=self.session)
 
     def _cap_param_inventory(self, args: dict) -> dict:
         return params_mod.inventory(args["results"])
@@ -1070,15 +1078,69 @@ class AutonomousExecutor:
 
     # ---- Advanced authorized capabilities ----
     def _cap_sqli_validate(self, args: dict) -> dict:
-        targets = args.get("targets") or []
+        targets = list(args.get("targets") or [])
+
+        def _collect_from_urls(values: Any) -> None:
+            if isinstance(values, str):
+                values = [values]
+            for raw in (values or []):
+                url = str(raw or "").strip()
+                if not url or not self.scope.is_host_in_scope(url)[0]:
+                    continue
+                parsed = urlparse(url)
+                qs = parse_qs(parsed.query, keep_blank_values=True)
+                base_params = {k: (v[0] if isinstance(v, list) and v else "") for k, v in qs.items() if k}
+                base_url = urlunparse(parsed._replace(query=""))
+                if base_params:
+                    for name, val in list(base_params.items())[:4]:
+                        rest = {k: v for k, v in base_params.items() if k != name}
+                        targets.append(sqli_mod.Target(
+                            url=base_url, method="GET", param=name, location="query",
+                            value=val or ("a" if name.lower() in ("search", "q", "query", "name") else "1"),
+                            base_params=rest))
+                else:
+                    path = parsed.path.lower()
+                    if any(tok in path for tok in ("search", "query", "find", "filter")):
+                        params = ["q", "search", "query"]
+                    elif any(tok in path for tok in ("api", "list", "items", "users", "employees",
+                                                     "documents", "records", "orders", "products")):
+                        params = ["search", "id", "q"]
+                    else:
+                        continue
+                    for name in params:
+                        targets.append(sqli_mod.Target(
+                            url=base_url, method="GET", param=name, location="query",
+                            value="a" if name != "id" else "1", base_params={}))
+
+        _collect_from_urls(args.get("url"))
+        _collect_from_urls(args.get("urls"))
         if not targets:
             eps = (args.get("results", {}).get("params") or {}).get("endpoints", [])
             targets = sqli_mod.candidates(eps, max_params=int(args.get("max_params", 10)))
         # Strictly filter targets to authorized scope
         scoped = [t for t in targets if self.scope.is_host_in_scope(t.url)[0]]
+        if self.transport_send:
+            send = self.transport_send
+        else:
+            def send(method, url, *, params=None, data=None, headers=None,
+                     cookies=None, timeout=15, verify=False):
+                if not self.scope.is_host_in_scope(url)[0]:
+                    return sqli_mod.Resp(error="out of scope")
+                hdrs = {"User-Agent": DEFAULT_UA, **(headers or {})}
+                t0 = time.perf_counter()
+                try:
+                    r = self.session.request(
+                        method.upper(), url, params=params, data=data,
+                        headers=hdrs, cookies=cookies, timeout=timeout,
+                        verify=self.verify_ssl, allow_redirects=False)
+                    return sqli_mod.Resp(status=r.status_code, text=r.text or "",
+                                         elapsed=time.perf_counter() - t0)
+                except Exception as exc:  # noqa: BLE001
+                    return sqli_mod.Resp(error=str(exc)[:200],
+                                         elapsed=time.perf_counter() - t0)
         return sqli_mod.scan(
             scoped,
-            send=self.transport_send,
+            send=send,
             techniques=args.get("techniques") or ["error", "boolean", "time"],
             sleep=min(3, sqli_mod.SAFE_MAX_SLEEP),
             delay=max(0.0, 1.0 / max(1, self.rate_limit) * 0.2),
@@ -1202,47 +1264,152 @@ class AutonomousExecutor:
         return {"tested": tested, "findings": findings_out}
 
     def _cap_authz_boundary_check(self, args: dict) -> dict:
-        """Compare unauthenticated vs explicitly configured test-identity responses on GET routes."""
-        routes = [rt for rt in (args.get("routes") or []) if rt.get("method", "GET") == "GET" and self.scope.is_host_in_scope(rt.get("url", ""))[0]]
+        """Compare unauthenticated vs explicitly configured test-identity responses."""
+        routes: list[dict] = []
+        for rt in (args.get("routes") or []):
+            if isinstance(rt, dict) and rt.get("url"):
+                routes.append(dict(rt))
+        for key in ("url", "urls", "target"):
+            val = args.get(key)
+            if isinstance(val, str):
+                val = [val]
+            for u in (val or []):
+                if isinstance(u, str) and u.strip() and not any(r.get("url") == u for r in routes):
+                    routes.append({"url": u.strip(), "method": "GET"})
         identities = args.get("identities") or self.scope.test_identities or []
-        findings_out = []
+
+        def _fresh():
+            return _ScopedSession(self.scope, self.recorder, verify=self.verify_ssl)
+
+        # Establish an authenticated session per authorized test identity.
+        auth_pairs: list[tuple[dict, Any]] = []
+        for ident in identities[:3]:
+            if not isinstance(ident, dict):
+                continue
+            try:
+                sess, rec = authcrawl_mod.establish(
+                    _fresh, ident, scope=self.scope, timeout=self.timeout,
+                    verify=self.verify_ssl)
+            except Exception:  # noqa: BLE001
+                continue
+            if rec.get("authenticated"):
+                auth_pairs.append((ident, sess))
+                continue
+            # JSON-API login fallback: many API endpoints reject form-encoded
+            # credentials, so retry with a JSON body using the configured field
+            # names and keep the resulting cookie/header session.
+            login_url = str(ident.get("login_url") or "")
+            username = ident.get("username") or ident.get("email")
+            password = ident.get("password")
+            if (login_url and username and password
+                    and self.scope.is_host_in_scope(login_url)[0]):
+                try:
+                    jsess = _fresh()
+                    ufield = str(ident.get("username_field")
+                                 or ("email" if ident.get("email") else "username"))
+                    pfield = str(ident.get("password_field") or "password")
+                    lr = jsess.post(
+                        login_url,
+                        json={ufield: str(username), pfield: str(password)},
+                        timeout=self.timeout, verify=self.verify_ssl,
+                        headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"},
+                        allow_redirects=False,
+                    )
+                    ldata = None
+                    try:
+                        ldata = lr.json()
+                    except Exception:  # noqa: BLE001
+                        ldata = None
+                    bad_json = isinstance(ldata, dict) and (
+                        ldata.get("error") or "invalid" in str(ldata.get("message", "")).lower())
+                    if lr.status_code in (200, 201, 204) and not bad_json:
+                        auth_pairs.append((ident, jsess))
+                except Exception:  # noqa: BLE001
+                    pass
+
+        findings_out: list[dict] = []
         tested = 0
-        for rt in routes[:20]:
+        for rt in routes[:25]:
             if self.cancel_fn():
                 break
-            url = rt["url"]
+            if str(rt.get("method", "GET")).upper() != "GET":
+                continue
+            url = str(rt.get("url") or "")
+            if not url or not self.scope.is_host_in_scope(url)[0]:
+                continue
             tested += 1
             try:
-                unauth = self.session.get(url, timeout=self.timeout, verify=self.verify_ssl,
-                                          allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
-            except Exception:
+                unauth = _fresh().get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                      allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+            except Exception:  # noqa: BLE001
                 continue
-            # If OpenAPI marked endpoint as requiring auth or sensitive/admin, yet 200 unauthenticated
-            if (rt.get("auth_declared") or rt.get("sensitive")) and unauth.status_code == 200 and len(unauth.text or "") > 10:
-                findings_out.append({
-                    "url": url,
-                    "title": f"Unauthenticated access to sensitive/protected route ({rt.get('path')})",
-                    "severity": "high" if "admin" in url.lower() else "medium",
-                    "confidence": "high",
-                    "evidence": f"GET {url} returned HTTP 200 ({len(unauth.text)} bytes) without authentication headers.",
-                })
-            # If test identities provided, check horizontal/role differential
-            for ident in identities[:2]:
-                hdrs = {"User-Agent": DEFAULT_UA, **(ident.get("headers") or {})}
-                try:
-                    authed = self.session.get(url, timeout=self.timeout, verify=self.verify_ssl,
-                                              allow_redirects=False, headers=hdrs, cookies=ident.get("cookies"))
-                except Exception:
-                    continue
-                if unauth.status_code in (401, 403) and authed.status_code == 200 and rt.get("sensitive") and ident.get("role") in ("low", "user", "guest"):
+            path = urlparse(url).path.lower()
+            privileged = (bool(rt.get("sensitive")) or bool(rt.get("auth_declared"))
+                          or any(tok in path for tok in
+                                 ("admin", "internal", "manage", "permission",
+                                  "role", "audit", "settings")))
+            if privileged and unauth.status_code == 200 and len((unauth.text or "").strip()) > 10:
+                is_json = (unauth.text or "").lstrip().startswith(("{", "["))
+                if is_json or rt.get("auth_declared") or rt.get("sensitive"):
                     findings_out.append({
-                        "url": url,
-                        "title": f"Low-privilege identity '{ident.get('name', 'user')}' accessed sensitive route",
-                        "severity": "high",
-                        "confidence": "needs_manual_verification",
-                        "evidence": f"Unauthenticated returned HTTP {unauth.status_code}; role '{ident.get('role')}' returned HTTP 200.",
+                        "category": "API security",
+                        "title": f"Unauthenticated access to sensitive/protected route ({rt.get('path') or path})",
+                        "url": url, "endpoint": url, "method": "GET",
+                        "severity": "high" if "admin" in path else "medium",
+                        "confidence": "high",
+                        "validation_method": "unauthenticated access-control differential",
+                        "evidence": f"GET {url} returned HTTP 200 ({len(unauth.text or '')} bytes) without authentication.",
+                        "request_evidence": f"GET {url} (no cookies/authorization header)",
+                        "response_evidence": f"HTTP {unauth.status_code}: {validation_mod.redact((unauth.text or '')[:400])}",
+                        "reproduction_steps": [
+                            f"Send GET {url} without any session cookie or Authorization header.",
+                            "Observe sensitive JSON/data is returned instead of 401/403.",
+                        ],
+                        "description": "A protected route is reachable without authentication.",
+                        "remediation": "Enforce authentication on the route before returning data.",
+                        "source": "authz_boundary_check",
                     })
-        return {"tested": tested, "findings": findings_out}
+            for ident, sess in auth_pairs:
+                if self.cancel_fn():
+                    break
+                try:
+                    authed = sess.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                      allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+                except Exception:  # noqa: BLE001
+                    continue
+                role = str(ident.get("role") or ident.get("name") or "").lower()
+                low_role = any(tok in role for tok in
+                               ("employee", "user", "guest", "viewer", "member",
+                                "customer", "low", "basic"))
+                body = (authed.text or "").strip()
+                if (low_role and privileged and unauth.status_code in (401, 403)
+                        and authed.status_code == 200 and body[:1] in ("{", "[")
+                        and len(body) > 10):
+                    findings_out.append({
+                        "category": "API security",
+                        "title": f"Broken function-level authorization: low-privilege identity '{ident.get('name') or role}' reached {path}",
+                        "url": url, "endpoint": url, "method": "GET",
+                        "severity": "high",
+                        "confidence": "high",
+                        "validation_method": "low-privilege vs unauthenticated differential",
+                        "evidence": (f"Unauthenticated GET {url} returned HTTP {unauth.status_code}, "
+                                     f"but role '{ident.get('role') or role}' returned HTTP 200 "
+                                     f"with {len(body)} bytes from a privileged route."),
+                        "request_evidence": (f"GET {url} as test identity "
+                                             f"'{ident.get('name') or role}' ({ident.get('role') or 'low'})"),
+                        "response_evidence": f"HTTP {authed.status_code}: {validation_mod.redact(body[:400])}",
+                        "reproduction_steps": [
+                            f"Authenticate as the low-privilege test identity '{ident.get('name') or role}'.",
+                            f"Request GET {url}.",
+                            "Observe privileged data returned despite the low role.",
+                        ],
+                        "description": "A privileged route only checks authentication, not authorization.",
+                        "remediation": "Enforce role/function-level authorization on privileged routes.",
+                        "source": "authz_boundary_check",
+                    })
+        return {"tested": tested, "findings": findings_out,
+                "identities": [str(i.get("name") or i.get("role") or "identity")
+                               for i, _ in auth_pairs]}
 
     def _cap_interactsh_oob(self, args: dict) -> dict:
         start = tools_mod.interactsh_start()
@@ -2235,6 +2402,23 @@ class AutonomousEngine:
         urls.extend(spider_urls)
         params.extend(u for u in spider_urls if "?" in u)
 
+        # JS bundle endpoints are the primary API surface for SPAs. Surface
+        # them to the planner as concrete URLs (including templated paths that
+        # the brain can materialize) instead of leaving them buried in results.
+        js_endpoints: list[str] = []
+        jsa = res.get("jsanalyze") if isinstance(res.get("jsanalyze"), dict) else {}
+        for ep in (jsa.get("endpoints") or []):
+            if not isinstance(ep, str) or not ep.strip():
+                continue
+            raw = ep.strip()
+            candidate = raw if raw.startswith(("http://", "https://")) else raw
+            u = _in_scope_url(candidate)
+            if u:
+                js_endpoints.append(u)
+                urls.append(u)
+                if "?" in u:
+                    params.append(u)
+
         # OpenAPI specs are appended into a list; flatten their routes (the richest
         # grounding for an API target — method, path, params, auth, sensitivity).
         api_routes: list[dict] = []
@@ -2315,6 +2499,8 @@ class AutonomousEngine:
             # Endpoints returning 2xx JSON with NO authentication — exposed
             # surface to inspect first (config/log/data leaks live here).
             ctx["unauthenticated_endpoints"] = unauth_routes[:30]
+        if js_endpoints:
+            ctx["js_endpoints"] = _uniq(js_endpoints, 80)
         # Classify the surface so WSTG grounding can pick the applicable cases.
         surfaces = ["web"]
         if (api_routes or discovered_routes or unauth_routes
@@ -2344,7 +2530,113 @@ class AutonomousEngine:
             ctx["test_identities"] = identities
         return ctx
 
-    def _run_agentic_loop(self) -> None:
+    def _run_behavioral_probes(self, context: dict[str, Any] | None = None) -> None:
+        """Deterministic, evidence-backed behavioral checks over the discovered surface."""
+        if self.profile != "advanced_authorized":
+            return
+        p = AssessmentPhase.TARGETED_VULN_TESTING.value
+        base_url = self.target.url or f"https://{self.target.value}"
+        endpoints: list[str] = []
+
+        def add_ep(value: Any) -> None:
+            raw = str(value or "").strip()
+            if not raw:
+                return
+            if not raw.startswith(("http://", "https://")):
+                raw = urljoin(base_url.rstrip("/") + "/", raw)
+            if self.scope.is_host_in_scope(raw)[0] and raw not in endpoints:
+                endpoints.append(raw)
+
+        ctx = context or {}
+        for u in (ctx.get("urls") or []):
+            add_ep(u)
+        for u in (ctx.get("js_endpoints") or []):
+            add_ep(u)
+        for u in (ctx.get("params") or []):
+            add_ep(u)
+        jsa = self.results.get("jsanalyze") or {}
+        for ep in (jsa.get("endpoints") or []):
+            if isinstance(ep, str):
+                add_ep(ep)
+        for bucket in ((self.results.get("url_intel") or {}).get("categories") or {}).values():
+            for item in (bucket or []):
+                if isinstance(item, dict):
+                    add_ep(item.get("url"))
+                elif isinstance(item, str):
+                    add_ep(item)
+        for u in ((self.results.get("spider") or {}).get("urls") or []):
+            add_ep(u)
+        surface = self.results.get("agentic_surface") or {}
+        for row in (surface.get("discovered_api_routes") or []):
+            if isinstance(row, dict):
+                add_ep(row.get("url"))
+        for row in (surface.get("unauthenticated_endpoints") or []):
+            if isinstance(row, dict):
+                add_ep(row.get("url"))
+        param_rows = ((self.results.get("params") or {}).get("endpoints") or [])
+        for row in param_rows:
+            if isinstance(row, dict):
+                add_ep(row.get("url"))
+        discovered_rows = list(surface.get("discovered_api_routes") or [])
+        for row in (ctx.get("discovered_api_routes") or []):
+            if row not in discovered_rows:
+                discovered_rows.append(row)
+        openapi_rows = list(surface.get("openapi_routes") or [])
+        for row in (ctx.get("openapi_routes") or []):
+            if row not in openapi_rows:
+                openapi_rows.append(row)
+
+        try:
+            validator = behavior_checks.BehaviorValidator(
+                scope=self.scope,
+                make_session=lambda: _ScopedSession(
+                    self.scope, self.executor.recorder, verify=self.verify_ssl),
+                base_url=base_url,
+                identities=list(getattr(self.scope, "test_identities", None) or []),
+                timeout=self.timeout,
+                verify=self.verify_ssl,
+                cancel=self._is_cancelled,
+                emit=self._emit,
+            )
+            out = validator.run(
+                endpoints=endpoints,
+                discovered_routes=discovered_rows,
+                params=param_rows,
+                openapi_routes=openapi_rows,
+            )
+        except Exception as exc:  # noqa: BLE001 - probes must never sink the phase
+            self._emit("OBSERVATION", p, f"Behavioral probes skipped: {type(exc).__name__}: {exc}")
+            return
+
+        findings = out.get("findings") or []
+        for f in findings:
+            if not isinstance(f, dict):
+                continue
+            endpoint = str(f.get("endpoint") or "")
+            if not endpoint or not self.scope.is_host_in_scope(endpoint)[0]:
+                continue
+            cid = self.analyst._cid(
+                str(f.get("category") or ""), endpoint,
+                str(f.get("parameter") or f.get("title") or ""))
+            cand = dict(f)
+            cand["id"] = cid
+            cand["asset"] = self.target.value
+            cand.setdefault("source", "behavior_validation")
+            self.memory.upsert_candidate(cand)
+        self.results["behavior_validation"] = {
+            "tested": out.get("tested", 0),
+            "findings": len(findings),
+            "notes": out.get("notes") or [],
+            "identities": out.get("identities") or [],
+        }
+        self._emit(
+            "RESULT", p,
+            f"Behavioral probes completed {out.get('tested', 0)} request(s) and produced "
+            f"{len(findings)} confirmed candidate(s).",
+            evidence_ref="behavior_validation",
+        )
+
+    def _run_agentic_loop(self, context: dict[str, Any] | None = None) -> None:
         docker_ready = bool(tools_mod.container_running())
         available = {
             name: spec for name, spec in APPROVED_CAPABILITIES.items()
@@ -2358,7 +2650,7 @@ class AutonomousEngine:
             phase=AssessmentPhase.TARGETED_VULN_TESTING.value,
         )
         summary = brain.run(
-            self._build_agentic_context(),
+            context or self._build_agentic_context(),
             goal=("Identify and, where a validator capability yields hard evidence, "
                   "prove web/API vulnerabilities on the authorized in-scope target."),
         )
@@ -2801,13 +3093,33 @@ class AutonomousEngine:
                         cinfo = (cr["data"] or {}).get("cors") or {}
                         cid = self.analyst._cid("CORS", task["target"], "cors")
                         if cinfo.get("risk") in ("high", "medium"):
+                            acao = cinfo.get("acao") or "*"
+                            acac = cinfo.get("acac")
+                            origin = "https://untrusted.example"
+                            header_ev = f"Access-Control-Allow-Origin: {acao}"
+                            if acac:
+                                header_ev += f"; Access-Control-Allow-Credentials: {acac}"
                             self.memory.upsert_candidate({
                                 "id": cid,
+                                "category": "CORS misconfiguration",
+                                "title": "Permissive CORS policy allows arbitrary origins",
+                                "severity": "high" if cinfo.get("risk") == "high" else "medium",
                                 "state": "confirmed",
                                 "confidence": "confirmed",
-                                "evidence": cinfo.get("note", "CORS origin reflection confirmed"),
-                                "reproduction_steps": [f"Send GET {task['target']} with Origin: https://untrusted.example",
-                                                       f"Observe {cinfo.get('note', 'reflected origin')}"],
+                                "endpoint": task["target"],
+                                "method": "GET",
+                                "validation_method": "cors_validate origin reflection probe",
+                                "evidence": (f"Response to GET {task['target']} with Origin: {origin} returned "
+                                             f"{header_ev} ({cinfo.get('note', '')})."),
+                                "request_evidence": f"GET {task['target']} with Origin: {origin}",
+                                "response_evidence": header_ev,
+                                "reproduction_steps": [
+                                    f"Send GET {task['target']} with header 'Origin: {origin}'.",
+                                    f"Observe {header_ev} in the response.",
+                                ],
+                                "description": "The server returns a permissive CORS policy for arbitrary origins.",
+                                "remediation": "Use an explicit origin allow-list and do not combine wildcards with credentialed responses.",
+                                "source": "cors_validate",
                             })
                         else:
                             self.memory.upsert_candidate({
@@ -2827,17 +3139,25 @@ class AutonomousEngine:
                                                                rationale="Check authentication & authorization boundaries on OpenAPI routes"))
                     if az and az.get("ok"):
                         for hit in (az["data"] or {}).get("findings") or []:
-                            cid = self.analyst._cid("API authorization", hit["url"], hit["title"])
+                            cid = self.analyst._cid("API security", hit.get("url", ""), hit.get("title", ""))
+                            confirmed_hit = hit.get("confidence") == "high"
                             self.memory.upsert_candidate({
                                 "id": cid,
-                                "category": "API security",
+                                "category": hit.get("category") or "API security",
                                 "title": hit["title"],
                                 "severity": hit["severity"],
-                                "confidence": "confirmed" if hit["confidence"] == "high" else "needs-validation",
-                                "state": "confirmed" if hit["confidence"] == "high" else "needs_manual_verification",
-                                "endpoint": hit["url"],
-                                "evidence": hit["evidence"],
-                                "remediation": "Enforce server-side authentication and role-based authorization on all sensitive routes.",
+                                "confidence": "confirmed" if confirmed_hit else "needs-validation",
+                                "state": "confirmed" if confirmed_hit else "needs_manual_verification",
+                                "endpoint": hit.get("url", ""),
+                                "method": hit.get("method", "GET"),
+                                "parameter": hit.get("parameter", ""),
+                                "validation_method": hit.get("validation_method") or "authz_boundary_check",
+                                "evidence": hit.get("evidence", ""),
+                                "request_evidence": hit.get("request_evidence", ""),
+                                "response_evidence": hit.get("response_evidence", ""),
+                                "reproduction_steps": hit.get("reproduction_steps") or [],
+                                "description": hit.get("description", ""),
+                                "remediation": hit.get("remediation") or "Enforce server-side authentication and role-based authorization on all sensitive routes.",
                                 "source": "authz_boundary_check",
                             })
 
@@ -2861,6 +3181,22 @@ class AutonomousEngine:
                 if not self._wait_for_approval():
                     self._emit("DECISION", p, "Intrusive validation skipped (approval declined or cancelled).")
                     return
+
+            # Build the discovered surface once: deterministic probes need it and
+            # the reasoning loop consumes the same context (avoids duplicate
+            # discovery requests and keeps both layers looking at one surface).
+            agentic_ctx: dict[str, Any] | None = None
+            try:
+                agentic_ctx = self._build_agentic_context()
+            except Exception as exc:  # noqa: BLE001 — discovery is best-effort
+                self._emit("OBSERVATION", p, f"Agentic surface build failed: {exc}")
+            # Deterministic behavioral probes: generic, evidence-backed checks
+            # (IDOR/BOLA, BFLA, mass assignment, stored/reflected XSS, SQLi,
+            # CORS, operator injection, reset tokens, session fixation, etc.).
+            # They run before the reasoning loop so every proven behavior has
+            # full request/response/reproduction evidence even if the model
+            # misses it.
+            self._run_behavioral_probes(agentic_ctx)
 
             # 1. SQLi validation via native recon/sqli.py
             eps = (self.results.get("params") or {}).get("endpoints") or []
@@ -2975,7 +3311,7 @@ class AutonomousEngine:
             # observes the surface above and drives validators hypothesis-first.
             if self._agentic_enabled():
                 try:
-                    self._run_agentic_loop()
+                    self._run_agentic_loop(agentic_ctx)
                 except Exception as exc:  # noqa: BLE001 - the loop must never sink the phase
                     self._emit("OBSERVATION", p, f"Agentic loop ended with an error: {exc}")
             return

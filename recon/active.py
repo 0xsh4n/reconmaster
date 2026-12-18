@@ -219,6 +219,7 @@ def _cors_probe(url: str, http, verify_ssl: bool, timeout: float) -> dict | None
     acac = (resp.headers.get("Access-Control-Allow-Credentials") or "").lower()
     if not acao:
         return {"acao": None, "note": "no CORS headers"}
+    ctype = (resp.headers.get("Content-Type") or "").lower()
     reflects = acao == origin
     wildcard = acao == "*"
     risk, note = "info", f"ACAO={acao[:80]}"
@@ -228,6 +229,15 @@ def _cors_probe(url: str, http, verify_ssl: bool, timeout: float) -> dict | None
         risk, note = "medium", "reflects arbitrary Origin"
     elif wildcard and acac == "true":
         risk, note = "medium", "wildcard ACAO with credentials"
+    elif wildcard:
+        # Wildcard on public HTML is not a meaningful CORS flaw: the browser
+        # forbids sending credentials with '*', so any origin can only read
+        # content that is already public. On API/non-HTML responses it exposes
+        # readable data, so it remains reportable.
+        if "text/html" in ctype:
+            risk, note = "info", "wildcard ACAO on public HTML document"
+        else:
+            risk, note = "medium", "wildcard ACAO allows any origin"
     return {"acao": acao, "acac": acac or None, "reflects_origin": reflects,
             "wildcard": wildcard, "risk": risk, "note": note}
 

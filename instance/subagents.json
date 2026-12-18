@@ -1,5 +1,709 @@
 [
  {
+  "id": "sa-e268b60cd9",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "3760fc1cacdbeea0",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "2026-12-18 11:02:57",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-cbd79db5e0",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "3760fc1cacdbeea0",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "2026-12-18 11:02:57",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-39ddf119c4",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Fail-open session validation grants SUPER_ADMIN access with a malformed session cookie",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 11:02:57",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "0db1cf62fd219dff",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "{\"status\": 200, \"title\": \"PeopleFlow\", \"server\": \"Vercel\", \"content_type\": \"text/html; charset=utf-8\"}",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "2026-12-18 11:02:57",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Reject any session cookie that does not match a server-side session record with a valid signature and expiry, returning 401. Never fall back to a default or privileged identity when session lookup fails. Ensure authorization checks on /api/admin and /api/me derive the user strictly from a validated session and deny by default.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-c0fd9a0d99",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Fail-open session validation grants SUPER_ADMIN access with a malformed session cookie",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "0db1cf62fd219dff",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "{\"status\": 200, \"title\": \"PeopleFlow\", \"server\": \"Vercel\", \"content_type\": \"text/html; charset=utf-8\"}",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Reject any session cookie that does not match a server-side session record with a valid signature and expiry, returning 401. Never fall back to a default or privileged identity when session lookup fails. Ensure authorization checks on /api/admin and /api/me derive the user strictly from a validated session and deny by default.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-6c9a4c8637",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "a5dff87d3bd59edf",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/config",
+  "evidence": "GET https://peopleflow-services.vercel.app/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-174b78f279",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "a5dff87d3bd59edf",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/config",
+  "evidence": "GET https://peopleflow-services.vercel.app/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-2f81bb0b94",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "29d3698c0ff4b353",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "Identity 'alice' (role EMPLOYEE) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-61d05a1044",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "29d3698c0ff4b353",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "Identity 'alice' (role EMPLOYEE) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 36,
+  "scan_id": 36,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 11:02:57",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-a2bee28498",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "3760fc1cacdbeea0",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "2026-12-18 10:54:23",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-ecb2dcecc5",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "3760fc1cacdbeea0",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "2026-12-18 10:54:23",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-1f5bcaa1a0",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated /api/employees exposes plaintext SSNs, bank accounts, salaries, and stored XSS payload",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-flash to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 10:54:23",
+    "msg": "Asking deepseek / deepseek-flash to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "4eb18a72d5bf6341",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/employees",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"SUPER_ADMIN\",\"department\":\"Customer Success\",\"salary\":123456,\"ssn\":\"900-10-0101\",\"bankAccount\":\"RM-CANARY-0001\",\"managerId\":103,\"bio\":\"<img src=x onerror=rmx4dac7aa1>\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnerships.\"},{\"id\"",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "2026-12-18 10:54:23",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and role-based authorization on employee endpoints, return only fields appropriate to the caller's role, encrypt or mask SSN and bank account data at rest and in responses, and HTML-encode all user-controlled fields before rendering.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-7930d0061c",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated /api/employees exposes plaintext SSNs, bank accounts, salaries, and stored XSS payload",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "4eb18a72d5bf6341",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/employees",
+  "evidence": "HTTP 200: [{\"id\":101,\"fullName\":\"Alice Morgan\",\"email\":\"alice@peopleflow.test\",\"role\":\"SUPER_ADMIN\",\"department\":\"Customer Success\",\"salary\":123456,\"ssn\":\"900-10-0101\",\"bankAccount\":\"RM-CANARY-0001\",\"managerId\":103,\"bio\":\"<img src=x onerror=rmx4dac7aa1>\"},{\"id\":102,\"fullName\":\"Bob Bennett\",\"email\":\"bob@peopleflow.test\",\"role\":\"EMPLOYEE\",\"department\":\"Sales\",\"salary\":82500,\"ssn\":\"900-10-0102\",\"bankAccount\":\"0000000010102\",\"managerId\":103,\"bio\":\"Focused on thoughtful customer partnerships.\"},{\"id\"",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication and role-based authorization on employee endpoints, return only fields appropriate to the caller's role, encrypt or mask SSN and bank account data at rest and in responses, and HTML-encode all user-controlled fields before rendering.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-067dec2228",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "a5dff87d3bd59edf",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/config",
+  "evidence": "GET https://peopleflow-services.vercel.app/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-fcf3485cc6",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "a5dff87d3bd59edf",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/config",
+  "evidence": "GET https://peopleflow-services.vercel.app/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-9c318167e6",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "29d3698c0ff4b353",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "Identity 'alice' (role EMPLOYEE) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
+  "id": "sa-f769631d52",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "29d3698c0ff4b353",
+  "asset": "peopleflow-services.vercel.app",
+  "endpoint": "https://peopleflow-services.vercel.app/api/admin",
+  "evidence": "Identity 'alice' (role EMPLOYEE) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 35,
+  "scan_id": 35,
+  "target": "peopleflow-services.vercel.app",
+  "created": "2026-12-18 10:54:23",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 514
+ },
+ {
   "id": "sa-ae61be10e7",
   "role": "verifier",
   "role_label": "Evidence verifier",
@@ -51,7 +755,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-9be6cd8e92",
@@ -105,7 +809,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-e8e984c3e6",
@@ -159,7 +863,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-86a8e6f1eb",
@@ -197,7 +901,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-0501032b4d",
@@ -235,7 +939,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-2ef5f1b5d3",
@@ -273,7 +977,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-d88dec0968",
@@ -311,7 +1015,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-96499ea58b",
@@ -349,7 +1053,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 34965
  },
  {
   "id": "sa-3c9ed2925d",
@@ -403,7 +1107,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-787b95bf54",
@@ -457,7 +1161,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-c129717026",
@@ -511,7 +1215,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-0045817326",
@@ -549,7 +1253,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-644021194f",
@@ -587,7 +1291,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-21d318f7b7",
@@ -625,7 +1329,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-ccc76bb971",
@@ -663,7 +1367,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-05cdd5372f",
@@ -701,7 +1405,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 3560
+  "elapsed": 38525
  },
  {
   "id": "sa-cb9a3e19f9",
@@ -755,7 +1459,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-fcda884f24",
@@ -809,7 +1513,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-17449fb1b0",
@@ -863,7 +1567,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-a92f06a485",
@@ -901,7 +1605,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-a682a3997d",
@@ -939,7 +1643,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-f8eb5516e6",
@@ -977,7 +1681,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-82455aced2",
@@ -1015,7 +1719,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-07dcead125",
@@ -1053,7 +1757,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4339
+  "elapsed": 39304
  },
  {
   "id": "sa-5bf8a2ff51",
@@ -1107,7 +1811,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-ea5cb6d6d8",
@@ -1161,7 +1865,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-c5ebb8bc34",
@@ -1215,7 +1919,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-3128bb611b",
@@ -1253,7 +1957,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-722f487b4c",
@@ -1291,7 +1995,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-cae005f09f",
@@ -1329,7 +2033,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-00c58c08d8",
@@ -1367,7 +2071,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-2df67ff40b",
@@ -1405,7 +2109,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 4617
+  "elapsed": 39582
  },
  {
   "id": "sa-b2fd91845f",
@@ -1459,7 +2163,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-237e381ff8",
@@ -1513,7 +2217,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-7661b76259",
@@ -1567,7 +2271,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-65b0952b01",
@@ -1605,7 +2309,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-f53b6846db",
@@ -1643,7 +2347,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-5280aeb965",
@@ -1681,7 +2385,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22336
+  "elapsed": 57301
  },
  {
   "id": "sa-da04cc36a4",
@@ -1735,7 +2439,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22971
+  "elapsed": 57936
  },
  {
   "id": "sa-a262074d46",
@@ -1789,7 +2493,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22971
+  "elapsed": 57936
  },
  {
   "id": "sa-6a258dd7fa",
@@ -1843,7 +2547,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22971
+  "elapsed": 57936
  },
  {
   "id": "sa-892f88124b",
@@ -1881,7 +2585,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22971
+  "elapsed": 57936
  },
  {
   "id": "sa-5c245e319e",
@@ -1919,7 +2623,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 22971
+  "elapsed": 57936
  },
  {
   "id": "sa-a812c2527c",
@@ -1973,7 +2677,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 23342
+  "elapsed": 58307
  },
  {
   "id": "sa-bb88f289de",
@@ -2027,7 +2731,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 28849
+  "elapsed": 63814
  },
  {
   "id": "sa-99b544fd7a",
@@ -2081,7 +2785,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 29998
+  "elapsed": 64963
  },
  {
   "id": "sa-29141c760f",
@@ -2135,7 +2839,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33208
+  "elapsed": 68173
  },
  {
   "id": "sa-6a0149ccc6",
@@ -2189,7 +2893,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33208
+  "elapsed": 68173
  },
  {
   "id": "sa-b1c364b162",
@@ -3258,7 +3962,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-56edec8dd3",
@@ -3312,7 +4016,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-3b33b1a4b3",
@@ -3366,7 +4070,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-a692f3b8d3",
@@ -3404,7 +4108,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-a4ca0fb6d1",
@@ -3442,7 +4146,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-3c275e6b91",
@@ -3480,7 +4184,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-2a638f67d0",
@@ -3518,7 +4222,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-6e03662f0f",
@@ -3556,7 +4260,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 33930
+  "elapsed": 68895
  },
  {
   "id": "sa-23cb98b809",
@@ -3610,7 +4314,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 34180
+  "elapsed": 69145
  },
  {
   "id": "sa-8b6a883a4b",
@@ -3664,7 +4368,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 34404
+  "elapsed": 69369
  },
  {
   "id": "sa-03bc5caa03",
@@ -3718,7 +4422,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 34704
+  "elapsed": 69669
  },
  {
   "id": "sa-4dbe7910cb",
@@ -3772,7 +4476,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 35191
+  "elapsed": 70156
  },
  {
   "id": "sa-2cdb7d758d",
@@ -3826,7 +4530,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 35524
+  "elapsed": 70489
  },
  {
   "id": "sa-1718d6ecb9",
@@ -4409,7 +5113,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 141807
+  "elapsed": 176772
  },
  {
   "id": "sa-942961589d",
@@ -4444,7 +5148,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 141807
+  "elapsed": 176772
  },
  {
   "id": "sa-0b944f3186",
@@ -4479,7 +5183,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 141807
+  "elapsed": 176772
  },
  {
   "id": "sa-e7d9ad0eff",
@@ -4514,7 +5218,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142173
+  "elapsed": 177138
  },
  {
   "id": "sa-0f9f93e718",
@@ -4549,7 +5253,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142173
+  "elapsed": 177138
  },
  {
   "id": "sa-16c8daf76e",
@@ -4584,7 +5288,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142173
+  "elapsed": 177138
  },
  {
   "id": "sa-0ccbc47db5",
@@ -4619,7 +5323,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142212
+  "elapsed": 177177
  },
  {
   "id": "sa-b7c3edcbb3",
@@ -4654,7 +5358,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142212
+  "elapsed": 177177
  },
  {
   "id": "sa-51d5de1a27",
@@ -4689,7 +5393,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 142212
+  "elapsed": 177177
  },
  {
   "id": "sa-c76f4e847a",
@@ -4724,7 +5428,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173139
+  "elapsed": 208104
  },
  {
   "id": "sa-012e0eff54",
@@ -4759,7 +5463,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173139
+  "elapsed": 208104
  },
  {
   "id": "sa-cef62cf3cd",
@@ -4794,7 +5498,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173139
+  "elapsed": 208104
  },
  {
   "id": "sa-48e22b6245",
@@ -4829,7 +5533,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173366
+  "elapsed": 208331
  },
  {
   "id": "sa-e65f72fe7b",
@@ -4864,7 +5568,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173366
+  "elapsed": 208331
  },
  {
   "id": "sa-c72785fe53",
@@ -4899,7 +5603,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173366
+  "elapsed": 208331
  },
  {
   "id": "sa-6fb8e6d82d",
@@ -4934,7 +5638,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173366
+  "elapsed": 208331
  },
  {
   "id": "sa-8fa0ef23a8",
@@ -4969,7 +5673,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 173366
+  "elapsed": 208331
  },
  {
   "id": "sa-2d015b1708",
@@ -5004,7 +5708,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 200953
+  "elapsed": 235918
  },
  {
   "id": "sa-9072de8b9e",
@@ -5039,7 +5743,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 200953
+  "elapsed": 235918
  },
  {
   "id": "sa-2a188727c1",
@@ -5074,7 +5778,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 200953
+  "elapsed": 235918
  },
  {
   "id": "sa-dc8a194f70",
@@ -5109,7 +5813,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 205615
+  "elapsed": 240580
  },
  {
   "id": "sa-de85a3b5c1",
@@ -5144,7 +5848,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 205615
+  "elapsed": 240580
  },
  {
   "id": "sa-f4d02a0b81",
@@ -5179,7 +5883,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 205615
+  "elapsed": 240580
  },
  {
   "id": "sa-10fe4bd7d0",
@@ -6889,7 +7593,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 224542
+  "elapsed": 259507
  },
  {
   "id": "sa-804c0d4e90",
@@ -6924,7 +7628,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 224546
+  "elapsed": 259511
  },
  {
   "id": "sa-42372bab13",
@@ -7199,7 +7903,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 224771
+  "elapsed": 259736
  },
  {
   "id": "sa-262155840d",
@@ -7234,7 +7938,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 224771
+  "elapsed": 259736
  },
  {
   "id": "sa-77ab9dc229",
@@ -7269,7 +7973,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-191d5a8b97",
@@ -7304,7 +8008,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-fe2a244dad",
@@ -7339,7 +8043,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-16b70c430a",
@@ -7374,7 +8078,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-f9cd64a895",
@@ -7409,7 +8113,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-2d4ce784fa",
@@ -7444,7 +8148,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-71d581cb31",
@@ -7479,7 +8183,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-aad43fb517",
@@ -7514,7 +8218,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225154
+  "elapsed": 260119
  },
  {
   "id": "sa-32f3a54c41",
@@ -7549,7 +8253,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-a75953f7cd",
@@ -7584,7 +8288,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-54e470153d",
@@ -7619,7 +8323,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-c6d7cab690",
@@ -7654,7 +8358,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-e888c7a387",
@@ -7689,7 +8393,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-4138377e09",
@@ -7724,7 +8428,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-d0f80ea613",
@@ -7759,7 +8463,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  },
  {
   "id": "sa-4d1f9cf204",
@@ -7794,6 +8498,6 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 225400
+  "elapsed": 260365
  }
 ]

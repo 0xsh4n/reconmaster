@@ -34,6 +34,7 @@ Design principles (why this is safe and useful, not a model freelancing):
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -68,11 +69,14 @@ _ARG_HINTS: dict[str, dict[str, str]] = {
     "cors_validate": {"url": "absolute URL to test CORS on"},
     "spider": {"url": "base URL to crawl"},
     "param_inventory": {"urls": "list of URLs to inventory parameters for"},
-    "js_analyze": {"urls": "list of JS URLs to analyze"},
-    "sqli_validate": {"urls": "list of URLs with a query parameter to test, e.g. http://h/p?id=1"},
+    "js_analyze": {"js_urls": "list of JS URLs to analyze (or 'urls')", "urls": "alias for js_urls"},
+    "sqli_validate": {"urls": "list of URLs with a query parameter to test, e.g. http://h/p?id=1",
+                      "url": "single URL alias", "targets": "optional explicit target objects"},
     "xss_validate": {"urls": "list of URLs with a reflected query parameter"},
     "traversal_check": {"urls": "list of URLs with a file/path parameter"},
-    "authz_boundary_check": {"urls": "list of object URLs to test cross-identity access on"},
+    "authz_boundary_check": {"urls": "list of object/route URLs to test cross-identity access on",
+                             "url": "single URL alias", "routes": "optional route dicts",
+                             "identities": "optional test identity objects"},
     "curl_replay": {"url": "URL", "method": "HTTP method", "headers": "dict", "body": "string"},
     "interactsh_oob": {"url": "URL to inject an OOB canary into"},
     "nuclei_scan": {"url": "base URL for template scan"},
@@ -89,15 +93,21 @@ Work hypothesis-first. Each turn you:
 4. When a hypothesis is confirmed by tool evidence, report it as a finding.
 
 Cover the whole surface, not just one bug class — these are all in scope and each is cheap to test:
-* **Exposed/unauth endpoints.** Fetch every `unauthenticated_endpoint` and any `discovered_api_route` with `http_get` BEFORE logging in. A 2xx that returns config, secrets, logs, internal data or a full listing without a session is itself a finding (broken access control / information disclosure). Also retry sensitive routes after logging in to compare.
-* **Injection on parameters.** For any URL with a query parameter or any endpoint that takes a search/filter/id value, call `sqli_validate` (and `xss_validate` for values reflected in a response) with that URL — e.g. `.../search?q=1` or `.../employees?search=x`. Do this even when the parameter is not obviously vulnerable; the validators decide.
-* **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`.
-* **CORS.** When a response carries `Access-Control-Allow-Origin: *` or reflects the Origin with credentials allowed, record it as a finding (use `cors_validate` when available).
-* **Verbose errors / enumeration.** Send malformed input, wrong methods, and bad credentials. A stack trace, SQL error, framework debug page, or a login/response that differs for valid vs invalid users (user enumeration) is a finding — cite the differing responses.
+* **Exposed/unauth endpoints.** Fetch every `unauthenticated_endpoint` and any `discovered_api_route` / `js_endpoint` with `http_get` BEFORE logging in. A 2xx that returns config, secrets, logs, internal data or a full listing without a session is itself a finding (broken access control / information disclosure). Then retry sensitive routes while authenticated to compare.
+* **Injection on parameters.** For any URL with a query parameter or any endpoint that takes a search/filter/id value, call `sqli_validate` (and `xss_validate` for values reflected in a response) with that URL — e.g. `.../search?q=1` or `.../employees?search=x`. Do this even when the parameter is not obviously vulnerable; the validators decide. If `error` and `boolean` techniques agree, the SQLi is confirmed.
+* **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`. For stored XSS write a canary through a profile/update endpoint, then fetch a view that renders it.
+* **Object-level access control (IDOR/BOLA).** With the low-privilege identity, map a resource route like `/api/employees/101` or `/api/employees/101/payslip`; enumerate sibling/observed/neighbor ids (e.g. 102, 108, 1..5) and compare the returned `id` with your own. A 200 carrying another user's record or sub-resource is confirmed.
+* **Function-level access control / privilege escalation.** As the low-privilege identity, call discovered `/admin`, `/internal`, `/manage` routes; a 200 with real data proves BFLA. POST to discovered role routes (e.g. `/api/admin/role`) with `{"userId": <low id>, "role": "SUPER_ADMIN"}`; if the response confirms the elevated role, privilege escalation is confirmed.
+* **Mass assignment.** Send a profile/account update request (PATCH/POST/PUT) with privileged fields such as `role`, `salary`, `bankAccount`, `isAdmin` and observe whether they are accepted/returned.
+* **Query-operator injection.** On list endpoints returning records with an owner key (e.g. `employeeId`), compare `filter[employeeId][$ne]=<your id>` against `filter[employeeId]=<your id>`; documents owned by others confirm an ownership bypass.
+* **CORS.** When a response carries `Access-Control-Allow-Origin: *` or reflects the Origin with credentials allowed, confirm it with `cors_validate`.
+* **Verbose errors / enumeration / reset / sessions.** Send malformed input, wrong methods, bad credentials and compare responses. A SQL error/stack trace is both injection evidence and information disclosure. Compare login responses for a known vs unknown account; request password reset twice and compare tokens (sequential/predictable) and check reuse; GET the session endpoint before and after login to see whether the pre-auth session id/cookie was rotated; try a malformed session cookie on a privileged route to detect fail-open auth.
 
 Work `wstg_cases` as your checklist: it lists the OWASP WSTG test cases (id + name) that apply to this surface. Prefer driving an applicable case you have NOT tested yet over repeating one you already ran, so coverage is systematic. When you report a finding, name the WSTG case it proves in the title or evidence where you can.
 
-If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get`, then reuse the session on later calls (the session cookie persists automatically). Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
+If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get` (a JSON body works for JSON APIs), then reuse the session on later calls (the session cookie persists automatically). After login changes session state, earlier requests MAY be retried against the authenticated session. Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
+
+Evidence discipline: every finding must quote the exact request and concrete response status/body substring that demonstrates it. A category must match the observed behavior — a plain 200 JSON containing only a session id is not "Information disclosure"; label it as cookie/session only if the id actually failed to rotate. Never report a generic endpoint as vulnerable solely because it returned 200.
 
 Stop (set "done": true) when: the promising hypotheses are resolved, the remaining surface is out of scope or needs capabilities you lack, or further calls would be redundant. Be decisive and economical — you have a limited step budget.
 
@@ -116,6 +126,12 @@ Set "action" to null when you only want to record reasoning or stop. Set "findin
 SYNTH_SYSTEM = """You are finalizing an authorized penetration test. Below is the full history of tool calls you made and the (redacted) responses you observed.
 
 List EVERY vulnerability you CONFIRMED with concrete evidence from those tool results. Do not invent findings; include only what the recorded responses actually demonstrate. For a multi-step exploit (e.g. leak credentials -> log in -> change another user's data), report the end-to-end impact as one finding.
+
+The finding's `category` must fit the observed behavior in the recorded responses. In particular:
+* `Information disclosure` requires actual secrets/config (sessionSecret, API/third-party keys), plaintext PII (ssn/bankAccount), request logs, a verbose SQL/stack error, or distinguishable valid-vs-unknown login errors in the body. A normal 200 whose body only has a sessionId is NOT information disclosure.
+* `API security` requires an access-control bypass shown in the responses: another user's record returned for a different id, privileged/admin data reachable by the low-privilege identity, role escalation, mass-assigned privileged fields, fail-open invalid session, or operator-injection returning other owners' records.
+* `SQL injection` requires SQL error/boolean differential evidence; `Cross-site scripting` requires unencoded HTML reflection/stored canary; `CORS misconfiguration` requires a permissive Access-Control-Allow-Origin header; `Cookie security` requires evidence the pre-auth session id/cookie was retained after login.
+If a response does not meet the bar, omit the finding rather than guessing.
 
 Respond with ONLY a JSON object:
 {
@@ -139,13 +155,13 @@ If you confirmed nothing, return {"findings": []}."""
 
 @dataclass
 class ReActConfig:
-    max_steps: int = 36
-    max_repairs: int = 2
-    wall_clock_s: float = 600.0
-    max_consecutive_dead_ends: int = 4
-    history_window: int = 8
-    max_tokens: int = 760
-    step_timeout_s: float = 40.0
+    max_steps: int = 60
+    max_repairs: int = 4
+    wall_clock_s: float = 900.0
+    max_consecutive_dead_ends: int = 6
+    history_window: int = 10
+    max_tokens: int = 900
+    step_timeout_s: float = 45.0
 
 
 @dataclass
@@ -174,6 +190,40 @@ def candidates_from_tool_result(tool: str, data: dict,
     ``_run_phase`` can adopt later to remove its inline duplicates.
     """
     out: list[dict] = []
+    if tool == "cors_validate" and isinstance(data, dict):
+        cors = data.get("cors") if isinstance(data.get("cors"), dict) else {}
+        url = str(data.get("url") or "")
+        risk = cors.get("risk")
+        if url and risk in ("high", "medium"):
+            acao = cors.get("acao") or "*"
+            acac = cors.get("acac")
+            header_ev = f"Access-Control-Allow-Origin: {acao}"
+            if acac:
+                header_ev += f"; Access-Control-Allow-Credentials: {acac}"
+            origin = "https://untrusted.example"
+            out.append({
+                "id": cid_fn("CORS misconfiguration", url, "cors"),
+                "category": "CORS misconfiguration",
+                "title": ("Arbitrary Origin Reflection in CORS Policy" if risk == "high"
+                          else "Permissive CORS policy allows arbitrary origins"),
+                "severity": "high" if risk == "high" else "medium",
+                "confidence": "confirmed", "state": "confirmed",
+                "endpoint": url, "parameter": "", "method": "GET",
+                "validation_method": "cors_validate origin reflection probe",
+                "evidence": (f"Response to GET {url} with Origin: {origin} returned "
+                             f"{header_ev} ({cors.get('note', '')})."),
+                "request_evidence": f"GET {url} with Origin: {origin}",
+                "response_evidence": header_ev,
+                "reproduction_steps": [
+                    f"Send GET {url} with header 'Origin: {origin}'.",
+                    f"Observe {header_ev} in the response.",
+                ],
+                "description": "The server returns a permissive CORS policy for arbitrary origins.",
+                "remediation": ("Use an explicit origin allow-list and do not combine "
+                                "wildcards with credentialed responses."),
+                "source": "agentic-cors",
+            })
+        return out
     rows = (data or {}).get("findings") or []
     for f in rows:
         if not isinstance(f, dict):
@@ -184,15 +234,23 @@ def candidates_from_tool_result(tool: str, data: dict,
 
         if tool == "sqli_validate":
             state = "confirmed" if f.get("confidence") == "confirmed" else "needs_manual_verification"
+            method = f.get("method", "GET") or "GET"
+            payload = f.get("payload", "")
+            evidence = f.get("evidence", "")
             out.append({
                 "id": cid_fn("SQL injection", url, param),
                 "category": "SQL injection", "title": f.get("title") or f"SQLi in '{param}'",
                 "severity": f.get("severity", "high"), "confidence": f.get("confidence", "needs-validation"),
-                "state": state, "endpoint": url, "parameter": param, "method": f.get("method", ""),
+                "state": state, "endpoint": url, "parameter": param, "method": method,
                 "validation_method": f.get("technique") or "sqli_validate",
-                "evidence": f.get("evidence", ""),
-                "request_evidence": f"{f.get('method','GET')} {url} param={param} probe={f.get('payload','')}",
-                "response_evidence": f.get("evidence", ""),
+                "evidence": evidence,
+                "request_evidence": f"{method} {url} param={param} probe={payload}",
+                "response_evidence": evidence,
+                "reproduction_steps": [
+                    f"Send {method} {url} with parameter '{param}' at a benign baseline value.",
+                    f"Repeat with the differential SQL probe payload '{payload}' ({f.get('technique', 'SQLi')}).",
+                    f"Observe: {evidence[:160]}",
+                ],
                 "description": f.get("description", ""), "remediation": f.get("remediation", ""),
                 "source": "agentic-sqli",
             })
@@ -201,43 +259,67 @@ def candidates_from_tool_result(tool: str, data: dict,
                 out.append({"id": cid_fn("Cross-site scripting", url, param),
                             "state": "false_positive", "false_positive_notes": f.get("evidence", "")})
                 continue
+            test_url = f.get("test_url", url)
+            evidence = f.get("evidence", "")
             out.append({
                 "id": cid_fn("Cross-site scripting", url, param),
                 "category": "Cross-site scripting",
                 "title": f"Unencoded HTML reflection in '{param}'",
                 "severity": f.get("severity", "high"), "confidence": f.get("confidence", "high"),
-                "state": "confirmed", "endpoint": url, "parameter": param,
-                "validation_method": tool, "evidence": f.get("evidence", ""),
-                "request_evidence": f"GET {f.get('test_url', url)}",
-                "response_evidence": f.get("evidence", ""),
+                "state": "confirmed", "endpoint": url, "parameter": param, "method": "GET",
+                "validation_method": tool, "evidence": evidence,
+                "request_evidence": f"GET {test_url}",
+                "response_evidence": evidence,
+                "reproduction_steps": [
+                    f"Send GET {test_url} with an HTML canary in '{param}'.",
+                    f"Observe the unencoded reflection in the HTML response ({f.get('content_type', 'text/html')}).",
+                ],
+                "description": f.get("description", "Reflected HTML is returned unencoded."),
                 "remediation": "Apply context-aware HTML output encoding and a Content-Security-Policy.",
                 "source": f"agentic-{tool}",
             })
         elif tool == "traversal_check":
+            test_url = f.get("test_url", url)
+            evidence = f.get("evidence", "")
             out.append({
                 "id": cid_fn("Path traversal", url, param),
                 "category": "Path traversal",
                 "title": f"Path traversal / file-include indicator in '{param}'",
                 "severity": f.get("severity", "high"), "confidence": "needs-validation",
                 "state": "needs_manual_verification", "endpoint": url, "parameter": param,
-                "validation_method": "traversal_check", "evidence": f.get("evidence", ""),
-                "request_evidence": f"GET {f.get('test_url', url)}",
-                "response_evidence": f.get("evidence", ""),
+                "method": "GET", "validation_method": "traversal_check", "evidence": evidence,
+                "request_evidence": f"GET {test_url}",
+                "response_evidence": evidence,
+                "reproduction_steps": [
+                    f"Send GET {test_url} with a traversal sequence in '{param}'.",
+                    "Observe filesystem/path error indicators in the response.",
+                ],
+                "description": f.get("description", ""),
                 "remediation": "Validate file identifiers against an allow-list.",
                 "source": "agentic-traversal",
             })
         else:
             proven = f.get("state") == "confirmed" or f.get("confidence") in ("confirmed", "high")
+            evidence = f.get("evidence", "")
+            method = f.get("method", "GET") or "GET"
+            steps = [str(s) for s in (f.get("reproduction_steps") or []) if str(s).strip()]
+            if len(steps) < 2:
+                steps = [
+                    f"Send {method} {url}.",
+                    f"Observe the response demonstrates the flaw: {str(evidence)[:180]}",
+                ]
             out.append({
                 "id": cid_fn(category, url, param),
                 "category": category, "title": f.get("title") or category,
                 "severity": f.get("severity", "medium"),
                 "confidence": f.get("confidence", "needs-validation"),
                 "state": "confirmed" if proven else "candidate",
-                "endpoint": url, "parameter": param,
-                "validation_method": tool, "evidence": f.get("evidence", ""),
-                "request_evidence": f.get("request_evidence", ""),
-                "response_evidence": f.get("response_evidence") or f.get("evidence", ""),
+                "endpoint": url, "parameter": param, "method": method,
+                "validation_method": f.get("validation_method") or tool, "evidence": evidence,
+                "request_evidence": f.get("request_evidence", f"{method} {url}"),
+                "response_evidence": f.get("response_evidence") or evidence,
+                "reproduction_steps": steps[:8],
+                "description": f.get("description", ""),
                 "remediation": f.get("remediation", ""),
                 "source": f"agentic-{tool}",
             })
@@ -292,6 +374,7 @@ class ReActBrain:
         executed: set[str] = set()
         tools_used: set[str] = set()
         consecutive_dead = 0
+        no_action_turns = 0
         repairs = 0
         note = ""
         candidates_added = 0
@@ -360,9 +443,10 @@ class ReActBrain:
 
             action = data.get("action")
             if not isinstance(action, dict) or not action.get("tool"):
-                # No action and not done — nudge once, then treat as a dead step.
-                consecutive_dead += 1
-                if consecutive_dead >= self.cfg.max_consecutive_dead_ends:
+                # No action and not done — a model quirk, not a dead end. Nudge
+                # and let the step/wall-clock budget bound it.
+                no_action_turns += 1
+                if no_action_turns >= 5:
                     stop_reason = "no_actions"; break
                 note = "You returned no action and did not finish. Choose a tool call or set done=true."
                 step += 1
@@ -371,6 +455,7 @@ class ReActBrain:
             tool = str(action.get("tool"))
             args = action.get("args") if isinstance(action.get("args"), dict) else {}
             rationale = str(action.get("rationale") or "")[:300]
+            no_action_turns = 0
 
             # --- self-repair / validation (no execution yet) ---
             bad = self._validate_action(tool, args)
@@ -409,6 +494,7 @@ class ReActBrain:
                 consecutive_dead += 1
             else:
                 consecutive_dead = 0
+                no_action_turns = 0
             history.append(_Step(step, tool, args, outcome, summary, excerpt))
             self.emit("OBSERVATION", self.phase, f"{tool} -> {outcome}: {summary}", tool=tool)
 
@@ -416,6 +502,14 @@ class ReActBrain:
             if outcome == "ok":
                 added = self._ingest_tool_findings(tool, result.get("data") or {})
                 candidates_added += added
+                # An auth/session change makes previous GET dead-ends stale:
+                # allow the model to retry earlier requests authenticated.
+                if self._action_changed_auth_state(tool, args, result.get("data")):
+                    executed.clear()
+                    dead_ends.clear()
+                    consecutive_dead = 0
+                    note = ("Authentication/session state changed; earlier requests may now "
+                            "return different results and can be retried.")
 
             if consecutive_dead >= self.cfg.max_consecutive_dead_ends:
                 stop_reason = "too_many_dead_ends"; break
@@ -445,12 +539,157 @@ class ReActBrain:
         if tool not in self.available_tools:
             names = ", ".join(sorted(self.available_tools))
             return f"unknown or unavailable tool. Choose one of: {names}."
+        # Tools that accept URL input under several natural aliases should not
+        # waste a repair turn because the model picked another alias.
+        if tool == "js_analyze":
+            if not (args.get("js_urls") or args.get("urls") or args.get("url")):
+                return "'js_analyze' requires a non-empty 'js_urls' or 'urls' list."
+            return ""
+        if tool == "sqli_validate":
+            if not (args.get("urls") or args.get("url") or args.get("targets")):
+                return ("'sqli_validate' requires a 'urls' list of URLs with query "
+                        "parameters (or a single 'url').")
+            return ""
+        if tool == "authz_boundary_check":
+            if not (args.get("urls") or args.get("url") or args.get("routes")
+                    or args.get("target")):
+                return ("'authz_boundary_check' requires a 'urls' list of routes/objects "
+                        "to test (or 'routes'/'url').")
+            return ""
         hint = _ARG_HINTS.get(tool, {})
         if ("urls" in hint) and not args.get("urls"):
             return f"'{tool}' requires a non-empty 'urls' list."
         if ("url" in hint and "urls" not in hint) and not (args.get("url") or args.get("host") or args.get("target")):
             return f"'{tool}' requires a 'url'."
         return ""
+
+    @staticmethod
+    def _action_changed_auth_state(tool: str, args: dict, data: Any) -> bool:
+        """True when the call likely established or rotated an auth session."""
+        if tool not in ("http_get", "curl_replay", "http_probe"):
+            return False
+        method = str(args.get("method") or "GET").upper()
+        url = str(args.get("url") or args.get("target") or "").lower()
+        auth_path = any(tok in url for tok in (
+            "/login", "/signin", "/auth", "/session", "/token", "/logout"))
+        if method not in ("GET", "HEAD") or auth_path:
+            return True
+        if isinstance(data, dict):
+            hdrs = data.get("headers")
+            if isinstance(hdrs, dict):
+                for k in hdrs:
+                    if str(k).lower() == "set-cookie":
+                        return True
+            # http_probe returns a list under "http".
+            rows = data.get("http")
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and (
+                            row.get("set_cookie") or row.get("cookies")):
+                        return True
+        return False
+
+    @staticmethod
+    def _evidence_supports_category(category: str, endpoint: str,
+                                    req: str, resp: str,
+                                    model_evidence: str = "") -> bool:
+        """Category-vs-observation guard for synthesized findings.
+
+        A model's final prose often promotes an ordinary 200 response into a
+        vulnerability class it does not demonstrate. Require the recorded
+        request/response to contain observable markers of the claimed class.
+        """
+        c = (category or "").strip().lower()
+        path = urlparse(endpoint).path.lower() if "://" in endpoint else endpoint.lower()
+        req_l = (req or "").lower()
+        resp_l = (resp or "").lower()
+        observed = f"{req_l}\n{resp_l}"
+        has_2xx = bool(re.search(
+            r"(?:http\s+2\d\d\b|\bstatus\b\s*[:=]?\s*2\d\d\b|\"status\"\s*:\s*2\d\d)",
+            observed))
+        if any(k in c for k in ("sql injection", "sqli")):
+            return any(m in observed for m in (
+                "sql", "sqlite", "syntax error", "sqlstate", "boolean-based",
+                "boolean differential", "boolean", " or '1'='1", " or 1=1",
+                "payload", "probe="))
+        if any(k in c for k in ("cross-site scripting", "xss")):
+            return any(m in observed for m in (
+                "<script", "onerror", "onload", "<img", "<svg", "<b>",
+                "unencoded", "reflected", "reflection", "canary", "xss_validate"))
+        if "cors" in c:
+            return "access-control-allow-origin" in observed
+        if any(k in c for k in ("cookie", "session fixation")):
+            # Retention/rotation claims must be visible in the recorded
+            # request/response, not merely asserted in model prose.
+            return (
+                any(m in observed for m in (
+                    "fixation", "reused", "not rotated", "not rotate",
+                    "retained", "pre-auth", "post-auth", "same session id",
+                    "session id was not"))
+                and ("session" in path or "session" in observed))
+        if "information disclosure" in c:
+            # Log endpoints: non-empty body is itself the leaked logs.
+            if any(tok in path for tok in ("/logs", "/log", "/audit", "/activity")):
+                return len(resp_l) > 40 and "error" not in resp_l[:60]
+            strong = (
+                "sessionsecret", "session_secret", "thirdpartykey", "third_party_key",
+                "api_key", "apikey", "secret", "password", "passwd", "ssn",
+                "bankaccount", "bank_account", "creditcard", "credit_card",
+                "stack", "traceback", "sqlite", "syntax error", "sqlstate",
+                "database error", "unhandled exception", "at file://", "debug",
+                "username enumeration", "user enumeration", "distinguishable",
+                "invalid password", "user not found", "no such user",
+                "account not found", "unknown email", "no account",
+                "account does not exist",
+            )
+            if any(m in observed for m in strong):
+                return True
+            # Distinguishable login errors without literal marker words.
+            return (("login" in path or "signin" in path)
+                    and ("unknown" in observed or "not found" in observed)
+                    and ("invalid" in observed or "incorrect" in observed))
+        if any(k in c for k in ("api security", "authorization", "access control",
+                                "privilege", "broken object", "broken function",
+                                "mass assignment")):
+            strong = (
+                "another user", "other user", "idor", "bola", "bfla",
+                "broken object", "broken function", "cross-identity",
+                "cross identity", "privilege escalation", "privilege escalated",
+                "mass assignment", "fail-open", "fail open", "invalid session",
+                "operator injection", "operator-injection",
+                "records owned by other", "owned by another", "unauthorized access",
+                "unauthenticated access", "without authentication",
+                "access-control", "access control bypass", "authorization bypass",
+                "auth bypass", "elevated role", "was elevated", "role elevated",
+            )
+            if any(m in observed for m in strong):
+                return True
+            # A privileged route reached with a 2xx is an access-control flaw
+            # if the response actually carries data (not a login/HTML page).
+            if any(tok in path for tok in (
+                    "/admin", "/internal", "/manage", "/superuser", "/permission")):
+                if has_2xx and len(resp_l) > 20:
+                    return True
+            # Mass assignment: a privileged field was sent in the request body
+            # and the response was accepted (2xx) or echoed it back.
+            payload_l = req_l.split("body=", 1)[1] if "body=" in req_l else req_l
+            privileged_fields = ("role", "isadmin", "is_admin", "salary",
+                                 "bankaccount", "bank_account", "permissions")
+            if (any(f in payload_l for f in privileged_fields)
+                    and has_2xx and ("200" in resp_l or "accepted" in resp_l
+                                     or "role" in resp_l or "salary" in resp_l
+                                     or "bankaccount" in resp_l)):
+                return True
+            return False
+        if "path traversal" in c or "lfi" in c:
+            return any(m in observed for m in ("../", "/etc/passwd", "root:x",
+                                               "traversal", "file inclusion"))
+        if "security misconfiguration" in c:
+            return any(m in observed for m in (
+                "debug", "stack trace", "source map", "directory listing",
+                "missing header", "missing_security_headers", "x-powered-by",
+                "server version", "verbose"))
+        return False
 
     @staticmethod
     def _classify_result(result: dict) -> tuple[str, str]:
@@ -485,22 +724,53 @@ class ReActBrain:
         ep_path = urlparse(endpoint).path if "://" in endpoint else endpoint
         out: list[tuple[str, str]] = []
         for s in history:
-            if s.tool not in ("http_get", "curl_replay", "http_probe"):
-                continue
             u = str(s.args.get("url") or s.args.get("target") or "")
-            if not u:
+            urls = s.args.get("urls") or s.args.get("js_urls") or []
+            matched = bool(u and (u == endpoint or (ep_path and (ep_path in u or u in endpoint))))
+            if not matched and isinstance(urls, list):
+                for item in urls:
+                    iu = str(item or "")
+                    if iu and (iu == endpoint or (ep_path and (ep_path in iu or iu in endpoint))):
+                        matched = True
+                        u = iu
+                        break
+            if not matched:
+                # Validator result rows carry their own url/endpoint.
+                if isinstance(s.excerpt, dict):
+                    for row in (s.excerpt.get("findings") or []):
+                        if isinstance(row, dict) and (
+                                str(row.get("url") or row.get("endpoint") or "") == endpoint):
+                            matched = True
+                            u = endpoint
+                            break
+            if not matched:
                 continue
-            if ep_path and ep_path not in u and endpoint not in u and u not in endpoint:
-                continue
-            req = f"{s.args.get('method', 'GET')} {u}"
-            hdrs = s.args.get("headers")
-            if isinstance(hdrs, dict) and hdrs:
-                req += " headers=" + json.dumps({k: (str(v)[:80]) for k, v in hdrs.items()})
-            if s.args.get("body"):
-                req += " body=" + str(s.args.get("body"))[:200]
+            if s.tool in ("http_get", "curl_replay", "http_probe"):
+                req = f"{s.args.get('method', 'GET')} {u}"
+                hdrs = s.args.get("headers")
+                if isinstance(hdrs, dict) and hdrs:
+                    req += " headers=" + json.dumps({k: (str(v)[:80]) for k, v in hdrs.items()})
+                if s.args.get("body"):
+                    req += " body=" + str(s.args.get("body"))[:200]
+            else:
+                req = f"{s.tool} {json.dumps(s.args, default=str)[:300]}"
             resp = ""
             if isinstance(s.excerpt, dict):
-                resp = f"HTTP {s.excerpt.get('status')}: {str(s.excerpt.get('body') or '')[:700]}"
+                status = s.excerpt.get("status")
+                body = s.excerpt.get("body")
+                if body is not None:
+                    resp = (f"HTTP {status}: " if status is not None else "") + str(body)[:1200]
+                    eh = s.excerpt.get("headers")
+                    if isinstance(eh, dict) and eh:
+                        resp += " headers=" + json.dumps(eh)[:400]
+                elif s.excerpt.get("findings"):
+                    resp = "findings=" + json.dumps(s.excerpt.get("findings"))[:900]
+                elif s.excerpt.get("http"):
+                    resp = json.dumps(s.excerpt.get("http"))[:900]
+                else:
+                    resp = json.dumps(s.excerpt, default=str)[:900]
+            if not resp:
+                resp = str(s.summary or "")[:500]
             out.append((req, resp))
         return out
 
@@ -541,15 +811,33 @@ class ReActBrain:
             if not cat or "://" not in endpoint:
                 continue
             ev = self._evidence_for(endpoint, history)
-            req = (ev[0][0] if ev else str(f.get("request_evidence") or "")).strip()
-            resp = (ev[0][1] if ev else str(f.get("response_evidence") or "")).strip()
+            model_ev = str(f.get("evidence") or "")
+            chosen = None
+            for rq, rs in ev:
+                if self._evidence_supports_category(cat, endpoint, rq, rs, model_ev):
+                    chosen = (rq, rs)
+                    break
+            if chosen is None and ev:
+                # Prefer the most substantive recorded response for this
+                # endpoint, then require it to support the claimed class.
+                chosen = max(ev, key=lambda pair: len(pair[1]))
+                if not self._evidence_supports_category(cat, endpoint, chosen[0],
+                                                        chosen[1], model_ev):
+                    chosen = None
+            if chosen is None:
+                self.emit("OBSERVATION", self.phase,
+                          f"Skipped unsupported synthesized finding: {cat} @ {endpoint[:70]}",
+                          rationale="recorded responses do not demonstrate the claimed class")
+                continue
+            req, resp = chosen
             steps = [str(x) for x in (f.get("reproduction_steps") or []) if str(x).strip()]
             if len(steps) < 2:
-                steps = [f"Send {e[0]}" for e in ev[:3]] or steps
-            # "confirmed" only when the claim is backed by recorded request+response
-            # evidence for that endpoint and reproducible — never on the model's word alone.
-            backed = bool(ev) and bool(resp)
-            confirmed = backed and str(f.get("confidence")) == "confirmed" and len(steps) >= 2 and bool(req)
+                steps = [f"Send {req}", f"Observe recorded response: {resp[:180]}"]
+            # "confirmed" only when the claim is backed by recorded response
+            # evidence for that endpoint and the category matches that evidence.
+            confirmed = (bool(req) and bool(resp)
+                         and str(f.get("confidence")) == "confirmed"
+                         and len(steps) >= 2)
             cid = self.analyst._cid(cat, endpoint, "")
             tag = wstg_mod.tag_for_category(cat) or {}
             self.memory.upsert_candidate({
@@ -558,6 +846,7 @@ class ReActBrain:
                 "confidence": "confirmed" if confirmed else "needs-validation",
                 "state": "confirmed" if confirmed else "needs_manual_verification",
                 "endpoint": endpoint, "parameter": f.get("parameter", ""),
+                "method": str(f.get("method") or "GET"),
                 "wstg": tag.get("wstg", ""), "cwe": tag.get("cwe", []),
                 "validation_method": "agentic-exploit-chain",
                 "evidence": validation_mod.redact(str(f.get("evidence") or resp)[:500]),
@@ -620,6 +909,8 @@ class ReActBrain:
         if context.get("discovered_api_routes"):
             # Generic-convention routes confirmed to exist (status + type).
             out["discovered_api_routes"] = context["discovered_api_routes"][:50]
+        if context.get("js_endpoints"):
+            out["js_endpoints"] = context["js_endpoints"][:80]
         if context.get("unauthenticated_endpoints"):
             # 2xx JSON reachable with NO auth — inspect these first.
             out["unauthenticated_endpoints"] = context["unauthenticated_endpoints"][:30]
@@ -651,10 +942,17 @@ class ReActBrain:
         if data.get("redirect_blocked"):
             out["redirect_blocked"] = str(data.get("redirect_blocked"))[:200]
         headers = data.get("headers") if isinstance(data.get("headers"), dict) else {}
-        if headers.get("Location"):
-            out["location"] = validation_mod.redact(str(headers["Location"])[:300])
+        keep_headers = {}
+        for k, v in headers.items():
+            lk = str(k).lower()
+            if lk in ("location", "access-control-allow-origin",
+                      "access-control-allow-credentials", "set-cookie",
+                      "content-type", "www-authenticate", "allow"):
+                keep_headers[str(k)] = validation_mod.redact(str(v)[:300])
+        if keep_headers:
+            out["headers"] = keep_headers
         if data.get("content_type"):
-            out["content_type"] = data.get("content_type")
+            out["content_type"] = data["content_type"]
         rows = data.get("findings")
         if isinstance(rows, list) and rows:
             out["findings"] = [
