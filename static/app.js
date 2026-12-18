@@ -888,7 +888,13 @@ function intelMarkup() {
   <section class="card auto-graph-card"><div class="auto-traffic-head"><div><h3>Attack surface graph</h3><div id="auto-graph-meta" class="muted small">Evidence-backed target relationships.</div></div></div>
     <div id="auto-graph-summary" class="auto-graph-pills"></div><div id="auto-graph" class="auto-graph-canvas"><div class="muted small">Graph builds as workers discover the surface.</div></div></section>
   <section class="card auto-method-card"><div class="auto-traffic-head"><div><h3>Learned methodology</h3><div id="auto-method-meta" class="muted small">Yield history across completed assessments.</div></div><button class="btn ghost small" id="auto-method-refresh" type="button">Refresh</button></div>
-    <div id="auto-method-chart" class="auto-method-chart"><div class="muted small">Loading assessment history…</div></div><div id="auto-method-signals" class="auto-graph-pills"></div></section>`;
+    <div id="auto-method-chart" class="auto-method-chart"><div class="muted small">Loading assessment history…</div></div><div id="auto-method-signals" class="auto-graph-pills"></div></section>
+  <section class="card auto-learn-card"><div class="auto-traffic-head"><div><h3>Learn from a write-up</h3><div class="muted small">Paste a blog, Medium post or bug-bounty write-up. Bountrex distills a reusable methodology and auto-applies the matching ones to future targets.</div></div></div>
+    <textarea id="auto-learn-text" class="auto-targets" rows="5" placeholder="Paste the write-up text here…"></textarea>
+    <input id="auto-learn-source" type="text" placeholder="Source (optional — the article URL or title)" aria-label="Write-up source" autocomplete="off">
+    <div class="auto-import-actions"><button class="btn primary small" id="auto-learn-btn" type="button">Learn methodology</button></div>
+    <div id="auto-learn-msg" class="muted small" role="status"></div>
+    <div id="auto-learn-list" class="auto-learn-list"></div></section>`;
 }
 function logsMarkup() {
   return `<section class="card auto-logs-card"><div class="auto-traffic-head"><div><h3>Worker logs</h3><span id="auto-log-count" class="muted small"></span></div></div><div id="auto-logs" class="auto-logs"><div class="muted small">Worker logs appear when the assessment starts.</div></div></section>
@@ -987,6 +993,57 @@ function renderMethodology(data) {
     : '<span class="muted small">No validated finding patterns recorded yet.</span>';
 }
 
+async function loadPlaybooks() {
+  const host = $("#auto-learn-list");
+  if (!host) return;
+  try {
+    const r = await fetch("/api/methodology/playbooks");
+    if (!r.ok) return;
+    const j = await r.json();
+    renderPlaybooks(j.playbooks || []);
+  } catch { }
+}
+function renderPlaybooks(list) {
+  const host = $("#auto-learn-list");
+  if (!host) return;
+  if (!list.length) {
+    host.innerHTML = '<div class="muted small">No learned write-ups yet. Paste one above to teach a methodology.</div>';
+    return;
+  }
+  host.innerHTML = list.map((p) => {
+    const tp = p.target_profile || {};
+    const chips = [...(tp.target_types || []), ...(tp.tech || [])].slice(0, 8)
+      .map((t) => `<span class="tag">${esc(t)}</span>`).join("");
+    const tech = (p.techniques || []).slice(0, 5)
+      .map((t) => `<li>${esc(t.name)}${t.where ? ` <span class="muted">@ ${esc(t.where)}</span>` : ""}</li>`).join("");
+    return `<div class="auto-learn-item"><div class="auto-learn-top"><b>${esc(p.title)}</b><button class="btn ghost xsmall" data-pb-del="${esc(p.id)}">Remove</button></div>
+      <div class="muted small">${esc(p.summary || "")}</div>
+      ${chips ? `<div class="auto-learn-chips">${chips}</div>` : ""}
+      ${tech ? `<ul class="auto-learn-tech">${tech}</ul>` : ""}
+      <div class="muted small">${esc(p.source || "")}${p.model ? " · " + esc(p.model) : ""}</div></div>`;
+  }).join("");
+}
+async function learnWriteup() {
+  const ta = $("#auto-learn-text"), msg = $("#auto-learn-msg"), btn = $("#auto-learn-btn");
+  const text = ((ta && ta.value) || "").trim();
+  if (text.length < 80) { if (msg) msg.textContent = "Paste at least a paragraph of the write-up."; return; }
+  if (msg) msg.textContent = "Distilling methodology…";
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/methodology/learn", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, source: (($("#auto-learn-source") && $("#auto-learn-source").value) || "").trim() }),
+    });
+    const j = await r.json();
+    if (!r.ok) { if (msg) msg.textContent = j.error || "Could not learn from that write-up."; return; }
+    if (msg) msg.textContent = `Learned: ${j.playbook.title}. It will auto-apply to matching targets.`;
+    if (ta) ta.value = "";
+    const src = $("#auto-learn-source"); if (src) src.value = "";
+    await loadPlaybooks();
+  } catch { if (msg) msg.textContent = "Network error while learning."; }
+  finally { if (btn) btn.disabled = false; }
+}
+
 // Map a stored scan's results onto the shape renderAutonomous() expects, so a
 // finished assessment opened from history renders read-only in the console.
 function autoStatusFromResults(cur) {
@@ -1074,6 +1131,19 @@ async function loadAutonomousTab() {
     $("#auto-resume").onclick = resumeAutonomous;
     $("#auto-stop").onclick = stopAutonomous;
   }
+  const learnBtn = $("#auto-learn-btn");
+  if (learnBtn) learnBtn.onclick = learnWriteup;
+  const learnList = $("#auto-learn-list");
+  if (learnList && !learnList.dataset.bound) {
+    learnList.dataset.bound = "1";
+    learnList.addEventListener("click", async (e) => {
+      const d = e.target.closest("[data-pb-del]");
+      if (!d) return;
+      await fetch("/api/methodology/playbooks/" + encodeURIComponent(d.dataset.pbDel), { method: "DELETE" });
+      await loadPlaybooks();
+    });
+  }
+  loadPlaybooks();
   loadMethodology();
   if (!stored) await pollAutonomousOnce();
 }

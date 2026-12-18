@@ -1420,6 +1420,16 @@ table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
 .wcov-id{font:700 11px var(--mono);color:var(--accent-2);white-space:nowrap}
 .wcov-name{font-size:12px;font-weight:500;color:var(--text)}
 .wcov-row small{font:500 11px var(--mono);color:var(--muted)}
+/* Learn from a write-up */
+.auto-learn-card textarea,.auto-learn-card input[type=text]{width:100%;margin:8px 0;padding:8px 10px;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:var(--text);font-size:12.5px}
+.auto-learn-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.auto-learn-item{border:1px solid var(--line);border-radius:9px;background:var(--panel-2);padding:9px 11px}
+.auto-learn-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.auto-learn-top b{font-size:13px;color:var(--text)}
+.auto-learn-chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.auto-learn-tech{margin:6px 0 2px;padding-left:18px;font-size:12px;color:var(--text)}
+.auto-learn-tech li{margin:2px 0}
 .cov-prio{margin-left:7px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);font:600 10px var(--mono);color:var(--muted);vertical-align:middle}
 .cov-skips{margin-top:5px}
 .cov-skips summary{cursor:pointer;font-size:11px;color:var(--muted)}

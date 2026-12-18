@@ -55,6 +55,7 @@ from . import sandbox as sandbox_mod
 from . import search as search_mod
 from . import spider as spider_mod
 from . import wstg as wstg_mod
+from . import writeup_learn as writeup_mod
 from . import sqli as sqli_mod
 from . import store
 from . import subagents as subagents_mod
@@ -2515,6 +2516,22 @@ class AutonomousEngine:
         if wstg_cases:
             # OWASP WSTG test cases applicable to this surface — the brain's checklist.
             ctx["wstg_cases"] = wstg_cases
+        # Learned methodology: auto-match stored write-up playbooks to this target
+        # (by tech / surface / host) and feed the agent the ones that fit, so it
+        # reuses techniques distilled from past write-ups on similar targets.
+        try:
+            tech_detected: list[str] = []
+            for h in (self.results.get("http") or []):
+                tech_detected += [str(t).lower() for t in (h.get("technologies") or [])]
+            matched = writeup_mod.applicable(
+                target_value=self.target.value, surfaces=surfaces,
+                tech=tech_detected, limit=3)
+            block = writeup_mod.grounding_block(matched)
+            if block:
+                ctx["learned_methodology"] = block
+                self._learned_playbooks = [p.get("id") for p in matched]
+        except Exception:
+            pass
         # Persist the mapped surface into results so the console and reports can
         # render it (snapshot() mirrors self.results to the UI).
         if discovered_routes or api_routes:

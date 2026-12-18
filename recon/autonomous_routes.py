@@ -8,7 +8,7 @@ from typing import Any
 
 from flask import jsonify, request
 
-from . import apiimport, appsettings, store
+from . import apiimport, appsettings, store, writeup_learn
 from .ai import DEFAULT_PROVIDER, PROVIDERS
 from .autonomous_engine import EXECUTION_MODES, AutonomousEngine
 from .autonomous_coordinator import AutonomousCoordinator
@@ -451,6 +451,34 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             cancel.set()
         eng.stop()
         return jsonify(ok=True, state=getattr(eng.agent_state, "value", eng.agent_state))
+
+    @app.get("/api/methodology/playbooks")
+    def methodology_playbooks():
+        """Methodologies learned from operator-supplied write-ups."""
+        return jsonify(ok=True, playbooks=writeup_learn.all_playbooks())
+
+    @app.post("/api/methodology/learn")
+    def methodology_learn():
+        """Distill a reusable methodology from a pasted blog / write-up and store
+        it; it is then auto-matched to future targets and fed to the agent."""
+        data = request.get_json(force=True, silent=True) or {}
+        text = (data.get("text") or "").strip()
+        if len(text) < 80:
+            return jsonify(error="Paste the write-up text (at least a paragraph) to learn from it."), 400
+        source = (data.get("source") or "pasted write-up").strip()
+        ai_cfg = _resolve_ai_bundle(data)
+        res = writeup_learn.analyze(
+            text, source=source, provider=ai_cfg["ai_provider"], model=ai_cfg["ai_model"],
+            api_key=ai_cfg["ai_key"], base_url=ai_cfg["ai_base_url"], verify_tls=ai_cfg["ai_verify_tls"],
+        )
+        if not res.get("ok"):
+            return jsonify(error=res.get("error") or "Could not learn from that write-up."), 400
+        playbook = writeup_learn.add(res["playbook"])
+        return jsonify(ok=True, playbook=playbook)
+
+    @app.delete("/api/methodology/playbooks/<pid>")
+    def methodology_playbook_delete(pid: str):
+        return jsonify(ok=writeup_learn.remove(pid))
 
     @app.post("/api/autonomous/approve")
     def autonomous_approve():

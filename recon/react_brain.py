@@ -104,6 +104,7 @@ Cover the whole surface, not just one bug class — these are all in scope and e
 * **Verbose errors / enumeration / reset / sessions.** Send malformed input, wrong methods, bad credentials and compare responses. A SQL error/stack trace is both injection evidence and information disclosure. Compare login responses for a known vs unknown account; request password reset twice and compare tokens (sequential/predictable) and check reuse; GET the session endpoint before and after login to see whether the pre-auth session id/cookie was rotated; try a malformed session cookie on a privileged route to detect fail-open auth.
 
 Work `wstg_cases` as your checklist: it lists the OWASP WSTG test cases (id + name) that apply to this surface. Prefer driving an applicable case you have NOT tested yet over repeating one you already ran, so coverage is systematic. When you report a finding, name the WSTG case it proves in the title or evidence where you can.
+When `learned_methodology` is present, it is a methodology distilled from real write-ups on similar targets, auto-matched to this one. Treat it as prioritized guidance: try its techniques, attack chains, focus endpoints and parameters where they fit this surface, alongside the WSTG checklist. It is a hint, not a guarantee — confirm everything with evidence as usual, and ignore parts that do not apply.
 
 If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get` (a JSON body works for JSON APIs), then reuse the session on later calls (the session cookie persists automatically). After login changes session state, earlier requests MAY be retried against the authenticated session. Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
 
@@ -917,6 +918,10 @@ class ReActBrain:
         if context.get("wstg_cases"):
             # OWASP WSTG test cases applicable to this surface — the checklist.
             out["wstg_cases"] = context["wstg_cases"]
+        if context.get("learned_methodology"):
+            # Methodology distilled from operator-supplied write-ups, auto-matched
+            # to this target — reuse the parts that fit.
+            out["learned_methodology"] = context["learned_methodology"]
         if context.get("server"):
             out["server"] = context["server"]
         if context.get("test_identities"):
