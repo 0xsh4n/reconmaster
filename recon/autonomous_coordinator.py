@@ -13,7 +13,8 @@ from typing import Any, Callable
 from . import methodology, store
 from . import tools as toolbox
 from . import findings_store
-from .autonomous_engine import AutonomousEngine, ScopeGuard
+from .autonomous_engine import (AutonomousEngine, OperatorControls, ScopeGuard,
+                                capability_catalogue, phase_catalogue)
 from .coverage_ledger import CoverageLedger
 from .subagents import MANAGER as SUBAGENT_MANAGER
 from .utils import Target, parse_target
@@ -102,6 +103,9 @@ class AutonomousCoordinator:
         self._cancel = threading.Event()
         self._paused = False
         self._finished = False
+        # Shared operator run-control: one instance governs every worker engine,
+        # so disabling a capability or skipping a phase applies across all targets.
+        self.controls = OperatorControls()
         # Dynamic, scope-checked work queue: discovered in-scope hosts are
         # promoted to their own workers (deduped via _seen). _pending is a
         # priority heap of (-score, seq, Target) so the most promising hosts are
@@ -203,6 +207,7 @@ class AutonomousCoordinator:
             engine = AutonomousEngine(target, project_id=self.project_id, scan_id=self.scan_id,
                                       persist_scan=False,
                                       reconcile_findings=False,
+                                      controls=self.controls,
                                       **self.engine_options)
             self.engines[key] = engine
             proxy_url = self.proxy_state.get("proxy_url")
@@ -611,6 +616,12 @@ class AutonomousCoordinator:
                     (s.get("pending_approval") for s in worker_snaps if s.get("pending_approval")), {}),
                 "ai_usage": usage,
                 "model_metadata": {}, "traffic_count": sum(s.get("traffic_count", 0) for s in worker_snaps),
+                "control": {
+                    **self.controls.to_dict(),
+                    "phases": phase_catalogue(),
+                    "capabilities": capability_catalogue(),
+                    "current_phase": self.phase,
+                },
                 "subagents": self.results.get("subagents", []),
                 "coverage": self.ledger.to_dict(),
                 "auth_crawl": self.results.get("auth_crawl", {}),
@@ -638,6 +649,49 @@ class AutonomousCoordinator:
         for engine in list(self.engines.values()):
             if engine.status == "awaiting_approval":
                 engine.approve(approved)
+
+    # --------------------------------------------------------- Operator control
+    def disable_capability(self, name: str) -> bool:
+        ok = self.controls.disable_cap(name)
+        for engine in list(self.engines.values()):
+            try:
+                engine.disable_capability(name)
+            except Exception:
+                pass
+        return ok
+
+    def enable_capability(self, name: str) -> None:
+        self.controls.enable_cap(name)
+        for engine in list(self.engines.values()):
+            try:
+                engine.enable_capability(name)
+            except Exception:
+                pass
+
+    def skip_phase_request(self, name: str) -> bool:
+        ok = self.controls.skip_phase(name)
+        for engine in list(self.engines.values()):
+            try:
+                engine.skip_phase_request(name)
+            except Exception:
+                pass
+        return ok
+
+    def unskip_phase_request(self, name: str) -> None:
+        self.controls.unskip_phase(name)
+        for engine in list(self.engines.values()):
+            try:
+                engine.unskip_phase_request(name)
+            except Exception:
+                pass
+
+    def skip_current_step(self) -> None:
+        self.controls.request_skip_current()
+        for engine in list(self.engines.values()):
+            try:
+                engine.skip_current_step()
+            except Exception:
+                pass
 
     def update_candidate_state(self, candidate_id: str, new_state: str, note: str = "") -> dict | None:
         for engine in list(self.engines.values()):

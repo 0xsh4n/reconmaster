@@ -827,7 +827,7 @@ let METHODOLOGY_CACHE = null;
 function stopAutoPoll() { if (AUTO_POLL) { clearInterval(AUTO_POLL); AUTO_POLL = null; } }
 
 const AUTO_SUBTABS = [
-  ["run", "Run"], ["findings", "Findings"], ["subagents", "Subagents"],
+  ["run", "Run"], ["control", "Control"], ["findings", "Findings"], ["subagents", "Subagents"],
   ["traffic", "Traffic"], ["intel", "Intel"], ["logs", "Logs"], ["reports", "Reports"],
 ];
 let AUTO_SUBTAB = "run";
@@ -900,6 +900,18 @@ function logsMarkup() {
   return `<section class="card auto-logs-card"><div class="auto-traffic-head"><div><h3>Worker logs</h3><span id="auto-log-count" class="muted small"></span></div></div><div id="auto-logs" class="auto-logs"><div class="muted small">Worker logs appear when the assessment starts.</div></div></section>
   <section class="card auto-tools-card"><div class="auto-traffic-head"><div><h3>Tool runs</h3><span id="auto-term-meta" class="muted small"></span></div></div><div id="auto-term-body" class="auto-term-body"><div class="muted small">No tool runs yet.</div></div></section>`;
 }
+function controlMarkup() {
+  return `<section class="card auto-control-card">
+    <div class="auto-traffic-head"><div><h3>Run control</h3><div class="muted small">Skip a phase, disable a tool, or skip whatever is running — live. A disabled capability never touches the target again this run.</div></div>
+      <button class="btn stop small" id="auto-skip-current" type="button" disabled>Skip current step</button></div>
+    <div class="auto-control-cols">
+      <div class="auto-control-col"><h4>Phases</h4>
+        <div id="auto-ctl-phases" class="auto-ctl-list"><div class="muted small">Phases appear when an assessment is running.</div></div></div>
+      <div class="auto-control-col"><h4>Capabilities <span class="muted small" id="auto-ctl-capcount"></span></h4>
+        <input type="search" id="auto-ctl-capfilter" class="auto-ctl-filter" placeholder="Filter tools…" aria-label="Filter capabilities">
+        <div id="auto-ctl-caps" class="auto-ctl-list"><div class="muted small">Tools appear when an assessment is running.</div></div></div>
+    </div></section>`;
+}
 function subagentsPanelMarkup() {
   return `<section class="card auto-subagents-card">
     <div class="auto-traffic-head"><div><h3>Subagents</h3><div class="muted small">Background AI workers that verify and report each new finding. Live status updates every second.</div></div><span id="auto-subagent-summary" class="muted small"></span></div>
@@ -932,6 +944,11 @@ function scopeFormMarkup() {
           <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
           <div id="auto-spec-result" class="auto-spec-result muted small"></div>
         </details>
+        <details class="auto-ident auto-prerun">
+          <summary class="auto-ident-summary">Skip tools or phases <span class="muted">(optional, before launch)</span></summary>
+          <p class="auto-ident-help">Turn off anything you don't want this run to do &mdash; e.g. subdomain enumeration. You can also skip tools and phases live from the Control tab once it is running.</p>
+          <div id="auto-prerun-ctl" class="auto-prerun-ctl"><div class="muted small">Loading tools…</div></div>
+        </details>
         <div id="auto-msg" class="muted small" role="status">Import a bounty scope or enter targets manually. Each in-scope web target gets its own worker.</div>
       </section>
       <section class="card auto-scope-review hidden" id="auto-scope-review">
@@ -956,6 +973,7 @@ function autoShellMarkup(stored) {
           <div id="auto-approval-box"></div>
           ${stored ? "" : '<div class="auto-controls"><button class="btn ghost" id="auto-pause" type="button" disabled>Pause</button><button class="btn ghost" id="auto-resume" type="button" disabled>Resume</button><button class="btn stop" id="auto-stop" type="button" disabled>Cancel</button></div>'}
         </section>
+        <section class="auto-subpanel hidden" data-auto-panel="control">${controlMarkup()}</section>
         <section class="auto-subpanel hidden" data-auto-panel="findings"><section class="card auto-findings-card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings yet.</div></div></section></section>
         <section class="auto-subpanel hidden" data-auto-panel="subagents">${subagentsPanelMarkup()}</section>
         <section class="auto-subpanel hidden" data-auto-panel="traffic">
@@ -1042,6 +1060,80 @@ async function learnWriteup() {
     await loadPlaybooks();
   } catch { if (msg) msg.textContent = "Network error while learning."; }
   finally { if (btn) btn.disabled = false; }
+}
+
+let LAST_CONTROL = null, LAST_CTL_ST = null, CONTROL_CATALOGUE = null;
+
+// Live run-control: render the phase + capability lists from the status snapshot
+// so the operator can skip or disable anything mid-run.
+function renderRunControl(ctl, st) {
+  LAST_CONTROL = ctl; LAST_CTL_ST = st;
+  const phasesEl = $("#auto-ctl-phases"), capsEl = $("#auto-ctl-caps"), skipBtn = $("#auto-skip-current");
+  if (!phasesEl || !capsEl) return;
+  const skipped = new Set(ctl.skipped_phases || []);
+  const disabled = new Set(ctl.disabled_capabilities || []);
+  const current = ctl.current_phase || "";
+  const completed = new Set(st.completed_phases || []);
+  const running = ["running", "awaiting_approval", "paused"].includes(st.status);
+  if (skipBtn) skipBtn.disabled = !running;
+  const phases = ctl.phases || [];
+  if (phases.length) {
+    phasesEl.innerHTML = phases.map((p) => {
+      const isSkipped = skipped.has(p.value);
+      const isCurrent = p.value === current && running;
+      const isDone = completed.has(p.value) && !isSkipped;
+      const stt = isSkipped ? "skipped" : isCurrent ? "current" : isDone ? "done" : "pending";
+      const btn = isSkipped
+        ? `<button class="btn ghost xsmall" data-ctl="unskip_phase" data-name="${esc(p.value)}">Unskip</button>`
+        : (isDone ? "" : `<button class="btn ghost xsmall" data-ctl="skip_phase" data-name="${esc(p.value)}">Skip</button>`);
+      return `<div class="auto-ctl-row st-${stt}"><span class="auto-ctl-dot"></span><span class="auto-ctl-name">${esc(p.label)}</span><span class="auto-ctl-badge">${stt}</span>${btn}</div>`;
+    }).join("");
+  }
+  const caps = ctl.capabilities || [];
+  const filterEl = $("#auto-ctl-capfilter");
+  const filter = ((filterEl && filterEl.value) || "").toLowerCase().trim();
+  if (caps.length) {
+    const shown = caps.filter((c) => !filter || c.name.toLowerCase().includes(filter) || (c.description || "").toLowerCase().includes(filter));
+    capsEl.innerHTML = shown.map((c) => {
+      const off = disabled.has(c.name);
+      const btn = off
+        ? `<button class="btn ghost xsmall" data-ctl="enable_cap" data-name="${esc(c.name)}">Enable</button>`
+        : `<button class="btn ghost xsmall" data-ctl="disable_cap" data-name="${esc(c.name)}">Disable</button>`;
+      return `<div class="auto-ctl-row ${off ? "st-skipped" : ""}"><span class="auto-ctl-name" title="${esc(c.description || "")}">${esc(c.name)}</span><span class="auto-ctl-mode">${esc((c.mode || "").replace(/_/g, " "))}</span>${btn}</div>`;
+    }).join("") || '<div class="muted small">No tools match the filter.</div>';
+    const cc = $("#auto-ctl-capcount");
+    if (cc) cc.textContent = disabled.size ? `${disabled.size} disabled` : "";
+  }
+}
+
+async function postControl(action, name) {
+  try {
+    await fetch("/api/autonomous/control", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, name: name || "" }),
+    });
+  } catch { }
+  await pollAutonomousOnce();
+}
+
+// Populate the launch form's pre-run skip toggles from the static catalogue.
+async function loadControlCatalogue() {
+  const host = $("#auto-prerun-ctl");
+  if (!host) return;
+  try {
+    if (!CONTROL_CATALOGUE) {
+      const r = await fetch("/api/autonomous/control/catalogue");
+      if (!r.ok) return;
+      CONTROL_CATALOGUE = await r.json();
+    }
+  } catch { return; }
+  const caps = CONTROL_CATALOGUE.capabilities || [];
+  const phases = CONTROL_CATALOGUE.phases || [];
+  host.innerHTML =
+    `<div class="auto-prerun-group"><div class="auto-prerun-h">Phases</div>${phases.map((p) =>
+      `<label class="chk"><input type="checkbox" data-phase="${esc(p.value)}"> ${esc(p.label)}</label>`).join("")}</div>`
+    + `<div class="auto-prerun-group"><div class="auto-prerun-h">Tools</div>${caps.map((c) =>
+      `<label class="chk" title="${esc(c.description || "")}"><input type="checkbox" data-cap="${esc(c.name)}"> ${esc(c.name)} <span class="muted">${esc((c.mode || "").replace(/_/g, " "))}</span></label>`).join("")}</div>`;
 }
 
 // Map a stored scan's results onto the shape renderAutonomous() expects, so a
@@ -1131,6 +1223,19 @@ async function loadAutonomousTab() {
     $("#auto-resume").onclick = resumeAutonomous;
     $("#auto-stop").onclick = stopAutonomous;
   }
+  const skipCur = $("#auto-skip-current");
+  if (skipCur) skipCur.onclick = () => postControl("skip_current");
+  const capFilter = $("#auto-ctl-capfilter");
+  if (capFilter) capFilter.oninput = () => { if (LAST_CONTROL) renderRunControl(LAST_CONTROL, LAST_CTL_ST || {}); };
+  const ctlPanel = document.querySelector('[data-auto-panel="control"]');
+  if (ctlPanel && !ctlPanel.dataset.bound) {
+    ctlPanel.dataset.bound = "1";
+    ctlPanel.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ctl]");
+      if (b) postControl(b.dataset.ctl, b.dataset.name);
+    });
+  }
+  if (!stored) loadControlCatalogue();
   const learnBtn = $("#auto-learn-btn");
   if (learnBtn) learnBtn.onclick = learnWriteup;
   const learnList = $("#auto-learn-list");
@@ -1348,6 +1453,10 @@ async function startAutonomous() {
   };
   if (identities.length) body.test_identities = identities;
   if (IMPORTED_ENDPOINTS.length) body.imported_endpoints = IMPORTED_ENDPOINTS;
+  const preDisabled = $$('#auto-prerun-ctl input[data-cap]:checked').map((c) => c.dataset.cap);
+  const preSkip = $$('#auto-prerun-ctl input[data-phase]:checked').map((c) => c.dataset.phase);
+  if (preDisabled.length) body.disabled_capabilities = preDisabled;
+  if (preSkip.length) body.skip_phases = preSkip;
   const r = await fetch("/api/autonomous/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not start assessment."; return; }
@@ -1563,6 +1672,7 @@ function renderAutonomous(st) {
       : '<div class="muted small">Coverage builds as hosts are assessed.</div>';
   }
   renderApiSurface((st.results || {}).agentic_surface || {});
+  renderRunControl(st.control || {}, st);
   const wc = (st.results || {}).wstg_coverage || {};
   if ($("#auto-wstg-meta")) {
     const wcc = wc.counts || {};

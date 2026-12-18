@@ -188,6 +188,102 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# Operator run-control — live skip / disable, shared across a run's engines
+# --------------------------------------------------------------------------- #
+class OperatorControls:
+    """Thread-safe operator intervention state for a running assessment.
+
+    One instance is shared across every engine in a run (a coordinator injects
+    the same object into each child engine), so a single toggle governs all
+    targets. The executor consults it before each capability; the run loop
+    consults it before each phase. This is how the operator keeps full control:
+    disable a tool (e.g. subdomain enumeration), skip a whole phase, or skip
+    whatever is running right now.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.disabled_caps: set[str] = set()
+        self.skip_phases: set[str] = set()
+        self._skip_current: bool = False
+
+    def disable_cap(self, name: str) -> bool:
+        with self._lock:
+            if name in APPROVED_CAPABILITIES:
+                self.disabled_caps.add(name)
+                return True
+            return False
+
+    def enable_cap(self, name: str) -> None:
+        with self._lock:
+            self.disabled_caps.discard(name)
+
+    def skip_phase(self, name: str) -> bool:
+        with self._lock:
+            if name in {p.value for p in LIFECYCLE_ORDER}:
+                self.skip_phases.add(name)
+                return True
+            return False
+
+    def unskip_phase(self, name: str) -> None:
+        with self._lock:
+            self.skip_phases.discard(name)
+
+    def request_skip_current(self) -> None:
+        with self._lock:
+            self._skip_current = True
+
+    def clear_skip_current(self) -> None:
+        with self._lock:
+            self._skip_current = False
+
+    def seed(self, disabled_caps=None, skip_phases=None) -> None:
+        with self._lock:
+            for c in (disabled_caps or []):
+                if c in APPROVED_CAPABILITIES:
+                    self.disabled_caps.add(str(c))
+            valid_phases = {p.value for p in LIFECYCLE_ORDER}
+            for p in (skip_phases or []):
+                if str(p) in valid_phases:
+                    self.skip_phases.add(str(p))
+
+    def skip_reason_for_cap(self, name: str) -> str | None:
+        with self._lock:
+            if self._skip_current:
+                return "operator skipped the current step"
+            if name in self.disabled_caps:
+                return f"operator disabled capability '{name}'"
+            return None
+
+    def is_phase_skipped(self, name: str) -> bool:
+        with self._lock:
+            return name in self.skip_phases
+
+    def to_dict(self) -> dict:
+        with self._lock:
+            return {
+                "disabled_capabilities": sorted(self.disabled_caps),
+                "skipped_phases": sorted(self.skip_phases),
+                "skip_current_requested": self._skip_current,
+            }
+
+
+def capability_catalogue() -> list[dict[str, Any]]:
+    """Every operator-skippable capability, for the run-control UI."""
+    return [
+        {"name": spec.name, "mode": spec.mode, "intrusive": spec.intrusive,
+         "description": spec.description, "docker": spec.docker}
+        for spec in APPROVED_CAPABILITIES.values()
+    ]
+
+
+def phase_catalogue() -> list[dict[str, str]]:
+    """The 15-phase lifecycle in order, for the run-control UI."""
+    return [{"value": p.value, "label": p.value.replace("_", " ").title()}
+            for p in LIFECYCLE_ORDER]
+
+
 @dataclass
 class ToolAction:
     tool_name: str
@@ -603,6 +699,7 @@ class AutonomousExecutor:
         verify_ssl: bool = False,
         cancel_fn: Callable[[], bool] = lambda: False,
         transport_send: Callable | None = None,
+        controls: "OperatorControls | None" = None,
     ):
         self.scope = scope
         self.recorder = recorder
@@ -611,6 +708,7 @@ class AutonomousExecutor:
         self.timeout = float(timeout)
         self.verify_ssl = bool(verify_ssl)
         self.cancel_fn = cancel_fn
+        self.controls = controls
         self.session = _ScopedSession(scope, recorder, verify=verify_ssl)
         self.transport_send = transport_send  # injectable for offline SQLi/HTTP testing
 
@@ -657,6 +755,13 @@ class AutonomousExecutor:
         spec = APPROVED_CAPABILITIES.get(action.tool_name)
         if not spec:
             raise PermissionError(f"Blocked unregistered tool action: {action.tool_name}")
+
+        # Operator intervention takes precedence over everything else: a disabled
+        # capability (or a "skip current step" request) never touches the target.
+        if self.controls is not None:
+            op_skip = self.controls.skip_reason_for_cap(action.tool_name)
+            if op_skip:
+                return {"ok": False, "skipped": True, "reason": op_skip, "tool": action.tool_name}
 
         allowed_mode, mode_msg = self.scope.is_mode_allowed(spec)
         if not allowed_mode:
@@ -1876,6 +1981,7 @@ class AutonomousEngine:
         classification: str = "CONFIDENTIAL",
         imported_endpoints: list[dict[str, Any]] | None = None,
         agentic: bool = True,
+        controls: "OperatorControls | None" = None,
     ):
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
@@ -1931,6 +2037,9 @@ class AutonomousEngine:
         self._cancel_flag = False
         self._ext_cancel: Callable[[], bool] = lambda: False
         self._start_ts = 0.0
+        # Operator run-control (live skip / disable). Shared instance when a
+        # coordinator drives several targets, so one toggle governs them all.
+        self.controls = controls or OperatorControls()
 
         self.agent_state = AgentState.IDLE
         self.phase = AssessmentPhase.SCOPE_VALIDATION
@@ -1980,7 +2089,7 @@ class AutonomousEngine:
             self.scope, self.recorder, self._toolrec,
             rate_limit=self.rate_limit, timeout=self.timeout,
             verify_ssl=self.verify_ssl, cancel_fn=self._is_cancelled,
-            transport_send=transport_send,
+            transport_send=transport_send, controls=self.controls,
         )
         self.analyst = AutonomousAnalyst(self.analysis_cfg, verify_tls=ai_verify_tls)
         # Phase 1 — the ReAct reasoning brain drives targeted testing when a model
@@ -2066,6 +2175,32 @@ class AutonomousEngine:
                 self.status = "running"
                 self.progress = f"Resuming {self.phase.value}"
         self._emit("DECISION", self.phase.value, "Assessment resumed from persisted state.")
+
+    # --------------------------------------------------------- Operator control
+    def disable_capability(self, name: str) -> bool:
+        ok = self.controls.disable_cap(name)
+        if ok:
+            self._emit("DECISION", self.phase.value, f"Operator disabled capability '{name}'.",
+                       rationale="It will be skipped for the rest of this run.")
+        return ok
+
+    def enable_capability(self, name: str) -> None:
+        self.controls.enable_cap(name)
+        self._emit("DECISION", self.phase.value, f"Operator re-enabled capability '{name}'.")
+
+    def skip_phase_request(self, name: str) -> bool:
+        ok = self.controls.skip_phase(name)
+        if ok:
+            self._emit("DECISION", self.phase.value, f"Operator queued phase '{name}' to be skipped.")
+        return ok
+
+    def unskip_phase_request(self, name: str) -> None:
+        self.controls.unskip_phase(name)
+
+    def skip_current_step(self) -> None:
+        self.controls.request_skip_current()
+        self._emit("DECISION", self.phase.value, "Operator skipped the current step.",
+                   rationale="Remaining actions in this phase are being skipped.")
 
     def stop(self) -> None:
         with self._lock:
@@ -2233,6 +2368,12 @@ class AutonomousEngine:
                 "ai_usage": live_usage,
                 "model_metadata": dict(self.memory.model_metadata),
                 "traffic_count": self.recorder.count(),
+                "control": {
+                    **self.controls.to_dict(),
+                    "phases": phase_catalogue(),
+                    "capabilities": capability_catalogue(),
+                    "current_phase": self.phase.value,
+                },
                 "subagents": res["subagents"],
                 "results": res,
             }
@@ -2278,6 +2419,18 @@ class AutonomousEngine:
                     break
 
                 if phase.value in self.memory.completed_phases:
+                    continue
+
+                # Operator intervention: clear any one-shot "skip current" now
+                # that we are at a clean phase boundary, then honor a queued
+                # phase-skip before doing any work in it.
+                self.controls.clear_skip_current()
+                if self.controls.is_phase_skipped(phase.value):
+                    self.phase = phase
+                    self._emit("DECISION", phase.value, "Phase skipped by operator.",
+                               rationale="Disabled from the run-control panel.")
+                    self.memory.completed_phases.append(phase.value)
+                    self._save_state()
                     continue
 
                 self.phase = phase

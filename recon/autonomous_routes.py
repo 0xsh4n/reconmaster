@@ -10,7 +10,8 @@ from flask import jsonify, request
 
 from . import apiimport, appsettings, store, writeup_learn
 from .ai import DEFAULT_PROVIDER, PROVIDERS
-from .autonomous_engine import EXECUTION_MODES, AutonomousEngine
+from .autonomous_engine import (EXECUTION_MODES, AutonomousEngine,
+                                capability_catalogue, phase_catalogue)
 from .autonomous_coordinator import AutonomousCoordinator
 from .program_scope import ScopeImportError, fetch_program_scope
 from .subagents import MANAGER as SUBAGENT_MANAGER
@@ -368,6 +369,12 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "program_scope": program_scope, **ai_cfg,
                 },
             )
+            # Pre-run operator toggles: capabilities/phases disabled from the
+            # launch form never run for this assessment.
+            disabled_caps = [str(x) for x in (data.get("disabled_capabilities") or []) if str(x).strip()]
+            skip_phases = [str(x) for x in (data.get("skip_phases") or []) if str(x).strip()]
+            if disabled_caps or skip_phases:
+                eng.controls.seed(disabled_caps=disabled_caps, skip_phases=skip_phases)
             _launch_engine(eng)
 
         return jsonify(
@@ -451,6 +458,41 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             cancel.set()
         eng.stop()
         return jsonify(ok=True, state=getattr(eng.agent_state, "value", eng.agent_state))
+
+    @app.get("/api/autonomous/control/catalogue")
+    def autonomous_control_catalogue():
+        """Static capability + phase catalogue so the launch form can offer
+        pre-run toggles even before an assessment is running."""
+        return jsonify(ok=True, capabilities=capability_catalogue(), phases=phase_catalogue())
+
+    @app.post("/api/autonomous/control")
+    def autonomous_control():
+        """Live operator intervention: disable/enable a capability, skip/unskip a
+        phase, or skip whatever is running right now."""
+        data = request.get_json(force=True, silent=True) or {}
+        action = (data.get("action") or "").strip()
+        name = (data.get("name") or "").strip()
+        with lock:
+            eng = _active_auto()
+        if not eng:
+            return jsonify(error="No active autonomous assessment."), 400
+        if action in ("disable_cap", "enable_cap", "skip_phase", "unskip_phase") and not name:
+            return jsonify(error="A capability or phase name is required."), 400
+        if action == "disable_cap":
+            if not eng.disable_capability(name):
+                return jsonify(error=f"Unknown capability '{name}'."), 400
+        elif action == "enable_cap":
+            eng.enable_capability(name)
+        elif action == "skip_phase":
+            if not eng.skip_phase_request(name):
+                return jsonify(error=f"Unknown phase '{name}'."), 400
+        elif action == "unskip_phase":
+            eng.unskip_phase_request(name)
+        elif action == "skip_current":
+            eng.skip_current_step()
+        else:
+            return jsonify(error=f"Unknown control action '{action}'."), 400
+        return jsonify(ok=True, control=eng.controls.to_dict())
 
     @app.get("/api/methodology/playbooks")
     def methodology_playbooks():
