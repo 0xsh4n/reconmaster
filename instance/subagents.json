@@ -1,5 +1,757 @@
 [
  {
+  "id": "sa-20848af071",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Reflected/DOM XSS via parameter 'q'",
+  "category": "Cross-site scripting",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "828525bc7a35ce23",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/#/search?q=TEST",
+  "evidence": "A sentinel payload injected into the parameter 'q' executed in a real headless browser (the injected handler called window.__btxhit with its unique token), proving the markup ran unencoded.",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "2026-12-22 01:33:44",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Encode untrusted values for their output context; avoid innerHTML/eval sinks; apply a restrictive Content-Security-Policy.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-2a3f7c83a5",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Reflected/DOM XSS via parameter 'q'",
+  "category": "Cross-site scripting",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "828525bc7a35ce23",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/#/search?q=TEST",
+  "evidence": "A sentinel payload injected into the parameter 'q' executed in a real headless browser (the injected handler called window.__btxhit with its unique token), proving the markup ran unencoded.",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "2026-12-22 01:33:44",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Encode untrusted values for their output context; avoid innerHTML/eval sinks; apply a restrictive Content-Security-Policy.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-fb182809ce",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Permissive CORS policy allows arbitrary origins",
+  "category": "CORS misconfiguration",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:33:44",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9232cfc5636f1a27",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/api/config",
+  "evidence": "Response to GET http://127.0.0.1:8081/api/config with Origin: https://cors-probe.example returned Access-Control-Allow-Origin: *",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "2026-12-22 01:33:44",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Return an explicit allow-list origin; never reflect arbitrary origins or use '*' on authenticated API responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-1478130278",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Admin JWT exposes password hash and other sensitive fields",
+  "category": "Information disclosure",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "ae411440855a4d9b",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/rest/user/login",
+  "evidence": "HTTP 200: {\"authentication\":{\"token\":\"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJ1c2VybmFtZSI6IiIsImVtYWlsIjoiYWRtaW5AanVpY2Utc2gub3AiLCJwYXNzd29yZCI6IjAxOTIwMjNhN2JiZDczMjUwNTE2ZjA2OWRmMThiNTAwIiwicm9sZSI6ImFkbWluIiwiZGVsdXhlVG9rZW4iOiIiLCJsYXN0TG9naW5JcCI6IiIsInByb2ZpbGVJbWFnZSI6ImFzc2V0cy9wdWJsaWMvaW1hZ2VzL3VwbG9hZHMvZGVmYXVsdEFkbWluLnBuZyIsInRvdHBTZWNyZXQiOiIiLCJpc0FjdGl2ZSI6dHJ1ZSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yMSAxOToyNjo1Ny45MDcgKzAwOjAwIiwidXBkYXRlZEF0IjoiMjAyNi0xMi0yMSAxO",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Do not include sensitive data such as password hashes in JWT tokens. Store only minimal claims like user ID and role.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-f85d636540",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Metrics endpoint exposed (/metrics)",
+  "category": "Information disclosure",
+  "severity": "low",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "8c80e442b4746bc5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/metrics",
+  "evidence": "Metrics endpoint exposed (text/plain; version=0.0.4; charset=utf-8, 26505 bytes)",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict metrics to internal networks.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-328fdd18b9",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Disclosure policy exposed (/.well-known/security.txt)",
+  "category": "Information disclosure",
+  "severity": "info",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "ee6f2209a4d0081c",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/.well-known/security.txt",
+  "evidence": "Disclosure policy exposed (text/plain; charset=utf-8, 483 bytes)",
+  "project_id": 42,
+  "scan_id": 42,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:33:44",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Informational \u2014 a security.txt contact was published.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-a342f2a633",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Admin JWT token exposes password hash and role in plaintext",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "1da768643e74a8f5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/rest/user/login",
+  "evidence": "HTTP 200: {\"authentication\":{\"token\":\"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJ1c2VybmFtZSI6IiIsImVtYWlsIjoiYWRtaW5AanVpY2Utc2gub3AiLCJwYXNzd29yZCI6IjAxOTIwMjNhN2JiZDczMjUwNTE2ZjA2OWRmMThiNTAwIiwicm9sZSI6ImFkbWluIiwiZGVsdXhlVG9rZW4iOiIiLCJsYXN0TG9naW5JcCI6IiIsInByb2ZpbGVJbWFnZSI6ImFzc2V0cy9wdWJsaWMvaW1hZ2VzL3VwbG9hZHMvZGVmYXVsdEFkbWluLnBuZyIsInRvdHBTZWNyZXQiOiIiLCJpc0FjdGl2ZSI6dHJ1ZSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yMSAxOToyNjo1Ny45MDcgKzAwOjAwIiwidXBkYXRlZEF0IjoiMjAyNi0xMi0yMSAxO",
+  "project_id": 41,
+  "scan_id": 41,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:18:08",
+  "started": "2026-12-22 01:18:08",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Do not include password hashes or other sensitive fields in JWT tokens. Store only minimal claims like user ID and role, and use short-lived tokens with proper signing.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 936
+ },
+ {
+  "id": "sa-2fa9294853",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Admin JWT token exposes password hash and role in plaintext",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "1da768643e74a8f5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/rest/user/login",
+  "evidence": "HTTP 200: {\"authentication\":{\"token\":\"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJ1c2VybmFtZSI6IiIsImVtYWlsIjoiYWRtaW5AanVpY2Utc2gub3AiLCJwYXNzd29yZCI6IjAxOTIwMjNhN2JiZDczMjUwNTE2ZjA2OWRmMThiNTAwIiwicm9sZSI6ImFkbWluIiwiZGVsdXhlVG9rZW4iOiIiLCJsYXN0TG9naW5JcCI6IiIsInByb2ZpbGVJbWFnZSI6ImFzc2V0cy9wdWJsaWMvaW1hZ2VzL3VwbG9hZHMvZGVmYXVsdEFkbWluLnBuZyIsInRvdHBTZWNyZXQiOiIiLCJpc0FjdGl2ZSI6dHJ1ZSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yMSAxOToyNjo1Ny45MDcgKzAwOjAwIiwidXBkYXRlZEF0IjoiMjAyNi0xMi0yMSAxO",
+  "project_id": 41,
+  "scan_id": 41,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:18:08",
+  "started": "2026-12-22 01:18:08",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Do not include password hashes or other sensitive fields in JWT tokens. Store only minimal claims like user ID and role, and use short-lived tokens with proper signing.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 936
+ },
+ {
+  "id": "sa-9850ca7c8d",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Permissive CORS policy allows arbitrary origins",
+  "category": "CORS misconfiguration",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:18:08",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9232cfc5636f1a27",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/api/config",
+  "evidence": "Response to GET http://127.0.0.1:8081/api/config with Origin: https://cors-probe.example returned Access-Control-Allow-Origin: *",
+  "project_id": 41,
+  "scan_id": 41,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:18:08",
+  "started": "2026-12-22 01:18:08",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Return an explicit allow-list origin; never reflect arbitrary origins or use '*' on authenticated API responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 936
+ },
+ {
+  "id": "sa-585eb340ef",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Metrics endpoint exposed (/metrics)",
+  "category": "Information disclosure",
+  "severity": "low",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "8c80e442b4746bc5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/metrics",
+  "evidence": "Metrics endpoint exposed (text/plain; version=0.0.4; charset=utf-8, 26504 bytes)",
+  "project_id": 41,
+  "scan_id": 41,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:18:08",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict metrics to internal networks.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 936
+ },
+ {
+  "id": "sa-c3b021675d",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Disclosure policy exposed (/.well-known/security.txt)",
+  "category": "Information disclosure",
+  "severity": "info",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "ee6f2209a4d0081c",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/.well-known/security.txt",
+  "evidence": "Disclosure policy exposed (text/plain; charset=utf-8, 483 bytes)",
+  "project_id": 41,
+  "scan_id": 41,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:18:08",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Informational \u2014 a security.txt contact was published.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 936
+ },
+ {
+  "id": "sa-a900702c78",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Default credentials for known Juice Shop users allow account takeover",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "d067bf5987cc2665",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/rest/user/login",
+  "evidence": "HTTP 200: {\"authentication\":{\"token\":\"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJ1c2VybmFtZSI6IiIsImVtYWlsIjoiYWRtaW5AanVpY2Utc2gub3AiLCJwYXNzd29yZCI6IjAxOTIwMjNhN2JiZDczMjUwNTE2ZjA2OWRmMThiNTAwIiwicm9sZSI6ImFkbWluIiwiZGVsdXhlVG9rZW4iOiIiLCJsYXN0TG9naW5JcCI6IiIsInByb2ZpbGVJbWFnZSI6ImFzc2V0cy9wdWJsaWMvaW1hZ2VzL3VwbG9hZHMvZGVmYXVsdEFkbWluLnBuZyIsInRvdHBTZWNyZXQiOiIiLCJpc0FjdGl2ZSI6dHJ1ZSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yMSAxOToyNjo1Ny45MDcgKzAwOjAwIiwidXBkYXRlZEF0IjoiMjAyNi0xMi0yMSAxO",
+  "project_id": 40,
+  "scan_id": 40,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:03:53",
+  "started": "2026-12-22 01:03:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove or rotate default credentials for all seeded accounts. Enforce strong password policies and require password change on first login.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1791
+ },
+ {
+  "id": "sa-3ac5f2f6a0",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Default credentials for known Juice Shop users allow account takeover",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "d067bf5987cc2665",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/rest/user/login",
+  "evidence": "HTTP 200: {\"authentication\":{\"token\":\"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJ1c2VybmFtZSI6IiIsImVtYWlsIjoiYWRtaW5AanVpY2Utc2gub3AiLCJwYXNzd29yZCI6IjAxOTIwMjNhN2JiZDczMjUwNTE2ZjA2OWRmMThiNTAwIiwicm9sZSI6ImFkbWluIiwiZGVsdXhlVG9rZW4iOiIiLCJsYXN0TG9naW5JcCI6IiIsInByb2ZpbGVJbWFnZSI6ImFzc2V0cy9wdWJsaWMvaW1hZ2VzL3VwbG9hZHMvZGVmYXVsdEFkbWluLnBuZyIsInRvdHBTZWNyZXQiOiIiLCJpc0FjdGl2ZSI6dHJ1ZSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yMSAxOToyNjo1Ny45MDcgKzAwOjAwIiwidXBkYXRlZEF0IjoiMjAyNi0xMi0yMSAxO",
+  "project_id": 40,
+  "scan_id": 40,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:03:53",
+  "started": "2026-12-22 01:03:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove or rotate default credentials for all seeded accounts. Enforce strong password policies and require password change on first login.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1791
+ },
+ {
+  "id": "sa-c04fd7671d",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Permissive CORS policy allows arbitrary origins",
+  "category": "CORS misconfiguration",
+  "severity": "medium",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-22 01:03:53",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9232cfc5636f1a27",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/api/config",
+  "evidence": "Response to GET http://127.0.0.1:8081/api/config with Origin: https://cors-probe.example returned Access-Control-Allow-Origin: *",
+  "project_id": 40,
+  "scan_id": 40,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:03:53",
+  "started": "2026-12-22 01:03:53",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Return an explicit allow-list origin; never reflect arbitrary origins or use '*' on authenticated API responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1791
+ },
+ {
+  "id": "sa-f1a5701b36",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Metrics endpoint exposed (/metrics)",
+  "category": "Information disclosure",
+  "severity": "low",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "8c80e442b4746bc5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/metrics",
+  "evidence": "Metrics endpoint exposed (text/plain; version=0.0.4; charset=utf-8, 26374 bytes)",
+  "project_id": 40,
+  "scan_id": 40,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:03:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Restrict metrics to internal networks.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1791
+ },
+ {
+  "id": "sa-7bbc709f2c",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Disclosure policy exposed (/.well-known/security.txt)",
+  "category": "Information disclosure",
+  "severity": "info",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "ee6f2209a4d0081c",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:8081/.well-known/security.txt",
+  "evidence": "Disclosure policy exposed (text/plain; charset=utf-8, 483 bytes)",
+  "project_id": 40,
+  "scan_id": 40,
+  "target": "127.0.0.1",
+  "created": "2026-12-22 01:03:53",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Informational \u2014 a security.txt contact was published.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 1791
+ },
+ {
   "id": "sa-d176e195da",
   "role": "verifier",
   "role_label": "Evidence verifier",
@@ -51,7 +803,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-55f1b0e4ae",
@@ -105,7 +857,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-afd41e6512",
@@ -159,7 +911,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-b2d4dcc3a4",
@@ -197,7 +949,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-a41529cd6a",
@@ -235,7 +987,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-eb1f100509",
@@ -273,7 +1025,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-2a610b27ff",
@@ -311,7 +1063,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-ea6b449146",
@@ -349,7 +1101,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 293122
  },
  {
   "id": "sa-d070a0b156",
@@ -403,7 +1155,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-d30eb751b8",
@@ -457,7 +1209,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-1f31f6acb2",
@@ -511,7 +1263,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-32692283a7",
@@ -549,7 +1301,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-b75c7be204",
@@ -587,7 +1339,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-45f9a8cfcd",
@@ -625,7 +1377,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-35bb74c333",
@@ -663,7 +1415,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-e3f5dbda20",
@@ -701,7 +1453,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 516
+  "elapsed": 293638
  },
  {
   "id": "sa-4872401199",
@@ -755,7 +1507,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-3411ad7326",
@@ -809,7 +1561,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-4978d52bec",
@@ -863,7 +1615,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-79e011c1a9",
@@ -901,7 +1653,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-aec832cc39",
@@ -939,7 +1691,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-47c137dd64",
@@ -977,7 +1729,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-6ef3d013d8",
@@ -1015,7 +1767,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-65761d9320",
@@ -1053,7 +1805,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 10657
+  "elapsed": 303779
  },
  {
   "id": "sa-e268b60cd9",
@@ -1107,7 +1859,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-cbd79db5e0",
@@ -1161,7 +1913,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-39ddf119c4",
@@ -1215,7 +1967,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-c0fd9a0d99",
@@ -1253,7 +2005,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-6c9a4c8637",
@@ -1291,7 +2043,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-174b78f279",
@@ -1329,7 +2081,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-2f81bb0b94",
@@ -1367,7 +2119,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-61d05a1044",
@@ -1405,7 +2157,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18325
+  "elapsed": 311447
  },
  {
   "id": "sa-a2bee28498",
@@ -1459,7 +2211,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-ecb2dcecc5",
@@ -1513,7 +2265,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-1f5bcaa1a0",
@@ -1567,7 +2319,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-7930d0061c",
@@ -1605,7 +2357,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-067dec2228",
@@ -1643,7 +2395,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-fcf3485cc6",
@@ -1681,7 +2433,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-9c318167e6",
@@ -1719,7 +2471,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-f769631d52",
@@ -1757,7 +2509,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 18839
+  "elapsed": 311961
  },
  {
   "id": "sa-ae61be10e7",
@@ -1811,7 +2563,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-9be6cd8e92",
@@ -1865,7 +2617,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-e8e984c3e6",
@@ -1919,7 +2671,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-86a8e6f1eb",
@@ -1957,7 +2709,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-0501032b4d",
@@ -1995,7 +2747,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-2ef5f1b5d3",
@@ -2033,7 +2785,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-d88dec0968",
@@ -2071,7 +2823,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-96499ea58b",
@@ -2109,7 +2861,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 53290
+  "elapsed": 346412
  },
  {
   "id": "sa-3c9ed2925d",
@@ -2163,7 +2915,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-787b95bf54",
@@ -2217,7 +2969,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-c129717026",
@@ -2271,7 +3023,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-0045817326",
@@ -2309,7 +3061,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-644021194f",
@@ -2347,7 +3099,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-21d318f7b7",
@@ -2385,7 +3137,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-ccc76bb971",
@@ -2423,7 +3175,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-05cdd5372f",
@@ -2461,7 +3213,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 56850
+  "elapsed": 349972
  },
  {
   "id": "sa-cb9a3e19f9",
@@ -2515,7 +3267,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-fcda884f24",
@@ -2569,7 +3321,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-17449fb1b0",
@@ -2623,7 +3375,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-a92f06a485",
@@ -2661,7 +3413,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-a682a3997d",
@@ -2699,7 +3451,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-f8eb5516e6",
@@ -2737,7 +3489,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-82455aced2",
@@ -2775,7 +3527,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-07dcead125",
@@ -2813,7 +3565,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57629
+  "elapsed": 350751
  },
  {
   "id": "sa-5bf8a2ff51",
@@ -2867,7 +3619,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-ea5cb6d6d8",
@@ -2921,7 +3673,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-c5ebb8bc34",
@@ -2975,7 +3727,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-3128bb611b",
@@ -3013,7 +3765,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-722f487b4c",
@@ -3051,7 +3803,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-cae005f09f",
@@ -3089,7 +3841,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-00c58c08d8",
@@ -3127,7 +3879,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-2df67ff40b",
@@ -3165,7 +3917,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 57907
+  "elapsed": 351029
  },
  {
   "id": "sa-b2fd91845f",
@@ -3219,7 +3971,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-237e381ff8",
@@ -3273,7 +4025,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-7661b76259",
@@ -3327,7 +4079,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-65b0952b01",
@@ -3365,7 +4117,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-f53b6846db",
@@ -3403,7 +4155,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-5280aeb965",
@@ -3441,7 +4193,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75626
+  "elapsed": 368748
  },
  {
   "id": "sa-da04cc36a4",
@@ -3495,7 +4247,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76261
+  "elapsed": 369383
  },
  {
   "id": "sa-a262074d46",
@@ -3549,7 +4301,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76261
+  "elapsed": 369383
  },
  {
   "id": "sa-6a258dd7fa",
@@ -3603,7 +4355,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76261
+  "elapsed": 369383
  },
  {
   "id": "sa-892f88124b",
@@ -3641,7 +4393,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76261
+  "elapsed": 369383
  },
  {
   "id": "sa-5c245e319e",
@@ -3679,7 +4431,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76261
+  "elapsed": 369383
  },
  {
   "id": "sa-a812c2527c",
@@ -3733,7 +4485,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76632
+  "elapsed": 369754
  },
  {
   "id": "sa-bb88f289de",
@@ -3787,7 +4539,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 82139
+  "elapsed": 375261
  },
  {
   "id": "sa-99b544fd7a",
@@ -3841,7 +4593,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 83288
+  "elapsed": 376410
  },
  {
   "id": "sa-29141c760f",
@@ -3895,7 +4647,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 86498
+  "elapsed": 379620
  },
  {
   "id": "sa-6a0149ccc6",
@@ -3949,7 +4701,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 86498
+  "elapsed": 379620
  },
  {
   "id": "sa-b1c364b162",
@@ -5018,7 +5770,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-56edec8dd3",
@@ -5072,7 +5824,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-3b33b1a4b3",
@@ -5126,7 +5878,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-a692f3b8d3",
@@ -5164,7 +5916,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-a4ca0fb6d1",
@@ -5202,7 +5954,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-3c275e6b91",
@@ -5240,7 +5992,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-2a638f67d0",
@@ -5278,7 +6030,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-6e03662f0f",
@@ -5316,7 +6068,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87220
+  "elapsed": 380342
  },
  {
   "id": "sa-23cb98b809",
@@ -5370,7 +6122,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87470
+  "elapsed": 380592
  },
  {
   "id": "sa-8b6a883a4b",
@@ -5424,7 +6176,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87694
+  "elapsed": 380816
  },
  {
   "id": "sa-03bc5caa03",
@@ -5478,7 +6230,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 87994
+  "elapsed": 381116
  },
  {
   "id": "sa-4dbe7910cb",
@@ -5532,7 +6284,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 88481
+  "elapsed": 381603
  },
  {
   "id": "sa-2cdb7d758d",
@@ -5586,7 +6338,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 88814
+  "elapsed": 381936
  },
  {
   "id": "sa-1718d6ecb9",
@@ -6169,7 +6921,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195097
+  "elapsed": 488219
  },
  {
   "id": "sa-942961589d",
@@ -6204,7 +6956,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195097
+  "elapsed": 488219
  },
  {
   "id": "sa-0b944f3186",
@@ -6239,7 +6991,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195097
+  "elapsed": 488219
  },
  {
   "id": "sa-e7d9ad0eff",
@@ -6274,7 +7026,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195463
+  "elapsed": 488585
  },
  {
   "id": "sa-0f9f93e718",
@@ -6309,7 +7061,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195463
+  "elapsed": 488585
  },
  {
   "id": "sa-16c8daf76e",
@@ -6344,7 +7096,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195463
+  "elapsed": 488585
  },
  {
   "id": "sa-0ccbc47db5",
@@ -6379,7 +7131,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195502
+  "elapsed": 488624
  },
  {
   "id": "sa-b7c3edcbb3",
@@ -6414,7 +7166,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195502
+  "elapsed": 488624
  },
  {
   "id": "sa-51d5de1a27",
@@ -6449,7 +7201,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 195502
+  "elapsed": 488624
  },
  {
   "id": "sa-c76f4e847a",
@@ -6484,7 +7236,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226429
+  "elapsed": 519551
  },
  {
   "id": "sa-012e0eff54",
@@ -6519,7 +7271,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226429
+  "elapsed": 519551
  },
  {
   "id": "sa-cef62cf3cd",
@@ -6554,7 +7306,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226429
+  "elapsed": 519551
  },
  {
   "id": "sa-48e22b6245",
@@ -6589,7 +7341,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226656
+  "elapsed": 519778
  },
  {
   "id": "sa-e65f72fe7b",
@@ -6624,7 +7376,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226656
+  "elapsed": 519778
  },
  {
   "id": "sa-c72785fe53",
@@ -6659,7 +7411,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226656
+  "elapsed": 519778
  },
  {
   "id": "sa-6fb8e6d82d",
@@ -6694,7 +7446,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226656
+  "elapsed": 519778
  },
  {
   "id": "sa-8fa0ef23a8",
@@ -6729,7 +7481,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 226656
+  "elapsed": 519778
  },
  {
   "id": "sa-2d015b1708",
@@ -6764,7 +7516,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 254243
+  "elapsed": 547365
  },
  {
   "id": "sa-9072de8b9e",
@@ -6799,7 +7551,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 254243
+  "elapsed": 547365
  },
  {
   "id": "sa-2a188727c1",
@@ -6834,7 +7586,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 254243
+  "elapsed": 547365
  },
  {
   "id": "sa-dc8a194f70",
@@ -6869,7 +7621,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 258905
+  "elapsed": 552027
  },
  {
   "id": "sa-de85a3b5c1",
@@ -6904,7 +7656,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 258905
+  "elapsed": 552027
  },
  {
   "id": "sa-f4d02a0b81",
@@ -6939,7 +7691,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 258905
+  "elapsed": 552027
  },
  {
   "id": "sa-10fe4bd7d0",
@@ -8649,7 +9401,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 277832
+  "elapsed": 570954
  },
  {
   "id": "sa-804c0d4e90",
@@ -8684,7 +9436,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 277836
+  "elapsed": 570958
  },
  {
   "id": "sa-42372bab13",
@@ -8959,7 +9711,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278061
+  "elapsed": 571183
  },
  {
   "id": "sa-262155840d",
@@ -8994,7 +9746,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278061
+  "elapsed": 571183
  },
  {
   "id": "sa-77ab9dc229",
@@ -9029,7 +9781,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-191d5a8b97",
@@ -9064,7 +9816,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-fe2a244dad",
@@ -9099,7 +9851,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-16b70c430a",
@@ -9134,7 +9886,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-f9cd64a895",
@@ -9169,7 +9921,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-2d4ce784fa",
@@ -9204,7 +9956,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-71d581cb31",
@@ -9239,7 +9991,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-aad43fb517",
@@ -9274,7 +10026,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278444
+  "elapsed": 571566
  },
  {
   "id": "sa-32f3a54c41",
@@ -9309,7 +10061,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-a75953f7cd",
@@ -9344,7 +10096,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-54e470153d",
@@ -9379,7 +10131,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-c6d7cab690",
@@ -9414,7 +10166,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-e888c7a387",
@@ -9449,7 +10201,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-4138377e09",
@@ -9484,7 +10236,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-d0f80ea613",
@@ -9519,7 +10271,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  },
  {
   "id": "sa-4d1f9cf204",
@@ -9554,6 +10306,6 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 278690
+  "elapsed": 571812
  }
 ]

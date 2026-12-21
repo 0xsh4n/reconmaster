@@ -37,13 +37,15 @@ except Exception:  # pragma: no cover - exercised only when Playwright is absent
     sync_playwright = None  # type: ignore
 
 __all__ = ["playwright_available", "render", "dom_xss_probe",
-           "xss_probe_payloads", "build_injections", "decide_dom_xss"]
+           "xss_probe_payloads", "build_injections", "decide_dom_xss",
+           "extract_routes"]
 
 # Bounds — a single agentic step must stay cheap and never hang the loop.
 _MAX_LINKS = 120
 _MAX_REQUESTS = 200
 _MAX_CONSOLE = 60
 _MAX_FORMS = 40
+_MAX_INPUTS = 30
 _MAX_INJECTIONS = 24
 _DOM_TEXT_CAP = 6000
 _HTML_CAP = 8000
@@ -127,6 +129,52 @@ def _with_fragment(url: str, value: str) -> str:
                        parts.query, value))
 
 
+def _split_hash(fragment: str) -> tuple[str, str]:
+    """A SPA fragment like '/search?q=1' -> ('/search', 'q=1')."""
+    path, sep, query = (fragment or "").partition("?")
+    return path, (query if sep else "")
+
+
+def _with_hash_param(url: str, param: str, value: str) -> str:
+    """Set a param INSIDE the URL fragment, preserving the client route.
+
+    e.g. (_, 'q', PAYLOAD) on 'http://h/#/search?q=1' -> '.../#/search?q=PAYLOAD'.
+    This is how a hash-routed SPA sink (Juice Shop's `#/search?q=`) is reached —
+    the value lives in the fragment, never in the server query string.
+    """
+    parts = urlsplit(url)
+    hpath, hquery = _split_hash(parts.fragment)
+    q = parse_qs(hquery, keep_blank_values=True)
+    q[param] = [value]
+    new_frag = hpath + "?" + urlencode(q, doseq=True)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/",
+                       parts.query, new_frag))
+
+
+def extract_routes(hrefs) -> list[str]:
+    """Pull client-side route paths out of hrefs/routerLinks (pure).
+
+    A SPA's navigable surface hides in fragment routes (``#/search``,
+    ``#/track-result``) and ``routerLink`` attributes, not in server paths. This
+    returns the deduped route paths so the brain sees them as probe targets that
+    plain ``<a href>`` discovery and raw HTTP would miss.
+    """
+    routes: list[str] = []
+    seen: set[str] = set()
+    for h in hrefs or []:
+        h = str(h or "")
+        frag = h.split("#", 1)[1] if "#" in h else (h if h.startswith("/") else "")
+        if not frag.startswith("/"):
+            continue
+        route = frag.split("?", 1)[0].rstrip("/") or "/"
+        if route not in seen:
+            seen.add(route)
+            routes.append(route)
+        if len(routes) >= 40:
+            break
+    return routes
+
+
 def build_injections(url: str, params: list[str] | None,
                      token_fn: Callable[[], str] = _token) -> list[dict]:
     """Enumerate concrete DOM-XSS test navigations for ``url`` (pure).
@@ -162,6 +210,26 @@ def build_injections(url: str, params: list[str] | None,
             })
             if len(injections) >= _MAX_INJECTIONS:
                 return injections
+    # Hash-route params: a value inside a SPA fragment route (e.g. #/search?q=1).
+    # These never reach the server query, so they are a distinct DOM-only sink.
+    _hpath, _hquery = _split_hash(parts.fragment)
+    hash_params: list[str] = []
+    for name in list(parse_qs(_hquery, keep_blank_values=True).keys()) + list(params or []):
+        name = str(name).strip()
+        if name and name not in hash_params:
+            hash_params.append(name)
+    if _hquery or (parts.fragment.startswith("/") and params):
+        for param in hash_params:
+            for template in _PAYLOAD_TEMPLATES:
+                token = token_fn()
+                payload = _render_payload(token, template)
+                injections.append({
+                    "vector": "hash_param", "where": param, "token": token,
+                    "payload": payload, "origin_url": url,
+                    "test_url": _with_hash_param(url, param, payload),
+                })
+                if len(injections) >= _MAX_INJECTIONS:
+                    return injections
     # Fragment injection (never sent to the server; pure DOM sink test).
     for template in _PAYLOAD_TEMPLATES[:3]:
         token = token_fn()
@@ -383,6 +451,18 @@ def render(url: str, *, in_scope: Callable[[str], bool],
             links = page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)") or []
         except Exception:
             pass
+        raw_hrefs: list[str] = []
+        try:
+            # Fragment routes hide in href="#/..." AND in Angular/Vue routerLink
+            # attributes, which http_get and plain <a href> discovery miss.
+            raw_hrefs = page.eval_on_selector_all(
+                "a[href], [routerLink], [router-link], [ng-reflect-router-link]",
+                """els => els.map(e => e.getAttribute('href')
+                    || e.getAttribute('routerLink')
+                    || e.getAttribute('router-link')
+                    || e.getAttribute('ng-reflect-router-link') || '')""") or []
+        except Exception:
+            pass
         try:
             forms = page.eval_on_selector_all(
                 "form",
@@ -394,6 +474,24 @@ def render(url: str, *, in_scope: Callable[[str], bool],
                 }))""") or []
         except Exception:
             pass
+        inputs: list[dict] = []
+        try:
+            # Text-like inputs are the hands-on DOM-XSS targets (search/query boxes
+            # whose value a SPA reflects back into the page).
+            inputs = page.eval_on_selector_all(
+                "input, textarea",
+                """els => els.map(e => ({
+                    name: e.name || '', id: e.id || '',
+                    type: (e.getAttribute('type') || e.tagName).toLowerCase(),
+                    placeholder: (e.placeholder || '').slice(0, 60)
+                }))""") or []
+        except Exception:
+            pass
+        text_like = {"text", "search", "url", "email", "textarea", "", "query"}
+        inputs = [i for i in inputs if isinstance(i, dict)
+                  and i.get("type") in text_like
+                  and (i.get("name") or i.get("id") or i.get("placeholder"))][:_MAX_INPUTS]
+        routes = extract_routes(list(links) + list(raw_hrefs))
         scripts = [r["url"] for r in requests_seen.values() if r.get("type") == "script"][:60]
         return {
             "available": True,
@@ -405,12 +503,16 @@ def render(url: str, *, in_scope: Callable[[str], bool],
             "dom_text_truncated": len(dom_text) >= _DOM_TEXT_CAP,
             "html_excerpt": _redact(html),
             "links": shape_links(links, in_scope),
+            "routes": routes,
+            "inputs": inputs,
             "forms": [f for f in forms if isinstance(f, dict)][:_MAX_FORMS],
             "requests": list(requests_seen.values())[:_MAX_REQUESTS],
             "console": console[:_MAX_CONSOLE],
             "scripts": scripts,
-            "note": ("Post-JavaScript render. `requests` is the browser's own traffic; "
-                     "`console` pageerrors can signal client-side faults."),
+            "note": ("Post-JavaScript render. `routes` are client-side (hash) routes and "
+                     "`inputs` are text fields the app reflects — feed a reflected param on "
+                     "a route (e.g. `<root>#/search?q=TEST`) to dom_xss_probe. `requests` is "
+                     "the browser's own traffic; `console` pageerrors can signal client faults."),
         }
     except Exception as exc:  # noqa: BLE001 - report, never crash the loop
         return _unavailable(url, {"available": True,

@@ -64,6 +64,35 @@ def run() -> int:
     check("existing reflected param 'msg' targeted",
           any(i["where"] == "msg" for i in injs2))
 
+    # --- SPA route extraction (surface SPA routes) ---------------------
+    routes = bc.extract_routes([
+        "http://127.0.0.1:8081/#/search?q=1",   # absolute href with hash route
+        "#/track-result?id=5",                    # bare routerLink fragment
+        "/administration",                        # bare client route
+        "http://127.0.0.1:8081/rest/products",   # server path -> not a hash route
+        "http://127.0.0.1:8081/#/search?q=2",    # dup route, diff query
+        "https://out.test/#/x",                   # scope filtering is the caller's job
+    ])
+    check("extract_routes finds the hash route /search", "/search" in routes)
+    check("extract_routes finds a bare routerLink route /track-result",
+          "/track-result" in routes)
+    check("extract_routes dedupes same route across different queries",
+          routes.count("/search") == 1)
+    check("extract_routes ignores pure server paths (no fragment)",
+          "/rest/products" not in routes)
+
+    # --- hash-route param injection (Juice-Shop-style #/search?q=) ------
+    hseq = iter(f"hx{i:02d}" for i in range(200))
+    hinjs = bc.build_injections("http://127.0.0.1:8081/#/search?q=1",
+                                params=None, token_fn=lambda: next(hseq))
+    hp = [i for i in hinjs if i["vector"] == "hash_param"]
+    check("hash-route param 'q' inside the fragment is injected",
+          any(i["where"] == "q" for i in hp))
+    check("hash_param test_url keeps the client route and carries the token",
+          all("#/search?q=" in i["test_url"] and i["token"] in i["test_url"] for i in hp))
+    check("hash_param injection does not leak the payload into the server query",
+          all("?q=1" not in i["test_url"].split("#", 1)[0] for i in hp))
+
     # --- sentinel-hit correlation --------------------------------------
     fired = [injs[0]["token"]]
     confirmed = bc.decide_dom_xss(injs, fired)
