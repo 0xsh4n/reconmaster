@@ -44,6 +44,7 @@ from . import findings as findings_mod
 from . import findings_store
 from . import inventory as inventory_mod
 from . import jsanalyzer as js_mod
+from . import model_router as router_mod
 from . import nmap as nmap_mod
 from . import nucleigen as nucleigen_mod
 from . import oob as oob_mod
@@ -2096,6 +2097,8 @@ class AutonomousEngine:
         imported_endpoints: list[dict[str, Any]] | None = None,
         agentic: bool = True,
         controls: "OperatorControls | None" = None,
+        ai_budget_usd: float | None = None,
+        ai_budget_tokens: int | None = None,
     ):
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
@@ -2126,6 +2129,25 @@ class AutonomousEngine:
             "classifier", default_provider=ai_provider, default_model=ai_model,
             default_key=ai_key, default_base_url=ai_base_url, role_configs=role_configs,
         )
+        # Phase 5 — per-assessment budget meter (inert unless a cap is set).
+        self.budget = router_mod.BudgetMeter(cap_usd=ai_budget_usd,
+                                             cap_tokens=ai_budget_tokens)
+        # Phase 5 — tier routing: mechanical roles step DOWN the provider's cost
+        # ladder from the operator's configured (ceiling) model, never up. An
+        # explicit per-role model override is honored as-is. The planner keeps the
+        # ceiling here; the ReAct brain reroutes it per-step as the budget depletes.
+        for _role, _cfg in (("analysis", self.analysis_cfg),
+                            ("classifier", self.classifier_cfg)):
+            if (role_configs or {}).get(_role, {}).get("model"):
+                continue
+            _cfg["model"] = router_mod.route_model(
+                _cfg["provider"], _role, _cfg["model"], max_rank=self.budget.max_rank())
+        # Phase 5 — optional provider failover chain (role_configs["fallback"],
+        # a dict or list of dicts). Empty by default => no failover, no change.
+        _fb = (role_configs or {}).get("fallback")
+        if isinstance(_fb, dict):
+            _fb = [_fb]
+        self.ai_fallbacks = [f for f in (_fb or []) if isinstance(f, dict)]
         self.ai_provider = self.analysis_cfg["provider"]
         self.ai_model = self.analysis_cfg["model"]
         self.ai_key = self.analysis_cfg["api_key"]
@@ -2418,6 +2440,11 @@ class AutonomousEngine:
             usage["subagent_cost_usd"] = round(float(sub.get("estimated_cost_usd") or 0.0), 6)
         usage["provider"] = self.ai_provider
         usage["model"] = self.ai_model
+        # Phase 5 — surface the budget state (cap, spend, downgrade/stop) so the
+        # dashboard can show how close the assessment is to its cost ceiling.
+        self.budget.sync(usage)
+        if self.budget.active:
+            usage["budget"] = self.budget.state()
         return usage
 
     def _subagent_rows(self) -> list[dict]:
@@ -2935,6 +2962,8 @@ class AutonomousEngine:
             available_tools=available, verify_tls=self.ai_verify_tls,
             is_cancelled=self._is_cancelled,
             phase=AssessmentPhase.TARGETED_VULN_TESTING.value,
+            budget=self.budget, route_fn=router_mod.route_model,
+            fallbacks=self.ai_fallbacks,
         )
         summary = brain.run(
             context or self._build_agentic_context(),

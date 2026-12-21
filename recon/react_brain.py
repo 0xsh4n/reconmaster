@@ -412,7 +412,9 @@ class ReActBrain:
                  verify_tls: bool = True, config: ReActConfig | None = None,
                  chat_fn: Callable | None = None,
                  is_cancelled: Callable[[], bool] = lambda: False,
-                 phase: str = "targeted_vuln_testing"):
+                 phase: str = "targeted_vuln_testing",
+                 budget=None, route_fn: Callable | None = None,
+                 fallbacks: list[dict] | None = None):
         self.executor = executor
         self.memory = memory
         self.scope = scope
@@ -425,6 +427,21 @@ class ReActBrain:
         self.chat_fn = chat_fn or ai_mod.structured_chat
         self.is_cancelled = is_cancelled
         self.phase = phase
+        # Phase 5 — cost control. `budget` is a model_router.BudgetMeter (or None
+        # = unlimited); `route_fn` picks a per-call model by role/tier. Defaults
+        # keep the pre-Phase-5 behaviour (always the configured planner model).
+        self.budget = budget
+        self.route_fn = route_fn
+        self.fallbacks = list(fallbacks or [])
+
+    def _model_for(self, role: str) -> str | None:
+        """The model id to use for a call of ``role`` this step — routed down the
+        cost ladder when a budget downgrade is in effect."""
+        model = self.ai_cfg.get("model")
+        if not self.route_fn:
+            return model
+        max_rank = self.budget.max_rank() if self.budget is not None else None
+        return self.route_fn(self.ai_cfg.get("provider"), role, model, max_rank=max_rank)
 
     # -- public ----------------------------------------------------------- #
     def tool_catalogue(self) -> list[dict]:
@@ -467,6 +484,16 @@ class ReActBrain:
                 stop_reason = "cancelled"; break
             if time.monotonic() - started > self.cfg.wall_clock_s:
                 stop_reason = "wall_clock"; break
+            # Phase 5 — stop cleanly once the assessment's cost cap is reached; the
+            # deterministic surface and everything already found still stand.
+            if self.budget is not None:
+                self.budget.sync(self.memory.token_usage)
+                if not self.budget.allow_call():
+                    stop_reason = "budget_exhausted"
+                    self.emit("DECISION", self.phase,
+                              "Budget cap reached — ending the agentic loop.",
+                              rationale=f"spent ${self.budget.spent_usd:.4f} of the cap")
+                    break
 
             payload = {
                 "goal": goal,
@@ -483,10 +510,11 @@ class ReActBrain:
             note = ""
             res = self.chat_fn(
                 REACT_SYSTEM, payload, role="planner",
-                provider=self.ai_cfg.get("provider"), model=self.ai_cfg.get("model"),
+                provider=self.ai_cfg.get("provider"), model=self._model_for("planner"),
                 api_key=self.ai_cfg.get("api_key"), base_url=self.ai_cfg.get("base_url"),
                 verify_tls=self.verify_tls, timeout=self.cfg.step_timeout_s,
                 max_tokens=self.cfg.max_tokens, required_keys=("thought",),
+                fallbacks=self.fallbacks,
             )
             self.memory.record_usage(res.get("usage"))
             data = res.get("data")
@@ -788,7 +816,7 @@ class ReActBrain:
         }
         res = self.chat_fn(
             SYNTH_SYSTEM, payload, role="planner",
-            provider=self.ai_cfg.get("provider"), model=self.ai_cfg.get("model"),
+            provider=self.ai_cfg.get("provider"), model=self._model_for("planner"),
             api_key=self.ai_cfg.get("api_key"), base_url=self.ai_cfg.get("base_url"),
             verify_tls=self.verify_tls, timeout=self.cfg.step_timeout_s,
             max_tokens=3500, required_keys=(),

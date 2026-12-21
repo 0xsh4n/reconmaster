@@ -759,6 +759,73 @@ def resolve_role_config(
     }
 
 
+def _is_retryable_error(err: str | None) -> bool:
+    """True when a provider error is transient and worth a failover attempt.
+
+    Config/auth errors (400/401/402/403/404, bad key, insufficient balance) are
+    the operator's to fix and must NOT be masked by silently using another
+    provider — those return False. Rate limits, 5xx, timeouts and connection
+    failures are transient and return True.
+    """
+    e = (err or "").lower()
+    codes = set(re.findall(r"\b([45]\d\d)\b", e))
+    # Config/auth problems are the operator's to fix — never mask them via failover.
+    if codes & {"400", "401", "402", "403", "404", "405", "409", "422"}:
+        return False
+    if "rejected the api key" in e or "insufficient balance" in e:
+        return False
+    # Transient: rate limits, 5xx, timeouts, connection/TLS failures.
+    if codes & {"408", "425", "429", "500", "502", "503", "504", "520", "522", "524"}:
+        return True
+    return any(x in e for x in ("timeout", "timed out", "could not connect",
+                                "connection", "failed talking", "temporarily",
+                                "unavailable", "request to"))
+
+
+def _structured_once(system: str, user_str: str, *, provider: str, model: str,
+                     api_key: str | None, base_url: str | None, verify_tls: bool,
+                     timeout: float | None, max_tokens: int) -> dict:
+    """One provider attempt for structured_chat. Returns {'content','usage','error'}."""
+    cfg = _resolve_provider_cfg(provider, base_url)
+    if cfg.get("needs_key") and not api_key:
+        return {"content": "", "usage": None,
+                "error": f"No {cfg.get('label', provider)} API key provided."}
+    base = (base_url or cfg["base_url"]).rstrip("/")
+    if not base:
+        return {"content": "", "usage": None,
+                "error": f"No endpoint base URL configured for {provider}."}
+    if provider in PROVIDERS:
+        return _chat(system, user_str, provider=provider, model=model,
+                     api_key=api_key, base_url=base, verify_tls=verify_tls,
+                     timeout=timeout or cfg.get("timeout", 60.0), max_tokens=max_tokens)
+    # Custom OpenAI-compatible endpoint (no registry entry).
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(_extra_headers(provider, base))
+    payload = {
+        "model": model,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user_str}],
+        "temperature": 0.1,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    chat = {"content": "", "usage": None, "error": None}
+    try:
+        resp = requests.post(base + "/chat/completions", headers=headers,
+                             json=payload, timeout=timeout or 60.0, verify=verify_tls)
+        if resp.status_code != 200:
+            chat["error"] = f"{provider} HTTP {resp.status_code}: {resp.text[:200]}"
+        else:
+            data = resp.json()
+            chat["content"] = _strip_reasoning(data["choices"][0]["message"]["content"])
+            chat["usage"] = _usage_summary(provider, model, data.get("usage"))
+    except Exception as exc:  # noqa: BLE001
+        chat["error"] = f"Request to {provider} failed: {exc}"
+    return chat
+
+
 def structured_chat(
     system: str,
     user_payload: dict | str,
@@ -772,6 +839,7 @@ def structured_chat(
     timeout: float | None = None,
     max_tokens: int = 900,
     required_keys: tuple[str, ...] = (),
+    fallbacks: list[dict] | None = None,
 ) -> dict:
     """Execute a modular structured-JSON AI call for the autonomous agent.
 
@@ -804,40 +872,44 @@ def structured_chat(
     else:
         user_str = str(user_payload or "")
 
-    if provider in PROVIDERS:
-        chat = _chat(
-            system, user_str, provider=provider, model=resolved_model,
-            api_key=api_key, base_url=resolved_base, verify_tls=verify_tls,
-            timeout=timeout or cfg.get("timeout", 60.0), max_tokens=max_tokens,
-        )
-    else:
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        headers.update(_extra_headers(provider, resolved_base))
-        payload = {
-            "model": resolved_model,
-            "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": user_str}],
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
-        chat = {"content": "", "usage": None, "error": None}
-        try:
-            resp = requests.post(
-                resolved_base + "/chat/completions",
-                headers=headers, json=payload,
-                timeout=timeout or 60.0, verify=verify_tls,
-            )
-            if resp.status_code != 200:
-                chat["error"] = f"{provider} HTTP {resp.status_code}: {resp.text[:200]}"
-            else:
-                data = resp.json()
-                chat["content"] = _strip_reasoning(data["choices"][0]["message"]["content"])
-                chat["usage"] = _usage_summary(provider, resolved_model, data.get("usage"))
-        except Exception as exc:  # noqa: BLE001
-            chat["error"] = f"Request to {provider} failed: {exc}"
+    # Primary attempt, then the optional failover chain. Each fallback inherits
+    # any field it omits from the primary. We advance to the next provider only on
+    # a transient error (429/5xx/network/TLS) or a fallback that is not configured;
+    # a primary config error (401/402/404) is surfaced as-is, never masked.
+    attempts = [{"provider": provider, "model": resolved_model,
+                 "api_key": api_key, "base_url": resolved_base}]
+    for fb in (fallbacks or []):
+        if not isinstance(fb, dict):
+            continue
+        fb_provider = (fb.get("provider") or provider).strip()
+        fb_cfg = _resolve_provider_cfg(fb_provider, fb.get("base_url") or base_url)
+        attempts.append({
+            "provider": fb_provider,
+            "model": (fb.get("model") or fb_cfg["default_model"]).strip(),
+            "api_key": fb.get("api_key") if fb.get("api_key") is not None else api_key,
+            "base_url": (fb.get("base_url") or fb_cfg["base_url"] or "").rstrip("/"),
+        })
+
+    chat = {"content": "", "usage": None, "error": "no AI attempt made"}
+    for idx, att in enumerate(attempts):
+        chat = _structured_once(
+            system, user_str, provider=att["provider"], model=att["model"],
+            api_key=att["api_key"], base_url=att["base_url"],
+            verify_tls=verify_tls, timeout=timeout, max_tokens=max_tokens)
+        err = chat.get("error")
+        if not err:
+            if idx > 0:  # a fallback served the request
+                out["provider"] = att["provider"]
+                out["model"] = att["model"]
+                out["failover"] = {"from": attempts[0]["provider"],
+                                   "to": att["provider"], "after_attempts": idx}
+            break
+        if idx == len(attempts) - 1:
+            break  # last candidate — surface its error
+        missing_cfg = ("api key provided" in err.lower()
+                       or "base url configured" in err.lower())
+        if not (missing_cfg or _is_retryable_error(err)):
+            break  # hard config error on this candidate — do not mask it
 
     out["raw"] = chat.get("content", "")
     out["usage"] = chat.get("usage")
