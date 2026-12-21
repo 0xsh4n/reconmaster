@@ -41,12 +41,19 @@ SURFACES = ("web", "api", "graphql", "client", "infra",
 #   http_get           — the brain's fetch-and-observe primitive (authz/api/config)
 #   discover_api_routes— generic REST surface discovery
 #   cors / tls         — dedicated checks already in the pipeline
-#   browser            — needs real browser execution (Phase 4) -> blocked today
-#   oast               — needs an out-of-band listener (Phase 3) -> blocked today
+#   browser            — needs real browser execution (browser_render / dom_xss_probe)
+#   oast               — needs an out-of-band listener (oob_probe / interactsh_oob)
 #   "" (empty)         — manual analysis / human judgement
 _BROWSER = "browser"
 _OAST = "oast"
-_BLOCKED_CAPS = {_BROWSER, _OAST}
+# These abstract case tokens are resolved by the real capabilities below. A case
+# is covered when one of its aliased caps was exercised this run; otherwise it is
+# reported as blocked (the specialized cap exists but did not run this assessment).
+_CAP_ALIASES: dict[str, set[str]] = {
+    _BROWSER: {"browser_render", "dom_xss_probe"},
+    _OAST: {"oob_probe", "interactsh_oob"},
+}
+_SPECIALIZED_CAPS = {_BROWSER, _OAST}
 
 # Caps where *running the tool is itself the test* for that case, so exercising
 # the cap counts as covered. The generic `http_get` primitive is deliberately
@@ -56,8 +63,8 @@ _BLOCKED_CAPS = {_BROWSER, _OAST}
 _DEDICATED_CAPS = {"sqli_validate", "xss_validate", "cors_validate", "tls",
                    "discover_api_routes", "recon"}
 _BLOCKED_WHY = {
-    _BROWSER: "needs real browser execution (Phase 4)",
-    _OAST: "needs out-of-band listener (Phase 3)",
+    _BROWSER: "needs the browser capability (browser_render/dom_xss_probe), not run this assessment",
+    _OAST: "needs the out-of-band probe (oob_probe/interactsh_oob), not run this assessment",
 }
 
 _CATEGORIES = {
@@ -345,15 +352,20 @@ def tag_for_category(category: str) -> dict[str, Any] | None:
     return {"wstg": case.id, "wstg_name": case.name, "cwe": list(case.cwe)}
 
 
-def retrieval_block(surfaces, *, limit: int = 28) -> str:
+def retrieval_block(surfaces, *, limit: int = 44) -> str:
     """Compact, grounded list of the actively-testable applicable cases.
 
-    Fed to the agent so it works the methodology instead of guessing. Only cases
-    the engine can actually drive today (``active`` and not blocked on a later
-    phase) are listed, grouped by category.
+    Fed to the agent so it works the methodology instead of guessing. Every case
+    with an automatable capability is listed (browser- and OAST-driven cases
+    included, now that those capabilities exist), grouped by category; capless
+    manual/recon cases are omitted.
     """
+    # Every case with an automatable capability, including the browser- and
+    # OAST-driven ones (those caps now exist), so the brain works the full
+    # client-side and blind-class methodology; only capless/recon cases are left
+    # out (no automated path to drive).
     cases = [c for c in applicable(surfaces)
-             if c.cap and c.cap not in ("recon",) and c.cap not in _BLOCKED_CAPS]
+             if c.cap and c.cap not in ("recon",)]
     by_cat: dict[str, list[_Case]] = {}
     for c in cases[:limit]:
         by_cat.setdefault(c.category, []).append(c)
@@ -398,7 +410,9 @@ def coverage(surfaces, exercised_caps=None, tested_ids=None,
             status = "covered"  # a finding or an explicit mark proves it was tested
         elif c.cap and c.cap in exercised and c.cap in _DEDICATED_CAPS:
             status = "covered"  # a dedicated validator/recon action ran
-        elif c.cap in _BLOCKED_CAPS:
+        elif c.cap in _CAP_ALIASES and exercised & _CAP_ALIASES[c.cap]:
+            status = "covered"  # a real browser/OAST capability resolved this case
+        elif c.cap in _SPECIALIZED_CAPS:
             status, reason = "blocked", _BLOCKED_WHY[c.cap]
         elif not c.cap:
             status, reason = "manual", "human analysis / OSINT"

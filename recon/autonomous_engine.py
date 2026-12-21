@@ -65,6 +65,7 @@ from . import validation as validation_mod
 from . import oracles as oracles_mod
 from . import oast as oast_mod
 from . import oob as oob_mod
+from . import browser_cap as browser_cap_mod
 from .attack_graph import AttackSurfaceGraph
 from .traffic import TrafficRecorder
 from .utils import (DEFAULT_UA, Target, allows_subdomain_expansion, dedupe,
@@ -172,6 +173,8 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "spider": CapabilitySpec("spider", "active_controlled", False,
                              "Scope-aware native spider for paths, forms and JS endpoints"),
     "url_intel_active": CapabilitySpec("url_intel_active", "active_controlled", False, "Probe & categorize discovered URLs"),
+    "browser_render": CapabilitySpec("browser_render", "active_controlled", False,
+                                     "Headless-Chromium render of one URL returning the post-JS DOM, the page's own network traffic, console/page errors, links and forms — the eyes on the JS/SPA surface raw HTTP cannot see"),
     "js_analyze": CapabilitySpec("js_analyze", "active_controlled", False, "Extract endpoints, libraries & redacted secrets from JS"),
     "param_inventory": CapabilitySpec("param_inventory", "active_controlled", False, "Build per-endpoint parameter inventory"),
     "cors_validate": CapabilitySpec("cors_validate", "active_controlled", False, "Verify CORS reflection & credential policy"),
@@ -179,6 +182,7 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
 
     "sqli_validate": CapabilitySpec("sqli_validate", "advanced_authorized", True, "Non-destructive SQLi validation (error/boolean/time)"),
     "xss_validate": CapabilitySpec("xss_validate", "advanced_authorized", True, "Reflected XSS reflection verification (benign canary)"),
+    "dom_xss_probe": CapabilitySpec("dom_xss_probe", "advanced_authorized", True, "Execution-confirmed DOM/reflected XSS in headless Chromium: a sentinel-callback payload proves the injected markup actually ran (the only machine-checkable proof for a DOM sink)"),
     "dalfox_scan": CapabilitySpec("dalfox_scan", "advanced_authorized", True, "Docker dalfox XSS validation", docker=True),
     "nuclei_scan": CapabilitySpec("nuclei_scan", "advanced_authorized", True, "Docker nuclei template scan", docker=True),
     "traversal_check": CapabilitySpec("traversal_check", "advanced_authorized", True, "Safe path-traversal error-indicator check"),
@@ -1002,6 +1006,49 @@ class AutonomousExecutor:
                      "the target cannot route to the local canary (set OAST_PUBLIC_HOST "
                      "for a non-loopback target)."),
         }
+
+    def _browser_headers(self, args: dict) -> dict:
+        """Headers for a browser navigation: the agentic session's cookies (so an
+        authenticated crawl carries over) plus any the model supplied."""
+        headers: dict[str, str] = {}
+        try:
+            jar = self.session.cookies
+            pairs = [f"{c.name}={c.value}" for c in jar]  # type: ignore[attr-defined]
+            if pairs:
+                headers["Cookie"] = "; ".join(pairs)[:4000]
+        except Exception:
+            pass
+        extra = args.get("headers")
+        if isinstance(extra, dict):
+            headers.update({str(k): str(v) for k, v in extra.items()})
+        return headers
+
+    def _cap_browser_render(self, args: dict) -> dict:
+        """Render one in-scope URL in headless Chromium and return the post-JS
+        surface (DOM, the page's own traffic, console/page errors, links, forms).
+        The reasoning loop's eyes on JS/SPA content raw HTTP cannot observe."""
+        url = str(args.get("url") or args.get("target") or "").strip()
+        if not url:
+            raise RuntimeError("browser_render requires a 'url'")
+        return browser_cap_mod.render(
+            url, in_scope=lambda u: self.scope.is_host_in_scope(u)[0],
+            headers=self._browser_headers(args), timeout=min(self.timeout * 2, 20.0))
+
+    def _cap_dom_xss_probe(self, args: dict) -> dict:
+        """Execution-confirmed DOM/reflected XSS: inject sentinel-callback payloads
+        into one in-scope URL's query params and fragment in a real browser, and
+        confirm ONLY when an injected handler actually executes (no false
+        positive from mere reflection). The brain supplies 'url' and optional
+        'params' to target."""
+        url = str(args.get("url") or args.get("target") or "").strip()
+        if not url:
+            raise RuntimeError("dom_xss_probe requires a 'url'")
+        params = args.get("params")
+        params = [str(p) for p in params] if isinstance(params, list) else None
+        return browser_cap_mod.dom_xss_probe(
+            url, in_scope=lambda u: self.scope.is_host_in_scope(u)[0],
+            params=params, headers=self._browser_headers(args),
+            timeout=min(self.timeout * 2, 20.0))
 
     def _cap_http_probe(self, args: dict) -> dict:
         host = args.get("host") or ""
@@ -2736,6 +2783,9 @@ class AutonomousEngine:
         if wstg_cases:
             # OWASP WSTG test cases applicable to this surface — the brain's checklist.
             ctx["wstg_cases"] = wstg_cases
+        # Tell the brain whether the headless browser is usable this run, so it
+        # only reaches for browser_render / dom_xss_probe when they can succeed.
+        ctx["browser_available"] = browser_cap_mod.playwright_available()
         # Learned methodology: auto-match stored write-up playbooks to this target
         # (by tech / surface / host) and feed the agent the ones that fit, so it
         # reuses techniques distilled from past write-ups on similar targets.

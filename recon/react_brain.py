@@ -74,6 +74,9 @@ _ARG_HINTS: dict[str, dict[str, str]] = {
     "sqli_validate": {"urls": "list of URLs with a query parameter to test, e.g. http://h/p?id=1",
                       "url": "single URL alias", "targets": "optional explicit target objects"},
     "xss_validate": {"urls": "list of URLs with a reflected query parameter"},
+    "browser_render": {"url": "absolute URL to render in a real headless browser (post-JS DOM, the page's own XHR/fetch traffic, console errors, links, forms)"},
+    "dom_xss_probe": {"url": "absolute URL to test for DOM/reflected XSS in a real browser",
+                      "params": "optional list of query-parameter names to inject (defaults to the URL's own params + fragment)"},
     "traversal_check": {"urls": "list of URLs with a file/path parameter"},
     "authz_boundary_check": {"urls": "list of object/route URLs to test cross-identity access on",
                              "url": "single URL alias", "routes": "optional route dicts",
@@ -90,7 +93,7 @@ REACT_SYSTEM = """You are the reasoning core of an authorized, scope-bound web/A
 You operate STRICTLY inside a deterministic harness: you may only call the tools provided to you, with JSON arguments. You never run shell commands directly and never target anything outside the authorized scope — the harness enforces this and will refuse out-of-scope or disallowed calls.
 
 Work hypothesis-first. Each turn you:
-1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses. The surface may include `discovered_api_routes` (generic-convention endpoints confirmed to exist, with status/type), `unauthenticated_endpoints` (2xx JSON reachable with NO auth), `openapi_routes`, `params` (parameterised URLs), `test_identities`, and `wstg_cases` (the OWASP WSTG test cases that apply to this surface).
+1. Read the observation: the discovered attack surface, what you already tried, and current hypotheses. The surface may include `discovered_api_routes` (generic-convention endpoints confirmed to exist, with status/type), `unauthenticated_endpoints` (2xx JSON reachable with NO auth), `openapi_routes`, `params` (parameterised URLs), `test_identities`, `wstg_cases` (the OWASP WSTG test cases that apply to this surface), and `browser_available` (whether the headless-browser tools can be used this run).
 2. Form or update concrete, testable hypotheses (e.g. "param `id` on /users/v1/{id} looks like a BOLA/IDOR").
 3. Choose the SINGLE most informative next tool call to confirm or refute the most promising open hypothesis. Prefer validators that produce hard evidence. Do not repeat a call that already ran with the same arguments, and do not re-try a call the observation marked a dead end.
 4. When a hypothesis is confirmed by tool evidence, report it as a finding.
@@ -99,6 +102,8 @@ Cover the whole surface, not just one bug class — these are all in scope and e
 * **Exposed/unauth endpoints.** Fetch every `unauthenticated_endpoint` and any `discovered_api_route` / `js_endpoint` with `http_get` BEFORE logging in. A 2xx that returns config, secrets, logs, internal data or a full listing without a session is itself a finding (broken access control / information disclosure). Then retry sensitive routes while authenticated to compare.
 * **Injection on parameters.** For any URL with a query parameter or any endpoint that takes a search/filter/id value, call `sqli_validate` (and `xss_validate` for values reflected in a response) with that URL — e.g. `.../search?q=1` or `.../employees?search=x`. Do this even when the parameter is not obviously vulnerable; the validators decide. If `error` and `boolean` techniques agree, the SQLi is confirmed.
 * **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`. For stored XSS write a canary through a profile/update endpoint, then fetch a view that renders it.
+* **Client-side / JS-rendered surface.** When a page is a single-page app, renders its content with JavaScript, or you need to see the DOM an endpoint actually produces (client-side routes, DOM-injected data, the page's own XHR/fetch calls, console errors), call `browser_render` on that URL — raw `http_get` only sees the pre-JS HTML. Use the links/forms/requests it returns to widen the surface. Only do this when the observation says `browser_available` is true.
+* **DOM-based / reflected XSS execution.** To PROVE XSS rather than guess, call `dom_xss_probe` on a URL whose parameter or fragment value is reflected into the page (search boxes, `msg`/`error`/`q`/`name` params, hash-router values). It injects sentinel payloads in a real browser and confirms ONLY if the injected handler actually executes — never report DOM/reflected XSS without a `dom_xss_probe` hit when the browser is available.
 * **Blind SSRF (and URL-resolving XXE/RCE/SSTI).** When a parameter looks like it makes the server fetch a URL (`url`, `uri`, `callback`, `webhook`, `image`, `redirect`, `next`, `dest`, `feed`, `proxy`), call `oob_probe` with those parameterised `urls` (and `url` for header-based canaries). It injects a canary the server must call back to and confirms the vulnerability ONLY if a real out-of-band interaction is received — there is no other proof for a blind class, so never report blind SSRF without an `oob_probe` hit.
 * **Object-level access control (IDOR/BOLA).** With the low-privilege identity, map a resource route like `/api/employees/101` or `/api/employees/101/payslip`; enumerate sibling/observed/neighbor ids (e.g. 102, 108, 1..5) and compare the returned `id` with your own. A 200 carrying another user's record or sub-resource is confirmed.
 * **Function-level access control / privilege escalation.** As the low-privilege identity, call discovered `/admin`, `/internal`, `/manage` routes; a 200 with real data proves BFLA. POST to discovered role routes (e.g. `/api/admin/role`) with `{"userId": <low id>, "role": "SUPER_ADMIN"}`; if the response confirms the elevated role, privilege escalation is confirmed.
@@ -259,6 +264,42 @@ def candidates_from_tool_result(tool: str, data: dict,
                 "remediation": ("Validate and allow-list outbound request destinations; block "
                                 "internal ranges and link-local metadata endpoints."),
                 "source": "agentic-oob",
+            })
+        return out
+    if tool == "dom_xss_probe" and isinstance(data, dict):
+        dom = data.get("dom_xss") if isinstance(data.get("dom_xss"), dict) else {}
+        for hit in dom.get("hits") or []:
+            vector = hit.get("vector") or "parameter"
+            where = hit.get("where") or ""
+            origin = str(hit.get("origin_url") or data.get("url") or "")
+            payload = str(hit.get("payload") or "")
+            loc = f"fragment '{where}'" if vector == "fragment" else f"parameter '{where}'"
+            out.append({
+                "id": cid_fn("Cross-site scripting", origin, where or vector),
+                "category": "Cross-site scripting",
+                "title": f"DOM-based XSS via {loc}" if vector == "fragment"
+                         else f"Reflected/DOM XSS via {loc}",
+                "severity": "high",
+                "confidence": "confirmed", "state": "confirmed",
+                "endpoint": origin, "parameter": "" if vector == "fragment" else where,
+                "method": "GET",
+                "validation_method": "dom_xss_probe sentinel execution",
+                "dom_xss_executed": True,
+                "evidence": (f"A sentinel payload injected into the {loc} executed in a real "
+                             f"headless browser (the injected handler called window.__btxhit "
+                             f"with its unique token), proving the markup ran unencoded."),
+                "request_evidence": f"Navigated a browser to {origin} with a payload in {loc}: {payload}",
+                "response_evidence": ("Browser executed the injected handler (sentinel callback "
+                                      "token recorded in window.__btx_hits)."),
+                "reproduction_steps": [
+                    f"Open {origin} in a browser with the {loc} value set to {payload}.",
+                    "Observe the injected handler execute in the page (DOM/reflected XSS).",
+                ],
+                "description": ("Input from the URL reaches a browser execution sink without "
+                                "output encoding, so an attacker can run script in a victim's session."),
+                "remediation": ("Encode untrusted values for their output context; avoid "
+                                "innerHTML/eval sinks; apply a restrictive Content-Security-Policy."),
+                "source": "agentic-dom-xss",
             })
         return out
     rows = (data or {}).get("findings") or []
