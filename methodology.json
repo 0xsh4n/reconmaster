@@ -1,8 +1,8 @@
 {
   "version": 1,
   "created": "2026-12-08 17:41:25",
-  "updated": "2026-12-18 13:10:45",
-  "runs": 48,
+  "updated": "2026-12-21 11:14:20",
+  "runs": 50,
   "module_stats": {
     "dns": {
       "runs": 9,
@@ -61,28 +61,28 @@
       "hits": 0
     },
     "native_spider": {
-      "runs": 38,
-      "hits": 38
+      "runs": 40,
+      "hits": 40
     },
     "katana": {
-      "runs": 38,
+      "runs": 40,
       "hits": 27
     },
     "ffuf": {
-      "runs": 38,
+      "runs": 40,
       "hits": 0
     },
     "arjun": {
-      "runs": 38,
+      "runs": 40,
       "hits": 27
     },
     "http_interception": {
-      "runs": 38,
+      "runs": 40,
       "hits": 0
     },
     "validated_dast": {
-      "runs": 38,
-      "hits": 27
+      "runs": 40,
+      "hits": 29
     }
   },
   "signals": {
@@ -106,28 +106,56 @@
       "redirect": 11
     },
     "finding_categories": {
-      "Information disclosure": 38,
-      "API security": 31,
+      "Information disclosure": 48,
+      "API security": 36,
       "API exposure": 9,
+      "CORS misconfiguration": 9,
       "Sensitive file": 8,
       "Broken access control": 7,
-      "CORS misconfiguration": 6,
       "SQL injection": 5,
       "Cross-site scripting": 4,
+      "Cookie security": 4,
       "Security misconfiguration": 2,
-      "Cookie security": 2,
       "Broken access control (privilege escalation)": 1,
       "Broken object-level authorization (IDOR)": 1,
       "Broken object-level authorization (IDOR/BOLA)": 1
     },
     "effective_tools": {
-      "native_spider": 38,
+      "native_spider": 40,
+      "validated_dast": 29,
       "katana": 27,
-      "arjun": 27,
-      "validated_dast": 27
+      "arjun": 27
     }
   },
   "targets": [
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-18 16:08:22",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 12,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
+    {
+      "target": "127.0.0.1",
+      "targets": [
+        "127.0.0.1"
+      ],
+      "kind": "ipv4",
+      "when": "2026-12-18 15:59:46",
+      "workflow": "autonomous:advanced_authorized",
+      "verified_findings": 8,
+      "hits": [
+        "native_spider",
+        "validated_dast"
+      ]
+    },
     {
       "target": "127.0.0.1",
       "targets": [
@@ -869,8 +897,8 @@
       "step": 1,
       "module": "native_spider",
       "yield_rate": 1.0,
-      "hits": 38,
-      "runs": 38,
+      "hits": 40,
+      "runs": 40,
       "note": "crawl in-scope routes and forms before targeted tests (high-yield here)"
     },
     {
@@ -891,35 +919,35 @@
     },
     {
       "step": 4,
-      "module": "katana",
-      "yield_rate": 0.71,
-      "hits": 27,
-      "runs": 38,
-      "note": "follow JavaScript routes to uncover client-side endpoints (high-yield here)"
-    },
-    {
-      "step": 5,
-      "module": "arjun",
-      "yield_rate": 0.71,
-      "hits": 27,
-      "runs": 38,
-      "note": "discover accepted parameters on representative endpoints (high-yield here)"
-    },
-    {
-      "step": 6,
       "module": "validated_dast",
-      "yield_rate": 0.71,
-      "hits": 27,
-      "runs": 38,
+      "yield_rate": 0.72,
+      "hits": 29,
+      "runs": 40,
       "note": "prioritize methods that produced reproducible web findings (high-yield here)"
     },
     {
-      "step": 7,
+      "step": 5,
       "module": "subdomains",
       "yield_rate": 0.7,
       "hits": 7,
       "runs": 10,
       "note": "enumerate subdomains early \u2014 expands the whole surface (high-yield here)"
+    },
+    {
+      "step": 6,
+      "module": "katana",
+      "yield_rate": 0.68,
+      "hits": 27,
+      "runs": 40,
+      "note": "follow JavaScript routes to uncover client-side endpoints (high-yield here)"
+    },
+    {
+      "step": 7,
+      "module": "arjun",
+      "yield_rate": 0.68,
+      "hits": 27,
+      "runs": 40,
+      "note": "discover accepted parameters on representative endpoints (high-yield here)"
     },
     {
       "step": 8,
@@ -990,7 +1018,7 @@
       "module": "ffuf",
       "yield_rate": 0.0,
       "hits": 0,
-      "runs": 38,
+      "runs": 40,
       "note": "probe a small common-path list at the configured request rate (low yield so far)"
     },
     {
@@ -998,7 +1026,7 @@
       "module": "http_interception",
       "yield_rate": 0.0,
       "hits": 0,
-      "runs": 38,
+      "runs": 40,
       "note": "review captured request/response evidence from the proxy (low yield so far)"
     },
     {

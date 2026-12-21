@@ -62,6 +62,9 @@ from . import subagents as subagents_mod
 from . import tools as tools_mod
 from . import urls as urls_mod
 from . import validation as validation_mod
+from . import oracles as oracles_mod
+from . import oast as oast_mod
+from . import oob as oob_mod
 from .attack_graph import AttackSurfaceGraph
 from .traffic import TrafficRecorder
 from .utils import (DEFAULT_UA, Target, allows_subdomain_expansion, dedupe,
@@ -181,6 +184,7 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "traversal_check": CapabilitySpec("traversal_check", "advanced_authorized", True, "Safe path-traversal error-indicator check"),
     "authz_boundary_check": CapabilitySpec("authz_boundary_check", "advanced_authorized", True, "Authorized test-identity access-control boundary check"),
     "interactsh_oob": CapabilitySpec("interactsh_oob", "advanced_authorized", True, "Docker interactsh blind SSRF/OOB callback verification", docker=True),
+    "oob_probe": CapabilitySpec("oob_probe", "advanced_authorized", True, "Native (no-Docker) out-of-band canary: inject listener URLs into fetch params/headers and confirm blind SSRF by a real callback"),
     "run_script": CapabilitySpec("run_script", "advanced_authorized", True,
         "Run an AI-generated script in an isolated, scope-bound Docker sandbox "
         "(destructive-command denylist, resource limits, hard timeout, never on the host)",
@@ -935,6 +939,69 @@ class AutonomousExecutor:
         if redirect_blocked:
             result["redirect_blocked"] = redirect_blocked
         return result
+
+    def _cap_oob_probe(self, args: dict) -> dict:
+        """Native out-of-band (OAST) blind-vulnerability probe.
+
+        Mints canary URLs from the in-process listener (recon/oast.py), injects
+        them into likely server-side-fetch parameters and a few request headers,
+        fires the requests IN-SCOPE, then correlates any callback the target makes
+        back to the exact injection point — machine-checkable proof of blind SSRF
+        (and URL-resolving XXE/RCE/SSTI). No Docker; reaches loopback. If the
+        target cannot route to the listener (a hosted target with no
+        OAST_PUBLIC_HOST), it records no hit and confirms nothing — never a false
+        positive. The brain supplies 'urls' (parameterised URLs) and/or 'url'."""
+        base = str(args.get("url") or args.get("target") or "").strip()
+        urls = args.get("urls")
+        urls = [u for u in urls if isinstance(u, str)] if isinstance(urls, list) else []
+        if not urls and not base:
+            raise RuntimeError("oob_probe requires 'urls' (parameterised URLs) or 'url'")
+        cap = max(1, min(int(args.get("cap") or 24), 60))
+
+        listener = oast_mod.get_shared_listener()
+        targets: list[dict] = []
+        for u in urls:
+            if len(targets) >= cap:
+                break
+            try:
+                p = urlparse(u)
+            except Exception:
+                continue
+            qs = parse_qs(p.query, keep_blank_values=True)
+            for name in [n for n in qs if n.lower() in oob_mod.OOB_PARAMS]:
+                if len(targets) >= cap:
+                    break
+                allowed, _ = self.scope.is_host_in_scope(u)
+                if not allowed:
+                    continue
+                token, payload = listener.mint(f"param:{name}")
+                newqs = {k: list(v) for k, v in qs.items()}
+                newqs[name] = [payload]
+                test_url = urlunparse(p._replace(query=urlencode(newqs, doseq=True)))
+                targets.append({"marker": token, "vector": "param", "param": name,
+                                "origin_url": u, "test_url": test_url})
+        if base and self.scope.is_host_in_scope(base)[0]:
+            for h in oob_mod.OOB_HEADERS:
+                if len(targets) >= cap + len(oob_mod.OOB_HEADERS):
+                    break
+                token, payload = listener.mint(f"header:{h}")
+                val = listener.callback_host if h == "X-Forwarded-Host" else payload
+                targets.append({"marker": token, "vector": "header", "header": h,
+                                "origin_url": base, "test_url": base, "headers": {h: val}})
+
+        sent = (oob_mod.fire(targets, session=self.session, verify=self.verify_ssl,
+                             timeout=min(self.timeout, 8.0)) if targets else 0)
+        hits = listener.poll([t["marker"] for t in targets],
+                             wait=float(args.get("wait") or 4.0))
+        corr = oast_mod.correlate(targets, hits)
+        return {
+            "oob": {"confirmed": bool(corr), "hits": corr, "sent": sent,
+                    "injection_points": len(targets), "callback": listener.callback_host},
+            "note": ("" if corr else
+                     "No out-of-band interaction recorded: either not vulnerable, or "
+                     "the target cannot route to the local canary (set OAST_PUBLIC_HOST "
+                     "for a non-loopback target)."),
+        }
 
     def _cap_http_probe(self, args: dict) -> dict:
         host = args.get("host") or ""
@@ -3487,12 +3554,32 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.EVIDENCE_VALIDATION:
-            # DAST report gate: evidence must support an exact manual replay.
+            # DAST report gate: evidence must support an exact manual replay AND
+            # carry a machine-checkable proof signal for its class (recon/oracles).
+            downgraded_proof = 0
             for cid, cand in self.memory.candidates.items():
-                if cand["state"] == "confirmed" and not self._is_reportable_dast_candidate(cand):
+                verdict = oracles_mod.prove(cand)
+                cand["proof"] = verdict
+                if cand["state"] != "confirmed":
+                    continue
+                if not self._is_reportable_dast_candidate(cand):
                     cand["state"] = "needs_manual_verification"
                     cand["confidence"] = "needs-validation"
-            self._emit("ANALYSIS", p, "Only confirmed web findings with request, response, and reproduction evidence can enter the report.")
+                    continue
+                # A proof-required class claimed 'confirmed' with no observable /
+                # measured signal is held back, not reported as proven.
+                if oracles_mod.requires_proof(verdict["oracle"]) and not verdict["proven"]:
+                    cand["state"] = "needs_manual_verification"
+                    cand["confidence"] = "needs-validation"
+                    cand["false_positive_notes"] = (
+                        (cand.get("false_positive_notes") or "")
+                        + f" [oracle: {verdict['reason']}]").strip()
+                    downgraded_proof += 1
+            tail = (f" {downgraded_proof} unproven claim(s) held for manual review."
+                    if downgraded_proof else "")
+            self._emit("ANALYSIS", p, "Only confirmed web findings with request, "
+                       "response, reproduction evidence, and a machine-checkable "
+                       f"proof signal can enter the report.{tail}")
             return
 
         if phase == AssessmentPhase.FINDING_DEDUPLICATION:

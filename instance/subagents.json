@@ -1,5 +1,709 @@
 [
  {
+  "id": "sa-d176e195da",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9501c7171dfa3c96",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/role",
+  "evidence": "Identity 'alice' (role SUPER_ADMIN) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "2026-12-18 16:08:22",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-55f1b0e4ae",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9501c7171dfa3c96",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/role",
+  "evidence": "Identity 'alice' (role SUPER_ADMIN) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "2026-12-18 16:08:22",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-afd41e6512",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 16:08:22",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "faddaf6a85988fe2",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "GET http://127.0.0.1:5055/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "2026-12-18 16:08:22",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-b2d4dcc3a4",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "faddaf6a85988fe2",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "GET http://127.0.0.1:5055/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-a41529cd6a",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "9bd3830a7edeada3",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "Identity 'alice' (role SUPER_ADMIN) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-eb1f100509",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Broken function-level authorization: low-privilege user reached /api/admin",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "9bd3830a7edeada3",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin",
+  "evidence": "Identity 'alice' (role SUPER_ADMIN) received HTTP 200 from privileged route /api/admin.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Enforce role/function-level authorization on every privileged route.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-2a610b27ff",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Query-operator injection bypasses the ownership filter",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d653ad6d82d1d2b3",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "filter[employeeId]=101 returned only the caller's items; filter[employeeId][$ne]=101 returned 6 item(s), including 6 record(s) owned by other users.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Reject query operators from user input and enforce ownership server-side.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-ea6b449146",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Query-operator injection bypasses the ownership filter",
+  "category": "API security",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "d653ad6d82d1d2b3",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/documents",
+  "evidence": "filter[employeeId]=101 returned only the caller's items; filter[employeeId][$ne]=101 returned 6 item(s), including 6 record(s) owned by other users.",
+  "project_id": 39,
+  "scan_id": 39,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 16:08:22",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Reject query operators from user input and enforce ownership server-side.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 0
+ },
+ {
+  "id": "sa-d070a0b156",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9501c7171dfa3c96",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "2026-12-18 15:59:46",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-d30eb751b8",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "running",
+  "title": "Privilege escalation: low-privilege user can change account roles",
+  "category": "API security",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "9501c7171dfa3c96",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/admin/role",
+  "evidence": "Identity 'alice' (role EMPLOYEE) successfully set role 'SUPER_ADMIN' via /api/admin/role.",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "2026-12-18 15:59:46",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require an administrative role check on role-management endpoints.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-1f31f6acb2",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "running",
+  "title": "Unprotected /api/config exposes session secret and third-party API key",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Asking deepseek / deepseek-v4-pro to review the finding",
+  "progress": 45,
+  "events": [
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Worker slot acquired",
+    "progress": 10
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Reading the finding evidence",
+    "progress": 20
+   },
+   {
+    "t": "2026-12-18 15:59:46",
+    "msg": "Asking deepseek / deepseek-v4-pro to review the finding",
+    "progress": 45
+   }
+  ],
+  "fingerprint": "dd7dcaef7d09dd04",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"} headers={\"Access-Control-Allow-Origin\": \"*\", \"Content-Type\": \"application/json; charset=utf-8\"}",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "2026-12-18 15:59:46",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove /api/config from production or require authentication and authorization. Never expose secrets in client-accessible endpoints; store them in environment variables or a secrets manager.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-32692283a7",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unprotected /api/config exposes session secret and third-party API key",
+  "category": "Information disclosure",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "dd7dcaef7d09dd04",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "HTTP 200: {\"app\":\"PeopleFlow\",\"sessionSecret\":\"secret123\",\"thirdPartyKey\":\"pf_test_FAKE_ONLY_123456\",\"environment\":\"local-training\",\"database\":\"SQLite in-memory\",\"documentStore\":\"in-memory Mongo-style fixture collection\"} headers={\"Access-Control-Allow-Origin\": \"*\", \"Content-Type\": \"application/json; charset=utf-8\"}",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Remove /api/config from production or require authentication and authorization. Never expose secrets in client-accessible endpoints; store them in environment variables or a secrets manager.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-b75c7be204",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "faddaf6a85988fe2",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "GET http://127.0.0.1:5055/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-45f9a8cfcd",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated configuration disclosure on /api/config",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "faddaf6a85988fe2",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/config",
+  "evidence": "GET http://127.0.0.1:5055/api/config without authentication returned HTTP 200 with sensitive key 'sessionSecret' = secret123",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and remove secrets from responses.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-35bb74c333",
+  "role": "verifier",
+  "role_label": "Evidence verifier",
+  "status": "queued",
+  "title": "Unauthenticated logs expose request bodies and credentials",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "952f9bad01da17f5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/logs",
+  "evidence": "GET http://127.0.0.1:5055/api/logs without authentication returned HTTP 200 with 80 log record(s) including submitted credentials.",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and redact credentials from logs.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
+  "id": "sa-e3f5dbda20",
+  "role": "reporter",
+  "role_label": "Report writer",
+  "status": "queued",
+  "title": "Unauthenticated logs expose request bodies and credentials",
+  "category": "Information disclosure",
+  "severity": "high",
+  "confidence": "confirmed",
+  "activity": "Queued \u2014 waiting for a worker slot",
+  "progress": 0,
+  "events": [],
+  "fingerprint": "952f9bad01da17f5",
+  "asset": "127.0.0.1",
+  "endpoint": "http://127.0.0.1:5055/api/logs",
+  "evidence": "GET http://127.0.0.1:5055/api/logs without authentication returned HTTP 200 with 80 log record(s) including submitted credentials.",
+  "project_id": 38,
+  "scan_id": 38,
+  "target": "127.0.0.1",
+  "created": "2026-12-18 15:59:46",
+  "started": "",
+  "finished": "",
+  "summary": "",
+  "steps": [],
+  "impact": "",
+  "remediation": "Require authentication/authorization and redact credentials from logs.",
+  "report": "",
+  "references": [],
+  "ai_used": false,
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "estimated_cost_usd": 0.0
+  },
+  "error": "",
+  "elapsed": 516
+ },
+ {
   "id": "sa-4872401199",
   "role": "verifier",
   "role_label": "Evidence verifier",
@@ -51,7 +755,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-3411ad7326",
@@ -105,7 +809,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-4978d52bec",
@@ -159,7 +863,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-79e011c1a9",
@@ -197,7 +901,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-aec832cc39",
@@ -235,7 +939,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-47c137dd64",
@@ -273,7 +977,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-6ef3d013d8",
@@ -311,7 +1015,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-65761d9320",
@@ -349,7 +1053,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 0
+  "elapsed": 10657
  },
  {
   "id": "sa-e268b60cd9",
@@ -403,7 +1107,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-cbd79db5e0",
@@ -457,7 +1161,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-39ddf119c4",
@@ -511,7 +1215,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-c0fd9a0d99",
@@ -549,7 +1253,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-6c9a4c8637",
@@ -587,7 +1291,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-174b78f279",
@@ -625,7 +1329,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-2f81bb0b94",
@@ -663,7 +1367,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-61d05a1044",
@@ -701,7 +1405,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 7668
+  "elapsed": 18325
  },
  {
   "id": "sa-a2bee28498",
@@ -755,7 +1459,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-ecb2dcecc5",
@@ -809,7 +1513,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-1f5bcaa1a0",
@@ -863,7 +1567,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-7930d0061c",
@@ -901,7 +1605,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-067dec2228",
@@ -939,7 +1643,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-fcf3485cc6",
@@ -977,7 +1681,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-9c318167e6",
@@ -1015,7 +1719,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-f769631d52",
@@ -1053,7 +1757,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 8182
+  "elapsed": 18839
  },
  {
   "id": "sa-ae61be10e7",
@@ -1107,7 +1811,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-9be6cd8e92",
@@ -1161,7 +1865,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-e8e984c3e6",
@@ -1215,7 +1919,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-86a8e6f1eb",
@@ -1253,7 +1957,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-0501032b4d",
@@ -1291,7 +1995,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-2ef5f1b5d3",
@@ -1329,7 +2033,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-d88dec0968",
@@ -1367,7 +2071,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-96499ea58b",
@@ -1405,7 +2109,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 42633
+  "elapsed": 53290
  },
  {
   "id": "sa-3c9ed2925d",
@@ -1459,7 +2163,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-787b95bf54",
@@ -1513,7 +2217,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-c129717026",
@@ -1567,7 +2271,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-0045817326",
@@ -1605,7 +2309,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-644021194f",
@@ -1643,7 +2347,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-21d318f7b7",
@@ -1681,7 +2385,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-ccc76bb971",
@@ -1719,7 +2423,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-05cdd5372f",
@@ -1757,7 +2461,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46193
+  "elapsed": 56850
  },
  {
   "id": "sa-cb9a3e19f9",
@@ -1811,7 +2515,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-fcda884f24",
@@ -1865,7 +2569,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-17449fb1b0",
@@ -1919,7 +2623,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-a92f06a485",
@@ -1957,7 +2661,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-a682a3997d",
@@ -1995,7 +2699,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-f8eb5516e6",
@@ -2033,7 +2737,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-82455aced2",
@@ -2071,7 +2775,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-07dcead125",
@@ -2109,7 +2813,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 46972
+  "elapsed": 57629
  },
  {
   "id": "sa-5bf8a2ff51",
@@ -2163,7 +2867,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-ea5cb6d6d8",
@@ -2217,7 +2921,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-c5ebb8bc34",
@@ -2271,7 +2975,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-3128bb611b",
@@ -2309,7 +3013,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-722f487b4c",
@@ -2347,7 +3051,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-cae005f09f",
@@ -2385,7 +3089,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-00c58c08d8",
@@ -2423,7 +3127,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-2df67ff40b",
@@ -2461,7 +3165,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 47250
+  "elapsed": 57907
  },
  {
   "id": "sa-b2fd91845f",
@@ -2515,7 +3219,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-237e381ff8",
@@ -2569,7 +3273,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-7661b76259",
@@ -2623,7 +3327,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-65b0952b01",
@@ -2661,7 +3365,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-f53b6846db",
@@ -2699,7 +3403,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-5280aeb965",
@@ -2737,7 +3441,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 64969
+  "elapsed": 75626
  },
  {
   "id": "sa-da04cc36a4",
@@ -2791,7 +3495,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65604
+  "elapsed": 76261
  },
  {
   "id": "sa-a262074d46",
@@ -2845,7 +3549,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65604
+  "elapsed": 76261
  },
  {
   "id": "sa-6a258dd7fa",
@@ -2899,7 +3603,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65604
+  "elapsed": 76261
  },
  {
   "id": "sa-892f88124b",
@@ -2937,7 +3641,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65604
+  "elapsed": 76261
  },
  {
   "id": "sa-5c245e319e",
@@ -2975,7 +3679,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65604
+  "elapsed": 76261
  },
  {
   "id": "sa-a812c2527c",
@@ -3029,7 +3733,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 65975
+  "elapsed": 76632
  },
  {
   "id": "sa-bb88f289de",
@@ -3083,7 +3787,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 71482
+  "elapsed": 82139
  },
  {
   "id": "sa-99b544fd7a",
@@ -3137,7 +3841,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 72631
+  "elapsed": 83288
  },
  {
   "id": "sa-29141c760f",
@@ -3191,7 +3895,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75841
+  "elapsed": 86498
  },
  {
   "id": "sa-6a0149ccc6",
@@ -3245,7 +3949,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 75841
+  "elapsed": 86498
  },
  {
   "id": "sa-b1c364b162",
@@ -4314,7 +5018,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-56edec8dd3",
@@ -4368,7 +5072,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-3b33b1a4b3",
@@ -4422,7 +5126,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-a692f3b8d3",
@@ -4460,7 +5164,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-a4ca0fb6d1",
@@ -4498,7 +5202,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-3c275e6b91",
@@ -4536,7 +5240,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-2a638f67d0",
@@ -4574,7 +5278,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-6e03662f0f",
@@ -4612,7 +5316,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76563
+  "elapsed": 87220
  },
  {
   "id": "sa-23cb98b809",
@@ -4666,7 +5370,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 76813
+  "elapsed": 87470
  },
  {
   "id": "sa-8b6a883a4b",
@@ -4720,7 +5424,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 77037
+  "elapsed": 87694
  },
  {
   "id": "sa-03bc5caa03",
@@ -4774,7 +5478,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 77337
+  "elapsed": 87994
  },
  {
   "id": "sa-4dbe7910cb",
@@ -4828,7 +5532,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 77824
+  "elapsed": 88481
  },
  {
   "id": "sa-2cdb7d758d",
@@ -4882,7 +5586,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 78157
+  "elapsed": 88814
  },
  {
   "id": "sa-1718d6ecb9",
@@ -5465,7 +6169,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184440
+  "elapsed": 195097
  },
  {
   "id": "sa-942961589d",
@@ -5500,7 +6204,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184440
+  "elapsed": 195097
  },
  {
   "id": "sa-0b944f3186",
@@ -5535,7 +6239,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184440
+  "elapsed": 195097
  },
  {
   "id": "sa-e7d9ad0eff",
@@ -5570,7 +6274,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184806
+  "elapsed": 195463
  },
  {
   "id": "sa-0f9f93e718",
@@ -5605,7 +6309,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184806
+  "elapsed": 195463
  },
  {
   "id": "sa-16c8daf76e",
@@ -5640,7 +6344,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184806
+  "elapsed": 195463
  },
  {
   "id": "sa-0ccbc47db5",
@@ -5675,7 +6379,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184845
+  "elapsed": 195502
  },
  {
   "id": "sa-b7c3edcbb3",
@@ -5710,7 +6414,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184845
+  "elapsed": 195502
  },
  {
   "id": "sa-51d5de1a27",
@@ -5745,7 +6449,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 184845
+  "elapsed": 195502
  },
  {
   "id": "sa-c76f4e847a",
@@ -5780,7 +6484,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215772
+  "elapsed": 226429
  },
  {
   "id": "sa-012e0eff54",
@@ -5815,7 +6519,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215772
+  "elapsed": 226429
  },
  {
   "id": "sa-cef62cf3cd",
@@ -5850,7 +6554,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215772
+  "elapsed": 226429
  },
  {
   "id": "sa-48e22b6245",
@@ -5885,7 +6589,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215999
+  "elapsed": 226656
  },
  {
   "id": "sa-e65f72fe7b",
@@ -5920,7 +6624,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215999
+  "elapsed": 226656
  },
  {
   "id": "sa-c72785fe53",
@@ -5955,7 +6659,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215999
+  "elapsed": 226656
  },
  {
   "id": "sa-6fb8e6d82d",
@@ -5990,7 +6694,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215999
+  "elapsed": 226656
  },
  {
   "id": "sa-8fa0ef23a8",
@@ -6025,7 +6729,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 215999
+  "elapsed": 226656
  },
  {
   "id": "sa-2d015b1708",
@@ -6060,7 +6764,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 243586
+  "elapsed": 254243
  },
  {
   "id": "sa-9072de8b9e",
@@ -6095,7 +6799,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 243586
+  "elapsed": 254243
  },
  {
   "id": "sa-2a188727c1",
@@ -6130,7 +6834,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 243586
+  "elapsed": 254243
  },
  {
   "id": "sa-dc8a194f70",
@@ -6165,7 +6869,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 248248
+  "elapsed": 258905
  },
  {
   "id": "sa-de85a3b5c1",
@@ -6200,7 +6904,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 248248
+  "elapsed": 258905
  },
  {
   "id": "sa-f4d02a0b81",
@@ -6235,7 +6939,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 248248
+  "elapsed": 258905
  },
  {
   "id": "sa-10fe4bd7d0",
@@ -7945,7 +8649,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267175
+  "elapsed": 277832
  },
  {
   "id": "sa-804c0d4e90",
@@ -7980,7 +8684,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267179
+  "elapsed": 277836
  },
  {
   "id": "sa-42372bab13",
@@ -8255,7 +8959,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267404
+  "elapsed": 278061
  },
  {
   "id": "sa-262155840d",
@@ -8290,7 +8994,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267404
+  "elapsed": 278061
  },
  {
   "id": "sa-77ab9dc229",
@@ -8325,7 +9029,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-191d5a8b97",
@@ -8360,7 +9064,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-fe2a244dad",
@@ -8395,7 +9099,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-16b70c430a",
@@ -8430,7 +9134,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-f9cd64a895",
@@ -8465,7 +9169,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-2d4ce784fa",
@@ -8500,7 +9204,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-71d581cb31",
@@ -8535,7 +9239,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-aad43fb517",
@@ -8570,7 +9274,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 267787
+  "elapsed": 278444
  },
  {
   "id": "sa-32f3a54c41",
@@ -8605,7 +9309,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-a75953f7cd",
@@ -8640,7 +9344,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-54e470153d",
@@ -8675,7 +9379,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-c6d7cab690",
@@ -8710,7 +9414,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-e888c7a387",
@@ -8745,7 +9449,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-4138377e09",
@@ -8780,7 +9484,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-d0f80ea613",
@@ -8815,7 +9519,7 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  },
  {
   "id": "sa-4d1f9cf204",
@@ -8850,6 +9554,6 @@
    "estimated_cost_usd": 0.0
   },
   "error": "",
-  "elapsed": 268033
+  "elapsed": 278690
  }
 ]

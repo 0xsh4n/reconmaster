@@ -41,6 +41,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import ai as ai_mod
+from . import oracles as oracle_mod
 from . import validation as validation_mod
 from . import wstg as wstg_mod
 
@@ -79,6 +80,8 @@ _ARG_HINTS: dict[str, dict[str, str]] = {
                              "identities": "optional test identity objects"},
     "curl_replay": {"url": "URL", "method": "HTTP method", "headers": "dict", "body": "string"},
     "interactsh_oob": {"url": "URL to inject an OOB canary into"},
+    "oob_probe": {"urls": "parameterised URLs whose params may trigger a server-side fetch (SSRF)",
+                  "url": "base URL for header-based SSRF canaries"},
     "nuclei_scan": {"url": "base URL for template scan"},
     "run_script": {"script": "shell/python source (sandboxed)", "interpreter": "sh|bash|python"},
 }
@@ -96,6 +99,7 @@ Cover the whole surface, not just one bug class — these are all in scope and e
 * **Exposed/unauth endpoints.** Fetch every `unauthenticated_endpoint` and any `discovered_api_route` / `js_endpoint` with `http_get` BEFORE logging in. A 2xx that returns config, secrets, logs, internal data or a full listing without a session is itself a finding (broken access control / information disclosure). Then retry sensitive routes while authenticated to compare.
 * **Injection on parameters.** For any URL with a query parameter or any endpoint that takes a search/filter/id value, call `sqli_validate` (and `xss_validate` for values reflected in a response) with that URL — e.g. `.../search?q=1` or `.../employees?search=x`. Do this even when the parameter is not obviously vulnerable; the validators decide. If `error` and `boolean` techniques agree, the SQLi is confirmed.
 * **Reflected/stored XSS.** When a value you send comes back in an HTML response (a page render, a `bio`/`name`/`comment` field, an error page), test it with `xss_validate`. For stored XSS write a canary through a profile/update endpoint, then fetch a view that renders it.
+* **Blind SSRF (and URL-resolving XXE/RCE/SSTI).** When a parameter looks like it makes the server fetch a URL (`url`, `uri`, `callback`, `webhook`, `image`, `redirect`, `next`, `dest`, `feed`, `proxy`), call `oob_probe` with those parameterised `urls` (and `url` for header-based canaries). It injects a canary the server must call back to and confirms the vulnerability ONLY if a real out-of-band interaction is received — there is no other proof for a blind class, so never report blind SSRF without an `oob_probe` hit.
 * **Object-level access control (IDOR/BOLA).** With the low-privilege identity, map a resource route like `/api/employees/101` or `/api/employees/101/payslip`; enumerate sibling/observed/neighbor ids (e.g. 102, 108, 1..5) and compare the returned `id` with your own. A 200 carrying another user's record or sub-resource is confirmed.
 * **Function-level access control / privilege escalation.** As the low-privilege identity, call discovered `/admin`, `/internal`, `/manage` routes; a 200 with real data proves BFLA. POST to discovered role routes (e.g. `/api/admin/role`) with `{"userId": <low id>, "role": "SUPER_ADMIN"}`; if the response confirms the elevated role, privilege escalation is confirmed.
 * **Mass assignment.** Send a profile/account update request (PATCH/POST/PUT) with privileged fields such as `role`, `salary`, `bankAccount`, `isAdmin` and observe whether they are accepted/returned.
@@ -223,6 +227,38 @@ def candidates_from_tool_result(tool: str, data: dict,
                 "remediation": ("Use an explicit origin allow-list and do not combine "
                                 "wildcards with credentialed responses."),
                 "source": "agentic-cors",
+            })
+        return out
+    if tool == "oob_probe" and isinstance(data, dict):
+        oob = data.get("oob") if isinstance(data.get("oob"), dict) else {}
+        for hit in oob.get("hits") or []:
+            vector = hit.get("vector") or "parameter"
+            where = hit.get("where") or ""
+            origin = str(hit.get("origin_url") or "")
+            proto = str(hit.get("protocol") or "http").upper()
+            out.append({
+                "id": cid_fn("Server-side request forgery", origin, where or vector),
+                "category": "Server-side request forgery",
+                "title": f"Blind SSRF via {vector} '{where}'" if where else "Blind SSRF",
+                "severity": "high",
+                "confidence": "confirmed", "state": "confirmed",
+                "endpoint": origin, "parameter": where, "method": "GET",
+                "validation_method": "oob_probe canary callback",
+                "oob_confirmed": True,
+                "evidence": (f"The target made an out-of-band {proto} request to the OAST "
+                             f"canary, proving a server-side fetch controlled by {vector} "
+                             f"'{where}'."),
+                "request_evidence": f"Injected a canary URL into {vector} '{where}' at {origin}",
+                "response_evidence": (f"OAST interaction: {hit.get('method') or 'GET'} from "
+                                      f"{hit.get('remote_address') or 'target'} to the canary token"),
+                "reproduction_steps": [
+                    f"Inject a URL to a server you control into {vector} '{where}' at {origin}.",
+                    "Observe the inbound request arrive at your out-of-band listener.",
+                ],
+                "description": "A parameter/header is used in a server-side request without validation.",
+                "remediation": ("Validate and allow-list outbound request destinations; block "
+                                "internal ranges and link-local metadata endpoints."),
+                "source": "agentic-oob",
             })
         return out
     rows = (data or {}).get("findings") or []
@@ -597,100 +633,25 @@ class ReActBrain:
         """Category-vs-observation guard for synthesized findings.
 
         A model's final prose often promotes an ordinary 200 response into a
-        vulnerability class it does not demonstrate. Require the recorded
-        request/response to contain observable markers of the claimed class.
+        vulnerability class it does not demonstrate. This delegates to
+        :func:`recon.oracles.prove` — the single source of truth for "does the
+        recorded evidence corroborate this class" — so the synthesis guard and
+        the engine's reportability gate tighten and loosen together.
+
+        ``model_evidence`` is accepted for signature compatibility but is
+        intentionally NOT fed to the oracle: only the recorded request/response
+        bytes may satisfy the class signature, never the model's own prose.
+        ``validation_method`` is forced to the model-synthesis path so the
+        oracle's trusted-validator shortcut cannot fire here.
         """
-        c = (category or "").strip().lower()
-        path = urlparse(endpoint).path.lower() if "://" in endpoint else endpoint.lower()
-        req_l = (req or "").lower()
-        resp_l = (resp or "").lower()
-        observed = f"{req_l}\n{resp_l}"
-        has_2xx = bool(re.search(
-            r"(?:http\s+2\d\d\b|\bstatus\b\s*[:=]?\s*2\d\d\b|\"status\"\s*:\s*2\d\d)",
-            observed))
-        if any(k in c for k in ("sql injection", "sqli")):
-            return any(m in observed for m in (
-                "sql", "sqlite", "syntax error", "sqlstate", "boolean-based",
-                "boolean differential", "boolean", " or '1'='1", " or 1=1",
-                "payload", "probe="))
-        if any(k in c for k in ("cross-site scripting", "xss")):
-            return any(m in observed for m in (
-                "<script", "onerror", "onload", "<img", "<svg", "<b>",
-                "unencoded", "reflected", "reflection", "canary", "xss_validate"))
-        if "cors" in c:
-            return "access-control-allow-origin" in observed
-        if any(k in c for k in ("cookie", "session fixation")):
-            # Retention/rotation claims must be visible in the recorded
-            # request/response, not merely asserted in model prose.
-            return (
-                any(m in observed for m in (
-                    "fixation", "reused", "not rotated", "not rotate",
-                    "retained", "pre-auth", "post-auth", "same session id",
-                    "session id was not"))
-                and ("session" in path or "session" in observed))
-        if "information disclosure" in c:
-            # Log endpoints: non-empty body is itself the leaked logs.
-            if any(tok in path for tok in ("/logs", "/log", "/audit", "/activity")):
-                return len(resp_l) > 40 and "error" not in resp_l[:60]
-            strong = (
-                "sessionsecret", "session_secret", "thirdpartykey", "third_party_key",
-                "api_key", "apikey", "secret", "password", "passwd", "ssn",
-                "bankaccount", "bank_account", "creditcard", "credit_card",
-                "stack", "traceback", "sqlite", "syntax error", "sqlstate",
-                "database error", "unhandled exception", "at file://", "debug",
-                "username enumeration", "user enumeration", "distinguishable",
-                "invalid password", "user not found", "no such user",
-                "account not found", "unknown email", "no account",
-                "account does not exist",
-            )
-            if any(m in observed for m in strong):
-                return True
-            # Distinguishable login errors without literal marker words.
-            return (("login" in path or "signin" in path)
-                    and ("unknown" in observed or "not found" in observed)
-                    and ("invalid" in observed or "incorrect" in observed))
-        if any(k in c for k in ("api security", "authorization", "access control",
-                                "privilege", "broken object", "broken function",
-                                "mass assignment")):
-            strong = (
-                "another user", "other user", "idor", "bola", "bfla",
-                "broken object", "broken function", "cross-identity",
-                "cross identity", "privilege escalation", "privilege escalated",
-                "mass assignment", "fail-open", "fail open", "invalid session",
-                "operator injection", "operator-injection",
-                "records owned by other", "owned by another", "unauthorized access",
-                "unauthenticated access", "without authentication",
-                "access-control", "access control bypass", "authorization bypass",
-                "auth bypass", "elevated role", "was elevated", "role elevated",
-            )
-            if any(m in observed for m in strong):
-                return True
-            # A privileged route reached with a 2xx is an access-control flaw
-            # if the response actually carries data (not a login/HTML page).
-            if any(tok in path for tok in (
-                    "/admin", "/internal", "/manage", "/superuser", "/permission")):
-                if has_2xx and len(resp_l) > 20:
-                    return True
-            # Mass assignment: a privileged field was sent in the request body
-            # and the response was accepted (2xx) or echoed it back.
-            payload_l = req_l.split("body=", 1)[1] if "body=" in req_l else req_l
-            privileged_fields = ("role", "isadmin", "is_admin", "salary",
-                                 "bankaccount", "bank_account", "permissions")
-            if (any(f in payload_l for f in privileged_fields)
-                    and has_2xx and ("200" in resp_l or "accepted" in resp_l
-                                     or "role" in resp_l or "salary" in resp_l
-                                     or "bankaccount" in resp_l)):
-                return True
-            return False
-        if "path traversal" in c or "lfi" in c:
-            return any(m in observed for m in ("../", "/etc/passwd", "root:x",
-                                               "traversal", "file inclusion"))
-        if "security misconfiguration" in c:
-            return any(m in observed for m in (
-                "debug", "stack trace", "source map", "directory listing",
-                "missing header", "missing_security_headers", "x-powered-by",
-                "server version", "verbose"))
-        return False
+        cand = {
+            "category": category or "",
+            "endpoint": endpoint or "",
+            "request_evidence": req or "",
+            "response_evidence": resp or "",
+            "validation_method": "model synthesis",
+        }
+        return bool(oracle_mod.prove(cand).get("proven"))
 
     @staticmethod
     def _classify_result(result: dict) -> tuple[str, str]:
