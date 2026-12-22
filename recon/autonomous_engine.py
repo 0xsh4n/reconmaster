@@ -56,6 +56,8 @@ from . import source_sink as source_sink_mod
 from . import bizlogic as bizlogic_mod
 from . import injection as injection_mod
 from . import chain_planner as chain_planner_mod
+from . import surface_mining as surface_mining_mod
+from . import waf as waf_mod
 from . import react_brain as react_mod
 from . import sandbox as sandbox_mod
 from . import search as search_mod
@@ -198,6 +200,8 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "authz_idor": CapabilitySpec("authz_idor", "advanced_authorized", True, "Multi-identity object-level authorization (IDOR/BOLA) cross-replay"),
     "bizlogic": CapabilitySpec("bizlogic", "advanced_authorized", True, "Business-logic abuse: parameter tampering, mass assignment, idempotency/replay on state-changing endpoints"),
     "injection_probe": CapabilitySpec("injection_probe", "advanced_authorized", True, "Dynamic SSTI / SSRF (metadata) / GraphQL introspection & suggestion probing"),
+    "subdomain_takeover": CapabilitySpec("subdomain_takeover", "active_controlled", False, "Fingerprint dangling third-party services on subdomains (takeover detection)"),
+    "sourcemap_mine": CapabilitySpec("sourcemap_mine", "active_controlled", False, "Recover original sources from JS source maps and re-scan for secrets/endpoints"),
     "interactsh_oob": CapabilitySpec("interactsh_oob", "advanced_authorized", True, "Docker interactsh blind SSRF/OOB callback verification", docker=True),
     "oob_probe": CapabilitySpec("oob_probe", "advanced_authorized", True, "Native (no-Docker) out-of-band canary: inject listener URLs into fetch params/headers and confirm blind SSRF by a real callback"),
     "run_script": CapabilitySpec("run_script", "advanced_authorized", True,
@@ -1990,6 +1994,7 @@ class AutonomousExecutor:
         import random as _random
         findings: list[dict] = []
         tested = 0
+        waf_blocked = 0
 
         urls = [u for u in (args.get("urls") or []) if isinstance(u, str)
                 and self.scope.is_host_in_scope(u)[0]]
@@ -2044,6 +2049,21 @@ class AutonomousExecutor:
                         if not resp:
                             continue
                         v = inj.detect_ssti(probe, resp[1], control_body)
+                        # WAF discipline: a blocked probe is NOT evidence of
+                        # safety — retry once with an evasion encoding instead of
+                        # moving on as if the endpoint were clean.
+                        if v["verdict"] != "confirmed" and waf_mod.is_block_response(resp[0], None, resp[1][:4000]):
+                            waf_blocked += 1
+                            for ev in waf_mod.evasion_variants(probe["payload"])[:2]:
+                                ev_qs = {k: list(val) for k, val in qs.items()}
+                                ev_qs[param] = [ev["payload"]]
+                                ev_url = urlunparse(parsed._replace(query=urlencode(ev_qs, doseq=True)))
+                                ev_resp = _get(ev_url)
+                                tested += 1
+                                if ev_resp and inj.detect_ssti(probe, ev_resp[1], control_body)["verdict"] == "confirmed":
+                                    resp, v = ev_resp, inj.detect_ssti(probe, ev_resp[1], control_body)
+                                    v["evidence"] += f" (WAF evasion: {ev['label']})"
+                                    break
                         if v["verdict"] == "confirmed":
                             f = inj.synthesize_finding("SSTI", raw, "GET", param=param,
                                                        payload=probe["payload"], engine=v["engine"], verdict=v)
@@ -2115,7 +2135,133 @@ class AutonomousExecutor:
                     findings.append(f)
 
         return {"tested": tested, "ssti_urls": ssti_urls, "ssrf_urls": ssrf_count,
-                "graphql_endpoints": len(seen_g), "findings": findings}
+                "graphql_endpoints": len(seen_g), "waf_blocked": waf_blocked, "findings": findings}
+
+    def _cap_subdomain_takeover(self, args: dict) -> dict:
+        """Fingerprint dangling third-party services on enumerated subdomains.
+
+        Read-only: fetches each host and matches the service's unclaimed-resource
+        fingerprint. We never claim the resource, so hits are needs-validation."""
+        sm = surface_mining_mod
+        hosts: list[str] = []
+        seen: set = set()
+        for h in (args.get("hosts") or []):
+            host = str(h or "").strip().lower().rstrip("/")
+            if "://" in host:
+                host = urlparse(host).hostname or host
+            if not host or host in seen:
+                continue
+            if not self.scope.is_host_in_scope(f"https://{host}/")[0]:
+                continue
+            seen.add(host)
+            hosts.append(host)
+
+        findings: list[dict] = []
+        tested = 0
+        for host in hosts[:30]:
+            if self.cancel_fn():
+                break
+            det = None
+            for scheme in ("https", "http"):
+                url = f"{scheme}://{host}/"
+                try:
+                    r = self.session.get(url, timeout=min(8, self.timeout), verify=self.verify_ssl,
+                                         allow_redirects=True, headers={"User-Agent": DEFAULT_UA})
+                except Exception:  # noqa: BLE001
+                    continue
+                tested += 1
+                d = sm.detect_takeover(host, (r.text or "")[:20000], status=r.status_code)
+                if d["verdict"] in ("vulnerable", "edge"):
+                    det = d
+                    break
+            if det:
+                findings.append(sm.synthesize_takeover_finding(host, det))
+        return {"tested": tested, "hosts": len(hosts), "findings": findings}
+
+    def _cap_sourcemap_mine(self, args: dict) -> dict:
+        """Recover original sources from JS bundles' source maps and re-scan the
+        recovered (unminified) content for secrets/endpoints. Read-only."""
+        sm = surface_mining_mod
+
+        def _mask(v: str) -> str:
+            v = str(v or "")
+            return v if len(v) <= 8 else f"{v[:4]}…{v[-2:]} ({len(v)} chars)"
+
+        js_urls: list[str] = []
+        seen: set = set()
+        for u in (args.get("js_urls") or []):
+            u = str(u or "").strip()
+            if u and u not in seen and u.lower().startswith("http") and self.scope.is_host_in_scope(u)[0]:
+                seen.add(u)
+                js_urls.append(u)
+
+        findings: list[dict] = []
+        tested = maps = 0
+        rec_secrets: list[dict] = []
+        rec_endpoints: set = set()
+        for js in js_urls[:25]:
+            if self.cancel_fn():
+                break
+            try:
+                jr = self.session.get(js, timeout=self.timeout, verify=self.verify_ssl,
+                                      allow_redirects=True, headers={"User-Agent": DEFAULT_UA})
+            except Exception:  # noqa: BLE001
+                continue
+            tested += 1
+            ref = sm.find_sourcemap_url(jr.text or "")
+            if not ref:
+                continue
+            if sm.is_inline_sourcemap(ref):
+                map_text, map_url = sm.decode_inline_sourcemap(ref), f"{js} (inline)"
+            else:
+                map_url = sm.resolve_sourcemap_url(js, ref)
+                if not self.scope.is_host_in_scope(map_url)[0]:
+                    continue
+                try:
+                    mr = self.session.get(map_url, timeout=self.timeout, verify=self.verify_ssl,
+                                          allow_redirects=True, headers={"User-Agent": DEFAULT_UA})
+                    map_text = mr.text if mr.status_code == 200 else None
+                except Exception:  # noqa: BLE001
+                    map_text = None
+            if not map_text:
+                continue
+            parsed = sm.parse_sourcemap(map_text)
+            if parsed.get("error"):
+                continue
+            maps += 1
+            flagged = sm.interesting_sources(parsed["sources"])
+            findings.append(sm.synthesize_sourcemap_finding(js, map_url, parsed, flagged))
+            if parsed["has_content"]:
+                blob = "\n".join(parsed["sources_content"].values())[:2_000_000]
+                sc = js_mod.scan_text(blob, map_url)
+                rec_secrets.extend(sc.get("secrets") or [])
+                rec_endpoints.update(sc.get("endpoints") or [])
+
+        for s in rec_secrets[:25]:
+            stype = s.get("type", "secret")
+            findings.append({
+                "category": "Exposed secret",
+                "title": f"Hardcoded {stype} recovered from source map"[:180],
+                "url": s.get("url", ""), "endpoint": s.get("url", ""), "method": "GET",
+                "severity": s.get("severity") or js_mod.baseline_severity(stype),
+                "confidence": "confirmed" if not stype.startswith("Generic") else "needs-validation",
+                "validation_method": "secret pattern match in recovered source-map content",
+                "evidence": f"A {stype} ({_mask(s.get('match'))}) was recovered from the exposed source map.",
+                "request_evidence": f"GET {s.get('url', '')}",
+                "response_evidence": f"{stype} matched in sourcesContent",
+                "reproduction_steps": [
+                    f"Fetch and parse the source map at {s.get('url', '')}.",
+                    f"Observe a hardcoded {stype} in the recovered original source.",
+                ],
+                "description": f"A {stype} is hardcoded in client source recovered from the exposed source map.",
+                "remediation": "Rotate the exposed secret, move it server-side, and stop shipping source maps to production.",
+                "source": "surface_mining",
+                "wstg": "WSTG-CONF-05", "cwe": "CWE-540",
+            })
+
+        return {"tested": tested, "js_urls": len(js_urls), "maps": maps,
+                "recovered_endpoints": sorted(rec_endpoints)[:200],
+                "recovered_secret_count": len(rec_secrets), "findings": findings}
 
     def _cap_interactsh_oob(self, args: dict) -> dict:
         start = tools_mod.interactsh_start()
@@ -3937,6 +4083,47 @@ class AutonomousEngine:
                                f"({len(self._source_routes)} mapped to live URLs) from {self.source_path}.",
                                rationale="Static taint of request-derived data into dangerous sinks, with file:line pointers.")
 
+            # Attack-surface mining (read-only, active_controlled): dangling
+            # subdomain takeover + JS source-map recovery (recovers the original
+            # source tree and re-scans it for secrets/endpoints).
+            if not getattr(self, "_takeover_ran", False):
+                self._takeover_ran = True
+                subs = (self.results.get("subdomains") or {}).get("subdomains") or []
+                hosts = [s for s in subs if isinstance(s, str)]
+                if hosts:
+                    tk = self._run_once("subdomain_takeover", ToolAction(
+                        "subdomain_takeover", {"hosts": hosts},
+                        rationale="Fingerprint dangling third-party services for subdomain takeover"))
+                    for hit in (((tk or {}).get("data") or {}).get("findings") or []
+                                if (tk and tk.get("ok")) else []):
+                        self._upsert_surface_candidate(hit, default_cat="Subdomain takeover")
+                    thits = ((tk or {}).get("data") or {}).get("findings") or [] if (tk and tk.get("ok")) else []
+                    if thits:
+                        self._emit("FINDING", p, f"Subdomain takeover: {len(thits)} dangling subdomain(s) look claimable.",
+                                   rationale="A subdomain points at a third-party service whose backing resource no longer exists.")
+
+            if not getattr(self, "_sourcemap_ran", False):
+                self._sourcemap_ran = True
+                js_urls = [str(e.get("url")) for e in self.recorder.entries
+                           if e.get("url") and str(e.get("url")).split("?")[0].lower().endswith(".js")
+                           and self.scope.is_host_in_scope(str(e.get("url")))[0]]
+                js_urls = list(dict.fromkeys(js_urls))
+                if js_urls:
+                    smr = self._run_once("sourcemap_mine", ToolAction(
+                        "sourcemap_mine", {"js_urls": js_urls},
+                        rationale="Recover original sources from JS source maps and mine for secrets"))
+                    sdata = ((smr or {}).get("data") or {}) if (smr and smr.get("ok")) else {}
+                    for hit in (sdata.get("findings") or []):
+                        self._upsert_surface_candidate(hit, default_cat="Source map exposed")
+                    if sdata.get("recovered_endpoints"):
+                        self.results["sourcemap_endpoints"] = sdata["recovered_endpoints"]
+                    if sdata.get("findings"):
+                        self._emit("FINDING", p,
+                                   f"Source-map mining: {sdata.get('maps', 0)} map(s) recovered, "
+                                   f"{sdata.get('recovered_secret_count', 0)} secret(s) + "
+                                   f"{len(sdata.get('recovered_endpoints') or [])} endpoint(s) from original source.",
+                                   rationale="Exposed source maps disclosed the original source tree and embedded secrets.")
+
             # Safe CORS verification runs in active_controlled or advanced_authorized
             for task in list(self.memory.unresolved_tasks):
                 if task["action"] == "cors_validate":
@@ -4394,6 +4581,32 @@ class AutonomousEngine:
             time.sleep(0.2)
         return bool(self._approval_decision)
 
+    def _upsert_surface_candidate(self, hit: dict, *, default_cat: str) -> None:
+        """Fold a surface-mining finding dict into the candidate set (confirmed
+        ones reach the report gate; the rest become needs-validation)."""
+        cid = self.analyst._cid(hit.get("category", default_cat),
+                                hit.get("endpoint", ""), hit.get("title", ""))
+        confirmed_hit = hit.get("confidence") == "confirmed"
+        self.memory.upsert_candidate({
+            "id": cid,
+            "category": hit.get("category") or default_cat,
+            "title": hit.get("title", default_cat),
+            "severity": hit.get("severity") or "medium",
+            "confidence": "confirmed" if confirmed_hit else "needs-validation",
+            "state": "confirmed" if confirmed_hit else "needs_manual_verification",
+            "endpoint": hit.get("endpoint") or hit.get("url", ""),
+            "method": hit.get("method", "GET"),
+            "parameter": hit.get("parameter", ""),
+            "validation_method": hit.get("validation_method") or default_cat,
+            "evidence": hit.get("evidence", ""),
+            "request_evidence": hit.get("request_evidence", ""),
+            "response_evidence": hit.get("response_evidence", ""),
+            "reproduction_steps": hit.get("reproduction_steps") or [],
+            "description": hit.get("description", ""),
+            "remediation": hit.get("remediation") or "",
+            "source": hit.get("source") or "surface_mining",
+        })
+
     def _sync_findings_into_results(self) -> None:
         # Generic scanner and recon observations are never promoted into the
         # report. Only validated DAST candidate records pass this gate.
@@ -4504,6 +4717,20 @@ class AutonomousEngine:
         except Exception as exc:  # noqa: BLE001 — planning must never block finalize
             self._log(f"  Chain planning skipped: {exc}")
 
+        # WAF discipline: record which endpoints were blocked during testing so
+        # the report states the coverage gap. A blocked probe is inconclusive,
+        # never evidence that an endpoint is safe.
+        waf_coverage: dict[str, Any] = {}
+        try:
+            waf_coverage = waf_mod.waf_coverage_summary(self.recorder.entries)
+            self.results["waf_coverage"] = waf_coverage
+            if waf_coverage.get("blocked_requests"):
+                self._emit("OBSERVATION", self.phase.value,
+                           waf_mod.synthesize_coverage_note(waf_coverage),
+                           rationale="Blocked tests must not be reported as negative results.")
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"  WAF coverage summary skipped: {exc}")
+
         self.results["assessment"] = {
             "findings": findings_list,
             "counts": counts,
@@ -4514,6 +4741,7 @@ class AutonomousEngine:
             "scope_dropped": dropped,
             "validation": validation_summary,
             "attack_chains": chain_items,
+            "waf_coverage": waf_coverage,
         }
         # New findings spawn bounded background subagents (deterministic without AI).
         try:

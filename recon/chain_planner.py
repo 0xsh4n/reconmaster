@@ -26,6 +26,7 @@ Design:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 __all__ = ["classify_finding", "CHAIN_RULES", "plan_chains", "synthesize_chain_finding"]
@@ -73,8 +74,8 @@ def classify_finding(f: dict) -> set[str]:
         tags.add("path_traversal")
     if has("introspection", "graphql"):
         tags.add("graphql_introspection")
-    if has("command injection", "os command", "rce"):
-        tags.add("command_injection")
+    if has("command injection", "os command") or re.search(r"\brce\b", blob):
+        tags.add("command_injection")  # NB: word-bounded 'rce' — "source" is not RCE
     if has("deserialization"):
         tags.add("deserialization")
     if has("secret", "hardcoded", "credential", "api key", "token") and has("expos", "disclos", "hardcoded", "leak"):

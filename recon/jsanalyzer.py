@@ -148,6 +148,13 @@ def _scan_text(text: str, src_url: str) -> dict:
     return {"secrets": secrets, "endpoints": sorted(endpoints)}
 
 
+def scan_text(text: str, src_url: str = "") -> dict:
+    """Public: scan arbitrary JS/source text for secrets + endpoints with the
+    same patterns ``analyze`` uses. Lets callers (e.g. recovered source-map
+    content) reuse the scanner without re-fetching."""
+    return _scan_text(text or "", src_url)
+
+
 def analyze(js_urls: list[str], max_files: int = 40, max_bytes: int = 2_000_000,
             workers: int = 12, timeout: float = 10.0, verify: bool = False,
             session=None) -> dict:

@@ -47,6 +47,10 @@ check("replay" in cp.classify_finding(F("Business logic flaw", title="Missing id
 check("command_injection" in cp.classify_finding(F("Command injection", source="source_sink")), "cmd-injection tag")
 check("graphql_introspection" in cp.classify_finding(F("GraphQL introspection enabled")), "graphql tag")
 check(cp.classify_finding(F("Security header missing", title="x-frame-options")) == set(), "benign finding has no tags")
+# Regression (caught in the live run): "Source map exposed" contains the substring
+# "rce" but is NOT command injection.
+check("command_injection" not in cp.classify_finding(F("Source map exposed", title="Exposed JavaScript source map")), "'source' must not be tagged command_injection")
+check("command_injection" in cp.classify_finding(F("Command injection", source="source_sink")), "real command injection still tagged")
 
 
 # ════════════════════════════════════════════════════════════ single-finding chains
