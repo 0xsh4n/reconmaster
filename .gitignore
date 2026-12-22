@@ -10,7 +10,8 @@
 .env.*
 !.env.example
 docker/.env
-instance/                 # holds the generated encryption key (secret.key)
+# holds the generated encryption key (secret.key) and other local state
+instance/
 *.key
 secret.key
 
@@ -29,7 +30,8 @@ reconmaster.db-wal
 reconmaster.db-shm
 *.sqlite
 *.sqlite3
-methodology.json          # generated cross-assessment history
+# generated cross-assessment history
+methodology.json
 output/
 *.log
 
@@ -80,5 +82,12 @@ playwright-report/
 *~
 .DS_Store
 Thumbs.db
-.claude/skills/
+# AI coding-assistant scaffolding & local state (never part of the product)
+.claude/
 .opencode/
+.unslop-anything/
+.aider*
+.cursor/
+.continue/
+.windsurf/
+.roo/

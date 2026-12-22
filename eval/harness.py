@@ -278,17 +278,22 @@ def main(argv: list[str] | None = None) -> int:
     target_scores: list[dict] = []
     for t in targets:
         _log(f"\n>>> {t['name']} ({t['base_url']})")
+        authority = t["base_url"]
         if not lab.wait_ready(t, log=_log):
-            target_scores.append({**scorer.score_target(t["name"], gt[t["name"]], []),
+            target_scores.append({**scorer.score_target(t["name"], gt[t["name"]], [], authority=authority),
                                   "error": "target never became ready"})
             continue
         try:
             findings = _assess_one(t, profile=args.profile, budget=args.budget, ai_cfg=ai_cfg)
             _log(f"  engine returned {len(findings)} finding(s); scoring...")
-            target_scores.append(scorer.score_target(t["name"], gt[t["name"]], findings))
+            score = scorer.score_target(t["name"], gt[t["name"]], findings, authority=authority)
+            if score.get("off_target"):
+                _log(f"  note: {score['off_target']} off-target finding(s) excluded "
+                     f"(authority != {scorer._authority_norm(authority)})")
+            target_scores.append(score)
         except Exception as exc:  # noqa: BLE001 - one target failing must not sink the run
             _log(f"  ERROR assessing {t['name']}: {exc}")
-            target_scores.append({**scorer.score_target(t["name"], gt[t["name"]], []),
+            target_scores.append({**scorer.score_target(t["name"], gt[t["name"]], [], authority=authority),
                                   "error": str(exc)[:200]})
 
     # Build, diff, persist, print.

@@ -19,6 +19,30 @@ Both share one engine (`recon/autonomous_engine.py`): scope guard, planning, DAS
 
 ---
 
+## Usage at a glance
+
+A short tour of the web workspace. Full walkthrough: **[docs/USAGE.md](docs/USAGE.md)**.
+
+**1. First run — create the administrator account.** There are no default credentials; the first account you create becomes the admin.
+
+![First-run administrator setup](docs/screenshots/01-first-run.jpg)
+
+**2. Configure an autonomous assessment.** Create a project, paste a bug-bounty program URL or manual targets, opt into in-scope subdomain discovery, add exclusions, authenticated test identities, or an OpenAPI/Postman spec, and skip any tools or phases before launch.
+
+![Autonomous assessment configuration](docs/screenshots/02-autonomous-config.jpg)
+
+**3. Point it at your AI provider.** Enable AI analysis, pick a default provider/model, and optionally route the Planner, Analysis, and Classifier roles to different models. Provider API keys live under API Integrations — never in the repo.
+
+![AI provider and per-role model routing](docs/screenshots/03-ai-model-routing.jpg)
+
+**4. Drive the AI Browser.** A Playwright Chromium agent runs AI-picked safe checks against an authorized target, optionally signing up and crawling authenticated — it pauses for you to supply any OTP or email-verification link.
+
+![AI Browser authenticated crawl](docs/screenshots/04-ai-browser.jpg)
+
+> Screens use the demo project `acme-demo-engagement`; targets shown are public test applications.
+
+---
+
 ## Quickstart
 
 Python 3.10+ is required. Docker is optional for the native checks but required for the bundled CLI tools and mitmproxy.

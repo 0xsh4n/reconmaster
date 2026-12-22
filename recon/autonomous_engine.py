@@ -55,6 +55,7 @@ from . import react_brain as react_mod
 from . import sandbox as sandbox_mod
 from . import search as search_mod
 from . import spider as spider_mod
+from . import target_memory as target_mem_mod
 from . import wstg as wstg_mod
 from . import writeup_learn as writeup_mod
 from . import sqli as sqli_mod
@@ -599,6 +600,10 @@ class AutonomousPlanner:
                 "known_subdomains_count": len(prior_memory.get("known_subdomains") or []),
                 "prior_false_positives_count": len(prior_memory.get("false_positives") or []),
             },
+            # Distilled knowledge from earlier runs of this project: issues proven
+            # before (regression-check them), params that were vulnerable, and
+            # endpoints already ruled out — so planning compounds across runs.
+            "prior_knowledge": prior_memory.get("knowledge") or {},
             "current_memory": memory.summary_for_ai(),
         }
         ai_res = ai_mod.structured_chat(
@@ -2560,9 +2565,24 @@ class AutonomousEngine:
             if not self.plan.selected_tools:
                 self.agent_state = AgentState.PLANNING
                 self.progress = "Planning assessment"
-                prior = mem_mod.load_project_prior_memory(
-                    self.project_id, self.scope.authorized_domains | self.scope.authorized_hosts,
-                )
+                scope_hosts = self.scope.authorized_domains | self.scope.authorized_hosts
+                prior = mem_mod.load_project_prior_memory(self.project_id, scope_hosts)
+                # Phase 7 — compounding memory: distill PRIOR runs of this project
+                # into actionable knowledge (confirmed-before issues to regression
+                # check, vulnerable params, FP endpoints) for the planner + brain.
+                self._prior_knowledge = target_mem_mod.load(self.project_id, scope_hosts)
+                prior["knowledge"] = target_mem_mod.prior_knowledge_block(self._prior_knowledge)
+                # Seed previously-confirmed issues as high-priority regression
+                # re-check tasks so the run deterministically revisits known-weak
+                # spots (planner-visible, persisted in the snapshot, shown in UI).
+                reg_tasks = target_mem_mod.regression_tasks(self._prior_knowledge)
+                for rt in reg_tasks:
+                    self.memory.add_task(rt["id"], rt["action"], rt["target"],
+                                         rt["reason"], priority=rt["priority"])
+                if reg_tasks:
+                    self._emit("DECISION", "planning",
+                               f"Seeded {len(reg_tasks)} regression re-check task(s) from prior runs.",
+                               rationale="Compounding memory: re-verify previously confirmed issues first.")
                 docker_ready = bool(tools_mod.container_running())
                 self.plan, _ = self.planner.create_plan(
                     self.target, self.scope, self.memory, prior, docker_ready,
@@ -2845,6 +2865,12 @@ class AutonomousEngine:
         # Tell the brain whether the headless browser is usable this run, so it
         # only reaches for browser_render / dom_xss_probe when they can succeed.
         ctx["browser_available"] = browser_cap_mod.playwright_available()
+        # Phase 7 — compounding memory: feed the brain what earlier runs of this
+        # project proved / ruled out, so it regression-checks known-weak spots and
+        # skips known false positives instead of starting cold.
+        prior_block = target_mem_mod.prior_knowledge_block(getattr(self, "_prior_knowledge", None))
+        if prior_block:
+            ctx["prior_knowledge"] = prior_block
         # Learned methodology: auto-match stored write-up playbooks to this target
         # (by tech / surface / host) and feed the agent the ones that fit, so it
         # reuses techniques distilled from past write-ups on similar targets.

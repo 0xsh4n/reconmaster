@@ -114,6 +114,7 @@ Cover the whole surface, not just one bug class — these are all in scope and e
 
 Work `wstg_cases` as your checklist: it lists the OWASP WSTG test cases (id + name) that apply to this surface. Prefer driving an applicable case you have NOT tested yet over repeating one you already ran, so coverage is systematic. When you report a finding, name the WSTG case it proves in the title or evidence where you can.
 When `learned_methodology` is present, it is a methodology distilled from real write-ups on similar targets, auto-matched to this one. Treat it as prioritized guidance: try its techniques, attack chains, focus endpoints and parameters where they fit this surface, alongside the WSTG checklist. It is a hint, not a guarantee — confirm everything with evidence as usual, and ignore parts that do not apply.
+When `prior_knowledge` is present, it is what EARLIER runs of this same project learned. `previously_confirmed` lists issues proven before (category + endpoint + parameter) — regression-check each one FIRST to see whether it is still exploitable, and re-prove it with fresh evidence (never carry over an old result as confirmed). `previously_vulnerable_params` are parameter names that were exploitable before — probe them early wherever they reappear. `previously_false_positive` lists endpoints an earlier run ruled out — do not re-report them unless you have NEW, stronger evidence. It is memory to prioritize by, never a substitute for proving a finding this run.
 
 If the observation includes `test_identities`, those are authorized accounts for this engagement: authenticate by POSTing the identity's `login_url` with its credentials via `http_get` (a JSON body works for JSON APIs), then reuse the session on later calls (the session cookie persists automatically). After login changes session state, earlier requests MAY be retried against the authenticated session. Use a low-privilege account to probe access-control boundaries (read another user's object by id, call admin-only routes, change another user's data, POST privileged fields like `role`/`isAdmin` to profile-update endpoints), and compare against a higher-privilege one where provided.
 
@@ -952,6 +953,10 @@ class ReActBrain:
             # Methodology distilled from operator-supplied write-ups, auto-matched
             # to this target — reuse the parts that fit.
             out["learned_methodology"] = context["learned_methodology"]
+        if context.get("prior_knowledge"):
+            # What earlier runs of THIS project proved / ruled out — regression
+            # check the confirmed spots, probe the vulnerable params, skip the FPs.
+            out["prior_knowledge"] = context["prior_knowledge"]
         if context.get("server"):
             out["server"] = context["server"]
         if context.get("test_identities"):

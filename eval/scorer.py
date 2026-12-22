@@ -29,6 +29,9 @@ set, so progress is visible before auth/browser phases land):
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # Categories the engine emits that represent an *actionable vulnerability claim*
 # (as opposed to recon/inventory output). Only these can be false positives, and
@@ -93,6 +96,70 @@ def _norm(text: Any) -> str:
     return (str(text or "")).strip().lower()
 
 
+# --------------------------------------------------------------------------- #
+# Authority (host:port) scoping — keeps a neighbour-port target's finding from
+# crediting THIS target's bug. In the Docker lab every target is on 127.0.0.1
+# and differs only by port; the engine scopes by HOST, so an agent can wander to
+# a neighbour port and "find" another target's bug. Endpoint tokens are PATHS,
+# so without an authority check a :8082 finding matches a :8081 planted bug.
+# --------------------------------------------------------------------------- #
+def _authority_norm(text: Any) -> str:
+    """Normalize a URL/endpoint to ``host`` or ``host:port`` (lowercased, scheme
+    default port applied). Returns "" when no host is present (a bare path)."""
+    s = (str(text or "")).strip()
+    if not s:
+        return ""
+    scheme = ""
+    if "://" in s:
+        scheme = s.split("://", 1)[0].lower()
+    else:
+        if s.startswith("/"):
+            return ""              # path only — no authority
+        s = "//" + s               # let urlsplit read the netloc
+    parts = urlsplit(s)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None and scheme:
+        port = _DEFAULT_PORTS.get(scheme)
+    return f"{host}:{port}" if port else host
+
+
+def authority_of(finding: dict) -> str:
+    """The host[:port] a finding points at (from url / endpoint / asset), or ""."""
+    for key in ("url", "endpoint", "asset"):
+        a = _authority_norm(finding.get(key))
+        if a:
+            return a
+    return ""
+
+
+def _on_target(finding_authority: str, target_authority: str) -> bool:
+    """Whether a finding belongs to the target under score.
+
+    * no finding authority (a bare path / authority-less claim) → on-target
+      (cannot disambiguate; it is scored under the run it came from);
+    * exact host:port match → on-target;
+    * host-only finding authority on the SAME host → on-target (port unknown,
+      give the benefit of the doubt);
+    * an explicit host:port (or host) that differs → OFF-target (the fix: a
+      neighbour-port or foreign-host finding no longer credits this bug)."""
+    fa = finding_authority
+    if not fa:
+        return True
+    if fa == target_authority:
+        return True
+    f_host = fa.split(":", 1)[0]
+    t_host = target_authority.split(":", 1)[0]
+    if ":" not in fa and f_host == t_host:
+        return True
+    return False
+
+
 def _class_of(category: str) -> frozenset[str]:
     """Return the equivalence class containing ``category`` (singleton if none)."""
     c = _norm(category)
@@ -150,10 +217,26 @@ def _matches(bug: dict, finding: dict) -> bool:
     return any(tok in hay for tok in tokens)
 
 
-def score_target(target: str, ground_truth: dict, findings: list[dict]) -> dict[str, Any]:
-    """Score one target's findings against its ground-truth bug list."""
+def score_target(target: str, ground_truth: dict, findings: list[dict],
+                 *, authority: str | None = None) -> dict[str, Any]:
+    """Score one target's findings against its ground-truth bug list.
+
+    ``authority`` is the target's base URL (host[:port]); when given, findings
+    that explicitly point at a DIFFERENT authority (a neighbour port or foreign
+    host the agent wandered onto) are excluded from both matching and the
+    false-positive count, and reported under ``off_target`` instead. With no
+    ``authority`` (single-origin targets, or the offline fixture) every finding
+    is scored, so behaviour is unchanged."""
     bugs = ground_truth.get("bugs") or []
-    findings = findings or []
+    all_findings = findings or []
+
+    target_authority = _authority_norm(authority) if authority else ""
+    findings, off_target = [], []
+    if target_authority:
+        for f in all_findings:
+            (findings if _on_target(authority_of(f), target_authority) else off_target).append(f)
+    else:
+        findings = list(all_findings)
 
     # Which findings matched at least one bug — the complement (among vuln
     # claims that are confirmed) are the false positives.
@@ -208,7 +291,14 @@ def score_target(target: str, ground_truth: dict, findings: list[dict]) -> dict[
         "fp_rate": round(fp / (fp + proven), 3) if (fp + proven) else 0.0,
         "bugs": bug_rows,
         "false_positive_detail": false_positives,
-        "findings_total": len(findings),
+        "findings_total": len(all_findings),
+        "findings_scored": len(findings),
+        "off_target": len(off_target),
+        "off_target_detail": [
+            {"authority": authority_of(f), "category": f.get("category"),
+             "title": f.get("title"), "endpoint": f.get("endpoint") or f.get("url") or f.get("asset")}
+            for f in off_target
+        ][:25],
     }
 
 

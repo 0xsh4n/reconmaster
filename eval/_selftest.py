@@ -111,9 +111,67 @@ def main() -> int:
     ok &= _check("diff improvement includes b-sqli", "b-sqli" in imp_bugs, True)
     ok &= _check("diff regression includes new FP", "(false positives)" in reg_bugs, True)
 
+    ok &= _authority_checks()
+
     print()
     print("SELF-TEST:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
+
+
+def _authority_checks() -> bool:
+    """Authority(host:port) scoping — a neighbour-port / foreign-host finding
+    must not credit this target's bug (the Docker-lab cross-port contamination)."""
+    ok = True
+
+    # Pure normalizer / on-target predicate.
+    ok &= _check("authority_norm url+port", scorer._authority_norm("http://127.0.0.1:8081/x"), "127.0.0.1:8081")
+    ok &= _check("authority_norm https default", scorer._authority_norm("https://ex.com/x"), "ex.com:443")
+    ok &= _check("authority_norm http default", scorer._authority_norm("http://ex.com/x"), "ex.com:80")
+    ok &= _check("authority_norm bare path", scorer._authority_norm("/rest/x"), "")
+    ok &= _check("authority_norm schemeless host:port", scorer._authority_norm("127.0.0.1:8082/x"), "127.0.0.1:8082")
+    ok &= _check("on_target neighbour port", scorer._on_target("127.0.0.1:8082", "127.0.0.1:8081"), False)
+    ok &= _check("on_target exact", scorer._on_target("127.0.0.1:8081", "127.0.0.1:8081"), True)
+    ok &= _check("on_target authority-less", scorer._on_target("", "127.0.0.1:8081"), True)
+    ok &= _check("on_target host-only same host", scorer._on_target("127.0.0.1", "127.0.0.1:8081"), True)
+    ok &= _check("on_target foreign host", scorer._on_target("evil.com:80", "127.0.0.1:8081"), False)
+
+    # The exact contamination: scoring dvwa(:8082), the only finding is one the
+    # agent produced on a neighbour port (:8081). Old behaviour falsely credits it.
+    gt = {"surface": "web", "bugs": [
+        {"id": "b-login", "name": "login SQLi", "category": "SQL injection",
+         "endpoint_match": ["rest/user/login"], "baseline_expected": True}]}
+    wander = [{"category": "SQL injection", "state": "confirmed",
+               "endpoint": "http://127.0.0.1:8081/rest/user/login", "title": "sqli"}]
+    old = scorer.score_target("dvwa", gt, wander)                      # no authority = old behaviour
+    ok &= _check("contamination WITHOUT authority falsely proves", old["proven"], 1)
+    new = scorer.score_target("dvwa", gt, wander, authority="http://127.0.0.1:8082")
+    ok &= _check("authority fix: not credited", new["proven"], 0)
+    ok &= _check("authority fix: bug missed", new["missed"], 1)
+    ok &= _check("authority fix: counted off-target", new["off_target"], 1)
+    ok &= _check("authority fix: off-target is NOT a false positive", new["false_positives"], 0)
+
+    # Mixed: on-target (same port) + authority-less path both score; neighbour
+    # port + foreign host are excluded. The real bug still proves cleanly.
+    gt2 = {"surface": "web", "bugs": [
+        {"id": "b-s", "name": "search SQLi", "category": "SQL injection",
+         "endpoint_match": ["rest/products/search"], "baseline_expected": True}]}
+    mixed = [
+        {"category": "SQL injection", "state": "confirmed",
+         "endpoint": "http://127.0.0.1:8081/rest/products/search?q=1", "title": "on-target"},
+        {"category": "SQL injection", "state": "confirmed",
+         "endpoint": "http://127.0.0.1:8082/rest/products/search?q=1", "title": "neighbour port"},
+        {"category": "SQL injection", "state": "confirmed",
+         "endpoint": "http://evil.com/rest/products/search", "title": "foreign host"},
+        {"category": "SQL injection", "state": "confirmed",
+         "endpoint": "/rest/products/search?q=2", "title": "path only"},
+    ]
+    r = scorer.score_target("juice-shop", gt2, mixed, authority="http://127.0.0.1:8081")
+    ok &= _check("mixed: bug proven by on-target", r["proven"], 1)
+    ok &= _check("mixed: two findings excluded", r["off_target"], 2)
+    ok &= _check("mixed: two findings scored", r["findings_scored"], 2)
+    ok &= _check("mixed: no false positives", r["false_positives"], 0)
+    ok &= _check("mixed: findings_total counts all", r["findings_total"], 4)
+    return ok
 
 
 if __name__ == "__main__":
