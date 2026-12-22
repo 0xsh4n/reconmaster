@@ -27,6 +27,9 @@ def _conn():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    # Multiple worker processes share this DB (see recon.jobqueue); WAL + a busy
+    # timeout let their writes wait for each other instead of erroring out.
+    conn.execute("PRAGMA busy_timeout=30000")
     return conn
 
 
@@ -91,6 +94,26 @@ def init_db():
                 evidence_ref   TEXT DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_auto_events ON autonomous_events(assessment_id);
+            CREATE TABLE IF NOT EXISTS scan_jobs (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id    INTEGER,
+                scan_id       INTEGER,
+                assessment_id INTEGER,
+                target        TEXT NOT NULL,
+                profile       TEXT NOT NULL DEFAULT 'active_controlled',
+                options_json  TEXT NOT NULL DEFAULT '{}',
+                priority      INTEGER NOT NULL DEFAULT 50,
+                status        TEXT NOT NULL DEFAULT 'queued',
+                worker        TEXT NOT NULL DEFAULT '',
+                attempts      INTEGER NOT NULL DEFAULT 0,
+                max_attempts  INTEGER NOT NULL DEFAULT 3,
+                lease_expires REAL NOT NULL DEFAULT 0,
+                error         TEXT NOT NULL DEFAULT '',
+                created       TEXT NOT NULL,
+                updated       TEXT NOT NULL,
+                finished      TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_jobs_claim ON scan_jobs(status, priority, id);
             """
         )
 

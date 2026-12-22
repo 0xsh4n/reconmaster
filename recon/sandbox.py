@@ -27,10 +27,19 @@ Static validators (``scan_denylist``, ``extract_hosts``, ``scope_violations``,
 ``build_run_argv``) are pure and Docker-free so they can be unit-tested; the
 Docker call is injectable via ``_runner`` / ``_docker_check``.
 
-NOTE on scope enforcement: scope is validated against the hosts that appear in
-the script text. A script that builds an out-of-scope host purely at runtime is
-not blocked at the network layer in this version; routing the sandbox through a
-scope-enforcing proxy is a planned hardening follow-up.
+Scope is enforced on TWO layers. The static gate above refuses a script whose
+*text* names an out-of-scope host (no container starts). On top of that, when the
+caller passes an ``egress_proxy`` (``recon/egress_proxy.ScopeEgressProxy``), the
+container's HTTP/HTTPS egress is forced through that proxy via ``HTTP(S)_PROXY``,
+and the proxy scope-checks the *actual* destination of every connection — so a
+host a script assembles only at runtime (string-joined, base64-decoded, etc.) is
+refused at the network layer too, which the static text gate cannot catch.
+
+Residual note: the proxy enforces HTTP(S), the egress AI scripts actually use. A
+script making raw non-HTTP sockets, or deliberately ignoring the proxy env, is
+contained only if the container is also placed on an egress-restricted Docker
+network whose sole outbound path is the proxy (pass that network via ``network``);
+the proxy's own scope decision is covered by eval/_egress_selftest.py.
 """
 from __future__ import annotations
 
@@ -138,9 +147,15 @@ def scope_violations(script: str, scope: Any) -> list[str]:
     return bad
 
 
-def build_run_argv(name: str, image: str, interpreter_cmd: list[str], network: str) -> list[str]:
-    """The hardened ``docker run`` argv. The script itself is fed over stdin."""
-    return [
+def build_run_argv(name: str, image: str, interpreter_cmd: list[str], network: str,
+                   *, proxy_env: dict[str, str] | None = None) -> list[str]:
+    """The hardened ``docker run`` argv. The script itself is fed over stdin.
+
+    When ``proxy_env`` is given (the scope-enforcing egress proxy), its
+    ``HTTP(S)_PROXY`` variables are injected so the container's HTTP/HTTPS egress
+    is forced through the proxy, which refuses out-of-scope hosts at the network
+    layer — catching hosts a script builds only at runtime."""
+    argv = [
         "docker", "run", "--rm", "-i",
         "--name", name,
         "--network", network,
@@ -153,9 +168,11 @@ def build_run_argv(name: str, image: str, interpreter_cmd: list[str], network: s
         "--security-opt", "no-new-privileges",
         "--user", "65534:65534",
         "-e", "HOME=/tmp",
-        "--workdir", "/tmp",
-        image,
-    ] + list(interpreter_cmd)
+    ]
+    for key, val in (proxy_env or {}).items():
+        argv += ["-e", f"{key}={val}"]
+    argv += ["--workdir", "/tmp", image]
+    return argv + list(interpreter_cmd)
 
 
 def _default_runner(argv: list[str], stdin_text: str, timeout: int) -> dict[str, Any]:
@@ -178,7 +195,7 @@ def _clip(text: str) -> str:
 
 def run(script: str, *, scope: Any = None, interpreter: str = "sh",
         timeout: int = DEFAULT_TIMEOUT, network: str = "bridge",
-        image: str = CONTAINER_IMAGE, purpose: str = "",
+        image: str = CONTAINER_IMAGE, purpose: str = "", egress_proxy: Any = None,
         _runner: Callable[[list[str], str, int], dict[str, Any]] | None = None,
         _docker_check: Callable[[], bool] | None = None) -> dict[str, Any]:
     """Validate and run ``script`` in an isolated Docker sandbox.
@@ -226,8 +243,18 @@ def run(script: str, *, scope: Any = None, interpreter: str = "sh",
         result["reason"] = "Docker unavailable; script was not run (never executed on host)."
         return result
 
+    proxy_env = None
+    if egress_proxy is not None:
+        try:
+            proxy_env = egress_proxy.container_env()
+        except Exception:  # noqa: BLE001 - a proxy that can't describe itself is skipped
+            proxy_env = None
+    if proxy_env:
+        result["egress"] = {"scoped_proxy": egress_proxy.proxy_url(for_container=True)}
+        result["isolation"].append("egress via scope-enforcing proxy")
+
     name = "bountrex-sbx-" + uuid.uuid4().hex[:12]
-    argv = build_run_argv(name, image, interp_cmd, network)
+    argv = build_run_argv(name, image, interp_cmd, network, proxy_env=proxy_env)
     runner = _runner or _default_runner
     started = time.time()
     try:

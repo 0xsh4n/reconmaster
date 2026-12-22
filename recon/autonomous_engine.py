@@ -720,6 +720,33 @@ class AutonomousExecutor:
         self.controls = controls
         self.session = _ScopedSession(scope, recorder, verify=verify_ssl)
         self.transport_send = transport_send  # injectable for offline SQLi/HTTP testing
+        self._egress_proxy = None  # lazily started scope-enforcing egress proxy
+
+    def _egress(self):
+        """A scope-enforcing egress proxy bound to THIS assessment's scope, so the
+        sandbox blocks runtime-constructed out-of-scope hosts at the network layer.
+        Only started when Docker is present (the sandbox's only run path)."""
+        if self._egress_proxy is not None:
+            return self._egress_proxy
+        if not sandbox_mod.docker_available():
+            return None
+        try:
+            from . import egress_proxy as egress_mod
+            self._egress_proxy = egress_mod.ScopeEgressProxy(
+                scope_check=lambda h: self.scope.is_host_in_scope(h)
+            ).start()
+        except Exception:  # noqa: BLE001 - never let proxy setup break execution
+            self._egress_proxy = None
+        return self._egress_proxy
+
+    def shutdown_egress(self) -> None:
+        """Stop the egress proxy if one was started (best-effort teardown)."""
+        proxy, self._egress_proxy = self._egress_proxy, None
+        if proxy is not None:
+            try:
+                proxy.stop()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _out_of_scope_target(self, action: ToolAction, *, allow_wildcard_seed: bool = False) -> str | None:
         """Find the first URL/host target in an action that escapes the scope."""
@@ -1656,6 +1683,7 @@ class AutonomousExecutor:
             interpreter=args.get("interpreter") or args.get("lang") or "sh",
             timeout=args.get("timeout", sandbox_mod.DEFAULT_TIMEOUT),
             purpose=args.get("purpose") or args.get("rationale") or "",
+            egress_proxy=self._egress(),
         )
 
 
@@ -2601,6 +2629,10 @@ class AutonomousEngine:
             self._emit("OBSERVATION", self.phase.value, f"Fatal engine error: {exc}")
         finally:
             tools_mod.clear_context()
+            try:
+                self.executor.shutdown_egress()
+            except Exception:  # noqa: BLE001 - best-effort proxy teardown
+                pass
             with self._lock:
                 self.results["duration"] = round(time.time() - self._start_ts, 1)
                 self.results["finished"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

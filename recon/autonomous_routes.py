@@ -8,7 +8,7 @@ from typing import Any
 
 from flask import jsonify, request
 
-from . import apiimport, appsettings, store, writeup_learn
+from . import apiimport, appsettings, jobqueue, run_service, store, worker, writeup_learn
 from .ai import DEFAULT_PROVIDER, PROVIDERS
 from .autonomous_engine import (EXECUTION_MODES, AutonomousEngine,
                                 capability_catalogue, phase_catalogue)
@@ -70,6 +70,24 @@ def _resolve_ai_bundle(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _ai_request_subset(data: dict[str, Any]) -> dict[str, Any]:
+    """The non-secret request fields needed to RE-resolve the model on a resume.
+
+    Deliberately excludes ``ai_key`` and any per-role key: keys are re-resolved
+    from app settings when the coordinator is rebuilt, so none is written to the
+    durable job spec."""
+    keep: dict[str, Any] = {}
+    for k in ("ai_provider", "ai_model", "ai_base_url", "ai_insecure"):
+        if data.get(k) is not None:
+            keep[k] = data[k]
+    for role in ("planner", "analysis", "classifier"):
+        for suf in ("_provider", "_model"):
+            kk = role + suf
+            if data.get(kk) is not None:
+                keep[kk] = data[kk]
+    return keep
+
+
 def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]) -> None:
     """Attach autonomous pentester endpoints to the Flask app."""
 
@@ -79,23 +97,87 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             return eng
         return None
 
-    def _launch_engine(eng: AutonomousEngine | AutonomousCoordinator) -> None:
-        cancel = threading.Event()
+    # --- Phase 6: queue-backed launch -------------------------------------
+    # Launches are enqueued as durable jobs and executed by a single in-process
+    # worker, so the live coordinator still runs in THIS process (status / pause
+    # / approve endpoints keep reading state["auto_engine"] unchanged) while the
+    # job row gives durability and a path to extra worker processes later.
+    _job_builds: dict[int, tuple] = {}   # job_id -> (eng, cancel) handoff (first run)
+
+    def _build_coordinator_from_spec(spec: dict[str, Any]) -> AutonomousCoordinator:
+        """Rebuild a coordinator from a secret-free launch spec (resume path).
+
+        AI keys are re-resolved from app settings here, never read from the spec,
+        so no credential is ever persisted in the queue. Credentials supplied only
+        in memory for the first run (e.g. test identities) are absent on resume."""
+        allow_private = bool(spec.get("allow_private"))
+        parsed = parse_targets(spec.get("target_str") or "", allow_private=allow_private, resolve=True)
+        targets = parsed.get("targets") or []
+        if not targets:
+            raise ScopeImportError("no parseable targets for resume")
+        ai_cfg = _resolve_ai_bundle(spec.get("ai_request") or {})
+        base = dict(spec.get("engine_options_base") or {})
+        eng = AutonomousCoordinator(
+            targets,
+            scan_id=spec.get("scan_id"),
+            project_id=spec.get("project_id"),
+            proxy_manager=state.get("interceptor"),
+            proxy_state=state,
+            intercept_store=state.get("intercept_store"),
+            engine_options={
+                "profile": spec.get("profile") or "active_controlled",
+                "allow_private": allow_private, **base,
+                "program_scope": spec.get("program_scope"), **ai_cfg,
+            },
+        )
+        seeds = spec.get("control_seeds") or {}
+        if seeds.get("disabled_caps") or seeds.get("skip_phases"):
+            eng.controls.seed(disabled_caps=seeds.get("disabled_caps") or [],
+                              skip_phases=seeds.get("skip_phases") or [])
+        return eng
+
+    def _build_fn(job: dict[str, Any]):
+        """Resolve the coordinator for a claimed job: the in-memory handoff on the
+        first run (preserving the cancel the route published), else a rebuild."""
+        built = _job_builds.pop(job.get("id"), None)
+        if built is not None:
+            return built
+        spec = (job.get("options") or {}).get("spec")
+        if not spec:
+            return None
+        try:
+            return _build_coordinator_from_spec(spec), threading.Event()
+        except Exception:
+            return None
+
+    _run_fn = run_service.build_run_fn(state, lock, _build_fn)
+    _launch_worker = worker.Worker(_run_fn, poll_s=0.5)
+    _worker_started = {"v": False}
+
+    def _ensure_worker() -> None:
         with lock:
-            state["auto_engine"] = eng
-            state["auto_cancel"] = cancel
-            state["engine"] = eng
-            state["cancel"] = cancel
-            state["batch_running"] = True
+            if _worker_started["v"]:
+                return
+            _worker_started["v"] = True
+        threading.Thread(target=_launch_worker.serve, daemon=True,
+                         name="dast-launch-worker").start()
 
-        def _worker():
-            try:
-                eng.run(cancel=cancel.is_set)
-            finally:
-                with lock:
-                    state["batch_running"] = False
-
-        threading.Thread(target=_worker, daemon=True).start()
+    def _launch_engine(eng: AutonomousEngine | AutonomousCoordinator, spec: dict[str, Any]) -> int:
+        """Register the (already built) coordinator live, enqueue a durable job for
+        it, and hand the built object to the in-process worker to run."""
+        cancel = threading.Event()
+        run_service.register_engine(state, lock, eng, cancel)
+        job_id = jobqueue.enqueue(
+            target=spec.get("target_str") or "",
+            profile=spec.get("profile") or "active_controlled",
+            project_id=spec.get("project_id"),
+            scan_id=spec.get("scan_id"),
+            assessment_id=getattr(eng, "assessment_id", None),
+            options={"spec": spec},
+        )
+        _job_builds[job_id] = (eng, cancel)
+        _ensure_worker()
+        return job_id
 
     def _manual_scope(data: dict[str, Any], *, resolve: bool = False) -> tuple[dict[str, Any], list[Target], dict[str, Any]]:
         raw_targets = data.get("targets", data.get("target", ""))
@@ -330,7 +412,9 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
 
         with lock:
             cur_eng = state.get("engine")
-            if state.get("batch_running") or (cur_eng and cur_eng.status in ("running", "awaiting_approval")):
+            if (state.get("batch_running")
+                    or (cur_eng and cur_eng.status in ("running", "awaiting_approval"))
+                    or run_service.active_job_count() > 0):
                 return jsonify(error="An assessment or scan is already running. Stop it first."), 409
 
             sid = store.create_scan(
@@ -375,7 +459,23 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             skip_phases = [str(x) for x in (data.get("skip_phases") or []) if str(x).strip()]
             if disabled_caps or skip_phases:
                 eng.controls.seed(disabled_caps=disabled_caps, skip_phases=skip_phases)
-            _launch_engine(eng)
+            # Durable, secret-free spec for the queue. test_identities are NOT
+            # persisted (they carry login credentials); the first run uses the
+            # in-memory coordinator built above, so a resume runs without them.
+            spec = run_service.make_launch_spec(
+                project_id=pid, scan_id=sid, target_str=target_str, profile=profile,
+                allow_private=allow_private, program_scope=program_scope,
+                engine_options_base={
+                    "excluded_assets": excluded, "imported_endpoints": imported_endpoints,
+                    "require_approval": bool(require_approval), "rate_limit": rate_limit,
+                    "timeout": timeout, "verify_ssl": bool(data.get("verify_ssl")),
+                    "client_org": (data.get("client_org") or "").strip(),
+                    "classification": (data.get("classification") or "CONFIDENTIAL").strip(),
+                },
+                ai_request=_ai_request_subset(data),
+                control_seeds={"disabled_caps": disabled_caps, "skip_phases": skip_phases},
+            )
+            _launch_engine(eng, spec)
 
         return jsonify(
             ok=True,
@@ -550,3 +650,11 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
         if not updated:
             return jsonify(error="Candidate not found."), 404
         return jsonify(ok=True, candidate=updated)
+
+    # Boot the durable-launch worker and return any lease-expired jobs to the
+    # queue so an assessment interrupted by a crash/restart can be resumed.
+    try:
+        run_service.reclaim_on_start()
+    except Exception:
+        pass
+    _ensure_worker()
