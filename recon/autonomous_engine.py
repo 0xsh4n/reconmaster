@@ -51,6 +51,11 @@ from . import oob as oob_mod
 from . import params as params_mod
 from . import passive as passive_mod
 from . import authcrawl as authcrawl_mod
+from . import authz_idor as authz_idor_mod
+from . import source_sink as source_sink_mod
+from . import bizlogic as bizlogic_mod
+from . import injection as injection_mod
+from . import chain_planner as chain_planner_mod
 from . import react_brain as react_mod
 from . import sandbox as sandbox_mod
 from . import search as search_mod
@@ -168,6 +173,7 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "robots_wellknown": CapabilitySpec("robots_wellknown", "active_controlled", False, "Fetch robots.txt, sitemap, .well-known/security.txt"),
     "content_discovery": CapabilitySpec("content_discovery", "active_controlled", False, "Curated sensitive-file & API doc discovery"),
     "openapi_inspect": CapabilitySpec("openapi_inspect", "active_controlled", False, "Parse exposed OpenAPI/Swagger specs into route inventory"),
+    "source_sink": CapabilitySpec("source_sink", "active_controlled", False, "Greybox static source-to-sink taint analysis + route/auth extraction over an authorized code path"),
     "katana": CapabilitySpec("katana", "active_controlled", False, "Docker katana JS-aware crawler", docker=True),
     "ffuf_paths": CapabilitySpec("ffuf_paths", "active_controlled", False, "Docker rate-limited common-path discovery", docker=True),
     "arjun_params": CapabilitySpec("arjun_params", "active_controlled", False, "Docker HTTP parameter discovery", docker=True),
@@ -189,6 +195,9 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "nuclei_scan": CapabilitySpec("nuclei_scan", "advanced_authorized", True, "Docker nuclei template scan", docker=True),
     "traversal_check": CapabilitySpec("traversal_check", "advanced_authorized", True, "Safe path-traversal error-indicator check"),
     "authz_boundary_check": CapabilitySpec("authz_boundary_check", "advanced_authorized", True, "Authorized test-identity access-control boundary check"),
+    "authz_idor": CapabilitySpec("authz_idor", "advanced_authorized", True, "Multi-identity object-level authorization (IDOR/BOLA) cross-replay"),
+    "bizlogic": CapabilitySpec("bizlogic", "advanced_authorized", True, "Business-logic abuse: parameter tampering, mass assignment, idempotency/replay on state-changing endpoints"),
+    "injection_probe": CapabilitySpec("injection_probe", "advanced_authorized", True, "Dynamic SSTI / SSRF (metadata) / GraphQL introspection & suggestion probing"),
     "interactsh_oob": CapabilitySpec("interactsh_oob", "advanced_authorized", True, "Docker interactsh blind SSRF/OOB callback verification", docker=True),
     "oob_probe": CapabilitySpec("oob_probe", "advanced_authorized", True, "Native (no-Docker) out-of-band canary: inject listener URLs into fetch params/headers and confirm blind SSRF by a real callback"),
     "run_script": CapabilitySpec("run_script", "advanced_authorized", True,
@@ -1664,6 +1673,450 @@ class AutonomousExecutor:
                 "identities": [str(i.get("name") or i.get("role") or "identity")
                                for i, _ in auth_pairs]}
 
+    def _establish_identities(self, identities: list | None, *, limit: int = 3) -> list:
+        """Return [(identity, authenticated_session), ...] for up to ``limit``
+        authorized test identities, reusing authcrawl with a JSON-login fallback."""
+        def _fresh():
+            return _ScopedSession(self.scope, self.recorder, verify=self.verify_ssl)
+
+        pairs: list[tuple[dict, Any]] = []
+        for ident in (identities or [])[:limit]:
+            if not isinstance(ident, dict):
+                continue
+            try:
+                sess, rec = authcrawl_mod.establish(
+                    _fresh, ident, scope=self.scope, timeout=self.timeout,
+                    verify=self.verify_ssl)
+            except Exception:  # noqa: BLE001
+                continue
+            if rec.get("authenticated"):
+                pairs.append((ident, sess))
+                continue
+            login_url = str(ident.get("login_url") or "")
+            username = ident.get("username") or ident.get("email")
+            password = ident.get("password")
+            if (login_url and username and password
+                    and self.scope.is_host_in_scope(login_url)[0]):
+                try:
+                    jsess = _fresh()
+                    ufield = str(ident.get("username_field")
+                                 or ("email" if ident.get("email") else "username"))
+                    pfield = str(ident.get("password_field") or "password")
+                    lr = jsess.post(login_url, json={ufield: str(username), pfield: str(password)},
+                                    timeout=self.timeout, verify=self.verify_ssl,
+                                    headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"},
+                                    allow_redirects=False)
+                    ldata = None
+                    try:
+                        ldata = lr.json()
+                    except Exception:  # noqa: BLE001
+                        ldata = None
+                    bad = isinstance(ldata, dict) and (
+                        ldata.get("error") or "invalid" in str(ldata.get("message", "")).lower())
+                    if lr.status_code in (200, 201, 204) and not bad:
+                        pairs.append((ident, jsess))
+                except Exception:  # noqa: BLE001
+                    pass
+        return pairs
+
+    def _cap_authz_idor(self, args: dict) -> dict:
+        """Multi-identity object-level authorization (IDOR / BOLA) cross-replay.
+
+        Harvests ID-bearing object references from URLs the scan already saw,
+        then replays each under a second authorized identity (and an anonymous
+        control) to prove broken object-level authorization. Falls back to
+        id-enumeration when only one identity is configured."""
+        idor = authz_idor_mod
+
+        # 1. Gather candidate URLs (explicit args + everything the scan fetched).
+        raw: list[str] = []
+        for key in ("urls", "url", "routes"):
+            val = args.get(key)
+            if isinstance(val, str):
+                raw.append(val)
+            elif isinstance(val, list):
+                for it in val:
+                    if isinstance(it, str):
+                        raw.append(it)
+                    elif isinstance(it, dict) and it.get("url"):
+                        raw.append(str(it["url"]))
+        for e in self.recorder.entries:
+            if str(e.get("method", "GET")).upper() == "GET" and e.get("url"):
+                raw.append(str(e["url"]))
+
+        refs = idor.refs_from_urls(
+            raw, in_scope=lambda u: self.scope.is_host_in_scope(u)[0], limit=25)
+        if not refs:
+            return {"tested": 0, "object_refs": 0, "findings": [], "identities": [],
+                    "note": "No ID-bearing object references found in observed traffic."}
+
+        # 2. Authenticated sessions + an anonymous control.
+        pairs = self._establish_identities(args.get("identities") or self.scope.test_identities)
+        anon = _ScopedSession(self.scope, self.recorder, verify=self.verify_ssl)
+
+        def _lbl(ident: dict) -> str:
+            return str(ident.get("name") or ident.get("role") or "identity")
+
+        def _get(sess, url: str):
+            if not self.scope.is_host_in_scope(url)[0]:
+                return None
+            try:
+                r = sess.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                             allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+                return idor.summarize(r.status_code, (r.text or "")[:8000],
+                                      r.headers.get("Content-Type", ""))
+            except Exception:  # noqa: BLE001
+                return None
+
+        findings: list[dict] = []
+        tested = 0
+        for ref in refs:
+            if self.cancel_fn():
+                break
+            url = ref["url"]
+            tested += 1
+            control = _get(anon, url)
+
+            # Two-account object-level check (strongest, lowest false positive).
+            if len(pairs) >= 2:
+                (a_ident, a_sess), (b_ident, b_sess) = pairs[0], pairs[1]
+                owner = _get(a_sess, url)
+                cross = _get(b_sess, url)
+                verdict = idor.decide_cross_access(owner, control, cross)
+                if verdict["verdict"] in ("confirmed", "probable"):
+                    f = idor.synthesize_finding(ref, verdict, owner_label=_lbl(a_ident),
+                                                cross_label=_lbl(b_ident), mode="cross")
+                    f["response_evidence"] = (
+                        f"owner HTTP {owner['status']} ({owner['length']}B) vs "
+                        f"second-identity HTTP {cross['status']} ({cross['length']}B); "
+                        f"content {int(verdict['similarity'] * 100)}% identical")
+                    findings.append(f)
+                    continue
+
+            # Single-identity enumeration fallback (numeric ids only).
+            if pairs:
+                a_ident, a_sess = pairs[0]
+                owner = _get(a_sess, url)
+                for nv in idor.mutate_value(ref["value"], ref["kind"])[:2]:
+                    nurl = idor.apply_value(ref, nv)
+                    neighbor = _get(a_sess, nurl)
+                    ncontrol = _get(anon, nurl)
+                    verdict = idor.decide_enumeration(owner, ncontrol, neighbor)
+                    if verdict["verdict"] in ("confirmed", "probable"):
+                        nref = dict(ref, url=nurl)
+                        f = idor.synthesize_finding(nref, verdict, owner_label=_lbl(a_ident),
+                                                    mode="enum")
+                        f["response_evidence"] = (
+                            f"own id HTTP {owner['status']} ({owner['length']}B) vs "
+                            f"neighbour id HTTP {neighbor['status']} ({neighbor['length']}B)")
+                        findings.append(f)
+                        break
+
+        return {"tested": tested, "object_refs": len(refs), "findings": findings,
+                "identities": [_lbl(i) for i, _ in pairs]}
+
+    def _cap_source_sink(self, args: dict) -> dict:
+        """Greybox static source-to-sink analysis over an authorized code path.
+
+        Walks the configured directory (never above it), reads source files under
+        bounded caps, and returns extracted routes + taint findings (file:line).
+        No network traffic — safe in any mode."""
+        import os
+        root = str(args.get("path") or "").strip()
+        base_url = str(args.get("base_url") or "")
+        if not root or not os.path.isdir(root):
+            return {"analyzed": 0, "routes": [], "findings": [], "route_urls": [],
+                    "stats": {}, "note": f"Source path not found or not a directory: {root}"}
+        root_abs = os.path.realpath(root)
+        skip_dirs = {"node_modules", ".git", "venv", ".venv", "env", "__pycache__",
+                     "dist", "build", "site-packages", "vendor", ".tox",
+                     ".mypy_cache", ".pytest_cache", ".ruff_cache", "migrations"}
+        MAX_FILES, MAX_BYTES, TOTAL_CAP = 3000, 1_000_000, 32 * 1024 * 1024
+        files: list[tuple[str, str]] = []
+        total = 0
+        for dirpath, dirnames, filenames in os.walk(root_abs):
+            if self.cancel_fn() or len(files) >= MAX_FILES or total >= TOTAL_CAP:
+                break
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+            for fn in filenames:
+                ext = os.path.splitext(fn)[1].lower()
+                if ext not in source_sink_mod.SOURCE_EXTS:
+                    continue
+                fp = os.path.join(dirpath, fn)
+                if not os.path.realpath(fp).startswith(root_abs):
+                    continue
+                try:
+                    sz = os.path.getsize(fp)
+                except OSError:
+                    continue
+                if sz > MAX_BYTES or total + sz > TOTAL_CAP or len(files) >= MAX_FILES:
+                    continue
+                try:
+                    with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                rel = os.path.relpath(fp, root_abs).replace("\\", "/")
+                files.append((rel, text))
+                total += sz
+        result = source_sink_mod.analyze_tree(files, base_url=base_url)
+        result["analyzed"] = len(files)
+        return result
+
+    def _cap_bizlogic(self, args: dict) -> dict:
+        """Business-logic / stateful abuse on state-changing endpoints.
+
+        Under one authorized identity, drives a benign baseline request then
+        resends it with (1) abusive parameter values (negative price, status
+        escalation), (2) injected privileged fields (mass assignment), and (3) a
+        replay of once-only actions — judging each against the baseline. It sends
+        mutating requests, so the caller runs it only in advanced_authorized
+        behind the intrusive-approval gate. Bounded and scope-enforced."""
+        bl = bizlogic_mod
+
+        # Canonical endpoint surface: state-changing, in-scope, parameter-bearing.
+        endpoints: list[dict] = []
+        seen: set = set()
+        for e in (args.get("endpoints") or []):
+            url = str(e.get("url") or "").strip()
+            method = str(e.get("method") or "GET").upper().split("|")[0].strip()
+            params = [p for p in (e.get("params") or []) if p]
+            if not url or not params or not bl.is_state_changing(method):
+                continue
+            if not self.scope.is_host_in_scope(url)[0]:
+                continue
+            key = (method, url, tuple(sorted(params)))
+            if key in seen:
+                continue
+            seen.add(key)
+            endpoints.append({"url": url, "method": method, "params": params})
+        endpoints = endpoints[:12]
+        if not endpoints:
+            return {"tested": 0, "endpoints": 0, "findings": [],
+                    "note": "No in-scope state-changing endpoints with parameters."}
+
+        pairs = self._establish_identities(args.get("identities") or self.scope.test_identities, limit=1)
+        if not pairs:
+            return {"tested": 0, "endpoints": len(endpoints), "findings": [],
+                    "note": "No authenticated identity available for stateful testing."}
+        _, sess = pairs[0]
+
+        def _req(method: str, url: str, body: dict):
+            if not self.scope.is_host_in_scope(url)[0]:
+                return None
+            m = str(method).upper()
+            try:
+                kw = dict(timeout=self.timeout, verify=self.verify_ssl,
+                          allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+                if m in ("POST", "PUT", "PATCH"):
+                    r = sess.request(m, url, data=body, **kw)
+                else:
+                    r = sess.request(m, url, params=body, **kw)
+                return authz_idor_mod.summarize(r.status_code, (r.text or "")[:8000],
+                                                r.headers.get("Content-Type", ""))
+            except Exception:  # noqa: BLE001
+                return None
+
+        findings: list[dict] = []
+        tested = 0
+        for ep in endpoints:
+            if self.cancel_fn():
+                break
+            method, url, params = ep["method"], ep["url"], ep["params"]
+            benign = bl.benign_body(params)
+            baseline = _req(method, url, benign)
+            tested += 1
+            if not bl.is_success(baseline):
+                continue  # cannot abuse a workflow we cannot drive cleanly
+
+            # 1. Parameter tampering (abusive value for a security-relevant param).
+            for chk in bl.plan_param_tampering(ep)[:8]:
+                if self.cancel_fn():
+                    break
+                body = dict(benign, **{chk["param"]: chk["value"]})
+                tampered = _req(method, url, body)
+                v = bl.decide_tampering(baseline, tampered, category=chk["category"],
+                                        label=chk["label"], value=chk["value"])
+                if v["verdict"] in ("confirmed", "probable"):
+                    f = bl.synthesize_finding("Parameter tampering", url, method, v,
+                                              param=chk["param"], category=chk["category"],
+                                              label=chk["label"], value=chk["value"])
+                    f["response_evidence"] = (f"tampered HTTP {tampered['status']} "
+                                              f"({tampered['length']}B) vs baseline HTTP {baseline['status']}")
+                    findings.append(f)
+
+            # 2. Mass assignment (privileged field reflected back).
+            ma = 0
+            benign_keys = {str(k).lower() for k in benign}
+            for field, value in bl.MASS_ASSIGN_FIELDS:
+                if self.cancel_fn() or ma >= 6:
+                    break
+                if field.lower() in benign_keys:
+                    continue
+                ma += 1
+                injected = _req(method, url, dict(benign, **{field: value}))
+                v = bl.decide_mass_assignment(baseline, injected, field=field, value=value)
+                if v["verdict"] == "confirmed":
+                    f = bl.synthesize_finding("Mass assignment", url, method, v,
+                                              param=field, label=f"{field}={value}", value=value)
+                    f["response_evidence"] = (f"injected '{field}={value}' reflected in "
+                                              f"HTTP {injected['status']} response")
+                    findings.append(f)
+
+            # 3. Idempotency / replay of a once-only action.
+            if bl.idempotency_sensitive(url):
+                second = _req(method, url, benign)
+                v = bl.decide_replay(baseline, second)
+                if v["verdict"] == "confirmed":
+                    cat = "coupon" if any(bl.classify_param(p) == "coupon" for p in params) else None
+                    f = bl.synthesize_finding("Missing idempotency (replay)", url, method, v, category=cat)
+                    f["response_evidence"] = (f"both attempts succeeded "
+                                              f"(HTTP {baseline['status']} / {second['status']})")
+                    findings.append(f)
+
+        return {"tested": tested, "endpoints": len(endpoints), "findings": findings,
+                "identities": [str(i.get("name") or i.get("role") or "identity") for i, _ in pairs]}
+
+    def _cap_injection_probe(self, args: dict) -> dict:
+        """Dynamic SSTI / SSRF / GraphQL probing.
+
+        SSTI: inject an arithmetic template polyglot into reflected query params
+        and confirm the product evaluated. SSRF: aim URL-bearing params at cloud
+        metadata / loopback / file targets and confirm on a signature. GraphQL:
+        confirm the endpoint, then test introspection and field-suggestion leaks.
+        Sends crafted payloads, so the caller runs it only in advanced_authorized
+        behind the intrusive-approval gate. Bounded and scope-enforced."""
+        inj = injection_mod
+        import random as _random
+        findings: list[dict] = []
+        tested = 0
+
+        urls = [u for u in (args.get("urls") or []) if isinstance(u, str)
+                and self.scope.is_host_in_scope(u)[0]]
+
+        def _get(url: str):
+            if not self.scope.is_host_in_scope(url)[0]:
+                return None
+            try:
+                r = self.session.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                     allow_redirects=False, headers={"User-Agent": DEFAULT_UA})
+                return r.status_code, (r.text or "")[:100_000]
+            except Exception:  # noqa: BLE001
+                return None
+
+        def _post_json(url: str, payload: str):
+            if not self.scope.is_host_in_scope(url)[0]:
+                return None
+            try:
+                r = self.session.post(url, data=payload, timeout=self.timeout,
+                                      verify=self.verify_ssl, allow_redirects=False,
+                                      headers={"User-Agent": DEFAULT_UA, "Content-Type": "application/json"})
+                return r.status_code, (r.text or "")[:100_000]
+            except Exception:  # noqa: BLE001
+                return None
+
+        # ---- SSTI + SSRF over query-parameter URLs
+        a, b = _random.randint(100, 499), _random.randint(500, 999)
+        ssti_probes = inj.make_ssti_probes(a, b)
+        ssti_urls = ssrf_count = 0
+        for raw in urls[:25]:
+            if self.cancel_fn():
+                break
+            parsed = urlparse(raw)
+            qs = parse_qs(parsed.query, keep_blank_values=True)
+            if not qs:
+                continue
+            base = _get(raw)
+            control_body = base[1] if base else ""
+
+            # SSTI: reflected arithmetic evaluation.
+            if ssti_urls < 15:
+                ssti_urls += 1
+                for param in list(qs.keys())[:4]:
+                    if self.cancel_fn():
+                        break
+                    for probe in ssti_probes:
+                        new_qs = {k: list(v) for k, v in qs.items()}
+                        new_qs[param] = [probe["payload"]]
+                        test_url = urlunparse(parsed._replace(query=urlencode(new_qs, doseq=True)))
+                        resp = _get(test_url)
+                        tested += 1
+                        if not resp:
+                            continue
+                        v = inj.detect_ssti(probe, resp[1], control_body)
+                        if v["verdict"] == "confirmed":
+                            f = inj.synthesize_finding("SSTI", raw, "GET", param=param,
+                                                       payload=probe["payload"], engine=v["engine"], verdict=v)
+                            f["response_evidence"] = f"HTTP {resp[0]}; product {probe['marker']} present, expression absent"
+                            findings.append(f)
+                            break  # one engine confirmed is enough for this param
+
+            # SSRF: URL-bearing params pointed at internal/metadata targets.
+            url_params = [p for p in qs if inj.classify_url_param(p)]
+            if url_params and ssrf_count < 10:
+                ssrf_count += 1
+                for param in url_params[:2]:
+                    if self.cancel_fn():
+                        break
+                    for tgt in inj.ssrf_probe_targets():
+                        new_qs = {k: list(v) for k, v in qs.items()}
+                        new_qs[param] = [tgt["value"]]
+                        test_url = urlunparse(parsed._replace(query=urlencode(new_qs, doseq=True)))
+                        resp = _get(test_url)
+                        tested += 1
+                        if not resp:
+                            continue
+                        v = inj.decide_ssrf({"sample": resp[1]},
+                                            baseline_resp={"sample": control_body})
+                        if v["verdict"] == "confirmed":
+                            f = inj.synthesize_finding("SSRF", raw, "GET", param=param,
+                                                       payload=tgt["value"], verdict=v)
+                            f["response_evidence"] = f"HTTP {resp[0]}; {v['provider']} signature in response to {tgt['label']}"
+                            findings.append(f)
+                            break
+
+        # ---- GraphQL endpoints
+        gql: list[str] = []
+        origins: set = set()
+        for u in urls:
+            p = urlparse(u)
+            if p.scheme and p.netloc:
+                origins.add(f"{p.scheme}://{p.netloc}")
+            if inj.is_graphql_endpoint(u):
+                gql.append(u)
+        for o in list(origins)[:3]:
+            gql.extend([f"{o}/graphql", f"{o}/api/graphql"])
+        seen_g: set = set()
+        for gurl in gql:
+            if self.cancel_fn() or len(seen_g) >= 6:
+                break
+            if gurl in seen_g or not self.scope.is_host_in_scope(gurl)[0]:
+                continue
+            seen_g.add(gurl)
+            confirm = _post_json(gurl, inj.minimal_graphql_probe())
+            tested += 1
+            if not confirm or not inj.detect_graphql_response(confirm[1]):
+                continue
+            intro = _post_json(gurl, inj.introspection_query())
+            if intro:
+                di = inj.detect_introspection(intro[1])
+                if di["enabled"]:
+                    f = inj.synthesize_finding("GraphQL introspection", gurl, "POST",
+                                               verdict={"verdict": "confirmed", "evidence": di["evidence"]})
+                    f["response_evidence"] = f"HTTP {intro[0]}; __schema returned ~{di['types']} named types"
+                    findings.append(f)
+            sug = _post_json(gurl, inj.field_suggestion_probe())
+            if sug:
+                ds = inj.detect_field_suggestion(sug[1])
+                if ds["enabled"]:
+                    f = inj.synthesize_finding("GraphQL field suggestion", gurl, "POST",
+                                               verdict={"verdict": "confirmed", "evidence": ds["evidence"]})
+                    f["response_evidence"] = f"HTTP {sug[0]}; suggestion: {ds['evidence']}"
+                    findings.append(f)
+
+        return {"tested": tested, "ssti_urls": ssti_urls, "ssrf_urls": ssrf_count,
+                "graphql_endpoints": len(seen_g), "findings": findings}
+
     def _cap_interactsh_oob(self, args: dict) -> dict:
         start = tools_mod.interactsh_start()
         if not start.get("available"):
@@ -2132,7 +2585,10 @@ class AutonomousEngine:
         controls: "OperatorControls | None" = None,
         ai_budget_usd: float | None = None,
         ai_budget_tokens: int | None = None,
+        source_path: str | None = None,
     ):
+        # Greybox source-to-sink: an authorized local code path to analyse (SAST).
+        self.source_path = str(source_path).strip() if source_path else None
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
         self.project_id = project_id
@@ -3457,6 +3913,30 @@ class AutonomousEngine:
                 self._emit("DECISION", p, "Passive mode: no active vulnerability testing executed.")
                 return
 
+            # Greybox source-to-sink: static analysis of the authorized code path.
+            # Runs once; code-level findings get their own report lane and the
+            # extracted routes feed the dynamic surface (authz/IDOR below).
+            if getattr(self, "source_path", None) and not getattr(self, "_source_sink_ran", False):
+                self._source_sink_ran = True
+                tv = str(self.target.value or "")
+                base_url = tv if tv.startswith("http") else f"https://{tv}"
+                ssr = self._run_once("source_sink", ToolAction(
+                    "source_sink", {"path": self.source_path, "base_url": base_url},
+                    rationale="Greybox static source-to-sink analysis of the authorized codebase"))
+                sdata = ((ssr or {}).get("data") or {}) if (ssr and ssr.get("ok")) else {}
+                sfindings = sdata.get("findings") or []
+                self.results["source_findings"] = sfindings
+                self.results["source_routes"] = sdata.get("routes") or []
+                self._source_routes = [u for u in (sdata.get("route_urls") or [])
+                                       if self.scope.is_host_in_scope(u)[0]]
+                stats = sdata.get("stats") or {}
+                if sfindings or self._source_routes:
+                    self._emit("FINDING", p,
+                               f"Greybox source-to-sink: {len(sfindings)} code-level issue(s) "
+                               f"{stats.get('by_severity', {})}; {stats.get('routes', 0)} route(s) "
+                               f"({len(self._source_routes)} mapped to live URLs) from {self.source_path}.",
+                               rationale="Static taint of request-derived data into dangerous sinks, with file:line pointers.")
+
             # Safe CORS verification runs in active_controlled or advanced_authorized
             for task in list(self.memory.unresolved_tasks):
                 if task["action"] == "cors_validate":
@@ -3535,6 +4015,51 @@ class AutonomousEngine:
                                 "source": "authz_boundary_check",
                             })
 
+            # Multi-identity object-level authorization (IDOR / BOLA)
+            if (self.profile == "advanced_authorized" and self.scope.test_identities
+                    and not getattr(self, "_idor_ran", False)):
+                self._idor_ran = True
+                harvest = [str(e.get("url")) for e in self.recorder.entries
+                           if str(e.get("method", "GET")).upper() == "GET" and e.get("url")
+                           and self.scope.is_host_in_scope(str(e.get("url")))[0]]
+                oa = [str(rt.get("url")) for doc in (self.results.get("openapi") or [])
+                      for rt in (doc.get("routes") or []) if rt.get("url")
+                      and self.scope.is_host_in_scope(str(rt.get("url")))[0]]
+                src_routes = [u for u in getattr(self, "_source_routes", [])
+                              if self.scope.is_host_in_scope(u)[0]]
+                idr = self._run_once("authz_idor", ToolAction(
+                    "authz_idor", {"urls": harvest + oa + src_routes, "identities": self.scope.test_identities},
+                    rationale="Multi-identity object-level authorization (IDOR/BOLA) cross-replay"))
+                hits = ((idr or {}).get("data") or {}).get("findings") or [] if (idr and idr.get("ok")) else []
+                for hit in hits:
+                    cid = self.analyst._cid(hit.get("category", "Broken access control"),
+                                            hit.get("endpoint", ""), hit.get("title", ""))
+                    confirmed_hit = hit.get("confidence") == "confirmed"
+                    self.memory.upsert_candidate({
+                        "id": cid,
+                        "category": hit.get("category") or "Broken access control",
+                        "title": hit["title"],
+                        "severity": hit.get("severity") or "high",
+                        "confidence": "confirmed" if confirmed_hit else "needs-validation",
+                        "state": "confirmed" if confirmed_hit else "needs_manual_verification",
+                        "endpoint": hit.get("endpoint") or hit.get("url", ""),
+                        "method": hit.get("method", "GET"),
+                        "parameter": hit.get("parameter", ""),
+                        "validation_method": hit.get("validation_method") or "multi-identity object-level differential",
+                        "evidence": hit.get("evidence", ""),
+                        "request_evidence": hit.get("request_evidence", ""),
+                        "response_evidence": hit.get("response_evidence", ""),
+                        "reproduction_steps": hit.get("reproduction_steps") or [],
+                        "description": hit.get("description", ""),
+                        "remediation": hit.get("remediation") or "Enforce per-object authorization server-side on every request, not just authentication.",
+                        "source": "authz_idor",
+                    })
+                if hits:
+                    self._emit("FINDING", p,
+                               f"IDOR/BOLA: {len(hits)} object-level authorization issue(s) across "
+                               f"{((idr or {}).get('data') or {}).get('object_refs', 0)} object reference(s).",
+                               rationale="Multi-identity cross-replay returned another account's object without ownership.")
+
             if self.profile != "advanced_authorized":
                 self._emit("DECISION", p,
                            "Active controlled mode: skipping intrusive SQLi/XSS/traversal validation.",
@@ -3555,6 +4080,110 @@ class AutonomousEngine:
                 if not self._wait_for_approval():
                     self._emit("DECISION", p, "Intrusive validation skipped (approval declined or cancelled).")
                     return
+
+            # Business-logic / stateful abuse. Mutates state, so it lives behind
+            # the intrusive-approval gate above and only with an authorized
+            # identity. Runs once over the canonical state-changing surface
+            # (form/OpenAPI endpoints with parameters).
+            if self.scope.test_identities and not getattr(self, "_bizlogic_ran", False):
+                self._bizlogic_ran = True
+                biz_eps: list[dict] = []
+                for e in ((self.results.get("params") or {}).get("endpoints") or []):
+                    biz_eps.append({"url": e.get("url"), "method": e.get("method"),
+                                    "params": e.get("params") or []})
+                for doc in (self.results.get("openapi") or []):
+                    for rt in (doc.get("routes") or []):
+                        if rt.get("url"):
+                            biz_eps.append({"url": rt.get("url"), "method": rt.get("method"),
+                                            "params": rt.get("params") or []})
+                if biz_eps:
+                    bz = self._run_once("bizlogic", ToolAction(
+                        "bizlogic", {"endpoints": biz_eps, "identities": self.scope.test_identities},
+                        rationale="Business-logic abuse: parameter tampering, mass assignment, idempotency/replay"))
+                    bhits = ((bz or {}).get("data") or {}).get("findings") or [] if (bz and bz.get("ok")) else []
+                    for hit in bhits:
+                        cid = self.analyst._cid(hit.get("category", "Business logic flaw"),
+                                                hit.get("endpoint", ""), hit.get("title", ""))
+                        confirmed_hit = hit.get("confidence") == "confirmed"
+                        self.memory.upsert_candidate({
+                            "id": cid,
+                            "category": hit.get("category") or "Business logic flaw",
+                            "title": hit["title"],
+                            "severity": hit.get("severity") or "high",
+                            "confidence": "confirmed" if confirmed_hit else "needs-validation",
+                            "state": "confirmed" if confirmed_hit else "needs_manual_verification",
+                            "endpoint": hit.get("endpoint") or hit.get("url", ""),
+                            "method": hit.get("method", "POST"),
+                            "parameter": hit.get("parameter", ""),
+                            "validation_method": hit.get("validation_method") or "business-logic differential",
+                            "evidence": hit.get("evidence", ""),
+                            "request_evidence": hit.get("request_evidence", ""),
+                            "response_evidence": hit.get("response_evidence", ""),
+                            "reproduction_steps": hit.get("reproduction_steps") or [],
+                            "description": hit.get("description", ""),
+                            "remediation": hit.get("remediation") or "Enforce the business rule server-side; never trust client-supplied decisions.",
+                            "source": "bizlogic",
+                        })
+                    if bhits:
+                        self._emit("FINDING", p,
+                                   f"Business logic: {len(bhits)} flaw(s) "
+                                   f"(parameter tampering / mass assignment / replay) across "
+                                   f"{((bz or {}).get('data') or {}).get('endpoints', 0)} state-changing endpoint(s).",
+                                   rationale="Server accepted a client-controlled decision it should enforce itself.")
+
+            # Dynamic injection probing: SSTI (reflected eval), SSRF (metadata /
+            # loopback / file signatures) and GraphQL (introspection + suggestion
+            # leaks). Sends crafted payloads, so it also lives behind the gate.
+            if not getattr(self, "_injection_ran", False):
+                self._injection_ran = True
+                inj_urls: list[str] = []
+                for e in self.recorder.entries:
+                    u = str(e.get("url") or "")
+                    if u and self.scope.is_host_in_scope(u)[0]:
+                        inj_urls.append(u)
+                ui = (self.results.get("url_intel") or {}).get("categories") or {}
+                for items in ui.values():
+                    for it in (items or []):
+                        u = it.get("url") if isinstance(it, dict) else it
+                        if isinstance(u, str) and self.scope.is_host_in_scope(u)[0]:
+                            inj_urls.append(u)
+                for doc in (self.results.get("openapi") or []):
+                    for rt in (doc.get("routes") or []):
+                        u = rt.get("url")
+                        if u and self.scope.is_host_in_scope(str(u))[0]:
+                            inj_urls.append(str(u))
+                inj_urls = list(dict.fromkeys(inj_urls))  # de-dupe, keep order
+                ij = self._run_once("injection_probe", ToolAction(
+                    "injection_probe", {"urls": inj_urls},
+                    rationale="Dynamic SSTI / SSRF / GraphQL injection probing"))
+                ihits = ((ij or {}).get("data") or {}).get("findings") or [] if (ij and ij.get("ok")) else []
+                for hit in ihits:
+                    cid = self.analyst._cid(hit.get("category", "Injection"),
+                                            hit.get("endpoint", ""), hit.get("title", ""))
+                    confirmed_hit = hit.get("confidence") == "confirmed"
+                    self.memory.upsert_candidate({
+                        "id": cid,
+                        "category": hit.get("category") or "Injection",
+                        "title": hit["title"],
+                        "severity": hit.get("severity") or "high",
+                        "confidence": "confirmed" if confirmed_hit else "needs-validation",
+                        "state": "confirmed" if confirmed_hit else "needs_manual_verification",
+                        "endpoint": hit.get("endpoint") or hit.get("url", ""),
+                        "method": hit.get("method", "GET"),
+                        "parameter": hit.get("parameter", ""),
+                        "validation_method": hit.get("validation_method") or "dynamic injection probe",
+                        "evidence": hit.get("evidence", ""),
+                        "request_evidence": hit.get("request_evidence", ""),
+                        "response_evidence": hit.get("response_evidence", ""),
+                        "reproduction_steps": hit.get("reproduction_steps") or [],
+                        "description": hit.get("description", ""),
+                        "remediation": hit.get("remediation") or "Validate and constrain untrusted input before it reaches the sink.",
+                        "source": "injection",
+                    })
+                if ihits:
+                    self._emit("FINDING", p,
+                               f"Injection: {len(ihits)} issue(s) (SSTI / SSRF / GraphQL) across the probed surface.",
+                               rationale="A crafted payload reached a server-side sink (template eval, outbound fetch, or schema disclosure).")
 
             # Build the discovered surface once: deterministic probes need it and
             # the reasoning loop consumes the same context (avoids duplicate
@@ -3853,6 +4482,28 @@ class AutonomousEngine:
                 findings_list, self.memory.skipped_reasons)
         except Exception:  # noqa: BLE001
             validation_summary = {}
+
+        # Attack-chain planning: compose the finding set (confirmed DAST,
+        # needs-validation candidates and code-level source findings) into
+        # multi-step exploit paths. Chains reference endpoints but are not one
+        # HTTP request, so they get their own lane rather than the DAST gate.
+        chain_items: list[dict[str, Any]] = []
+        try:
+            chain_input = [c for c in self.memory.candidates.values()
+                           if c.get("state") != "false_positive"]
+            chain_input += (self.results.get("source_findings") or [])
+            chains = chain_planner_mod.plan_chains(chain_input)
+            chain_items = [chain_planner_mod.synthesize_chain_finding(c) for c in chains]
+            self.results["attack_chains"] = chain_items
+            if chain_items:
+                top = chain_items[0]
+                self._emit("FINDING", self.phase.value,
+                           f"Attack-chain planner composed {len(chain_items)} exploit path(s); "
+                           f"top: {top['title']} ({top['severity']}, {top['confidence']}).",
+                           rationale="Individual findings were chained into higher-impact, attacker-style kill chains.")
+        except Exception as exc:  # noqa: BLE001 — planning must never block finalize
+            self._log(f"  Chain planning skipped: {exc}")
+
         self.results["assessment"] = {
             "findings": findings_list,
             "counts": counts,
@@ -3862,6 +4513,7 @@ class AutonomousEngine:
             "resolved": hist["resolved"],
             "scope_dropped": dropped,
             "validation": validation_summary,
+            "attack_chains": chain_items,
         }
         # New findings spawn bounded background subagents (deterministic without AI).
         try:
