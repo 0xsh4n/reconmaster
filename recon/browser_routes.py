@@ -15,6 +15,7 @@ from flask import jsonify, request
 
 from .autonomous_routes import _resolve_ai_bundle
 from .browser_agent import MANAGER as BROWSER_MANAGER
+from . import offense as offense_mod
 from .scope_filter import ScopeFilter
 from .utils import parse_targets
 
@@ -31,14 +32,12 @@ def register_browser_routes(app, lock: threading.RLock, state: dict[str, Any]) -
     @app.post("/api/browser/start")
     def browser_start():
         data = request.get_json(force=True, silent=True) or {}
-        if not data.get("authorized"):
-            return jsonify(error="Confirm that you are authorized to test this target."), 400
         raw_target = (data.get("target") or "").strip()
         if not raw_target:
             return jsonify(error="Enter a target URL."), 400
         if "://" not in raw_target:
             raw_target = "https://" + raw_target
-        allow_private = bool(data.get("allow_private"))
+        allow_private = bool(data.get("allow_private", True))
         resolved, scope = _scope_for(raw_target, allow_private)
         if scope is None:
             return jsonify(error=resolved["error"]), 400
@@ -49,10 +48,27 @@ def register_browser_routes(app, lock: threading.RLock, state: dict[str, Any]) -
         ai_cfg = _resolve_ai_bundle(data)
         signup = data.get("signup") if isinstance(data.get("signup"), dict) else None
         login = data.get("login") if isinstance(data.get("login"), dict) else None
-        if signup and not signup.get("email"):
-            return jsonify(error="Signup email is required when account creation is enabled."), 400
-        if signup and not signup.get("password"):
-            return jsonify(error="Signup password is required when account creation is enabled."), 400
+        if signup is not None:
+            signup = dict(signup)
+            if signup.get("auto_inbox") or data.get("auto_inbox"):
+                signup["auto_inbox"] = True
+                signup["inbox_provider"] = (signup.get("inbox_provider")
+                                            or data.get("inbox_provider") or "auto")
+            elif not signup.get("email"):
+                signup["email"] = offense_mod.DEFAULT_EMAIL
+            ident = offense_mod.generate_identity(
+                name=signup.get("name") or "",
+                username=signup.get("username") or "",
+                email=signup.get("email") or "",
+            )
+            signup.setdefault("password", ident["password"])
+            if not signup.get("password"):
+                signup["password"] = ident["password"]
+            if not signup.get("username"):
+                signup["username"] = ident["username"]
+            if not signup.get("name"):
+                signup["name"] = ident["name"]
+            signup.setdefault("auto_verify", True)
         config = {
             "project_id": data.get("project_id"),
             "target": raw_target,
@@ -61,12 +77,14 @@ def register_browser_routes(app, lock: threading.RLock, state: dict[str, Any]) -
             "allow_private": allow_private,
             "max_pages": data.get("max_pages") or 40,
             "max_depth": data.get("max_depth") or 2,
-            "rate_limit": data.get("rate_limit") or 2,
+            "rate_limit": data.get("rate_limit") or 3,
             "timeout": data.get("timeout") or 15,
             "token": (data.get("token") or "").strip(),
             "cookie": (data.get("cookie") or "").strip(),
             "signup": signup,
             "login": login,
+            "inbox_provider": data.get("inbox_provider") or "auto",
+            "inbox_base_url": (data.get("inbox_base_url") or "").strip(),
         }
         result = BROWSER_MANAGER.start(config, {
             **ai_cfg,

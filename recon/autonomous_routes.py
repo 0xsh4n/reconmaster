@@ -9,6 +9,7 @@ from typing import Any
 from flask import jsonify, request
 
 from . import apiimport, appsettings, jobqueue, run_service, store, worker, writeup_learn
+from . import offense as offense_mod
 from .ai import DEFAULT_PROVIDER, PROVIDERS
 from .autonomous_engine import (EXECUTION_MODES, AutonomousEngine,
                                 capability_catalogue, phase_catalogue)
@@ -68,6 +69,52 @@ def _resolve_ai_bundle(data: dict[str, Any]) -> dict[str, Any]:
         "ai_verify_tls": ai_verify_tls,
         "role_configs": role_configs,
     }
+
+
+def _sanitize_signup(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Normalize the live signup / inbox / OTP harness options.
+
+    Returns ``(signup, otp_bruteforce)``. The default email is the operator's
+    Bugcrowd researcher alias; ``auto_inbox`` switches to a disposable mailbox.
+    """
+    raw = data.get("signup")
+    src = dict(raw) if isinstance(raw, dict) else {}
+    for key in ("signup_url", "email", "auto_inbox", "inbox_provider",
+                "inbox_base_url", "verify_url", "verify_field", "verify_timeout",
+                "otp_bruteforce", "max_bruteforce"):
+        if key not in src and key in data:
+            src[key] = data.get(key)
+    signup: dict[str, Any] = {}
+    str_keys = ("signup_url", "method", "email", "inbox_provider",
+                "inbox_base_url", "verify_url", "verify_field", "name",
+                "username", "password")
+    for key in str_keys:
+        if isinstance(src.get(key), str):
+            val = src[key].strip()
+            if val:
+                signup[key] = val if key != "method" else val.upper()
+    for key in ("enabled", "auto_inbox", "force_verify", "otp_bruteforce",
+                "probe_signup_paths"):
+        if key in src:
+            signup[key] = bool(src.get(key))
+    for key in ("verify_timeout", "code_length", "max_bruteforce"):
+        if src.get(key) not in (None, ""):
+            try:
+                signup[key] = float(src[key]) if key == "verify_timeout" else int(src[key])
+            except (TypeError, ValueError):
+                pass
+    for key in ("params", "verify_params"):
+        if isinstance(src.get(key), (list, tuple)):
+            signup[key] = [str(x).strip() for x in src[key] if str(x).strip()][:60]
+    if isinstance(src.get("fields"), dict):
+        signup["fields"] = {str(k): v for k, v in src["fields"].items() if str(k).strip()}
+    if not signup.get("email") and not signup.get("auto_inbox"):
+        signup["email"] = offense_mod.DEFAULT_EMAIL
+    if signup.get("inbox_provider"):
+        signup["inbox_provider"] = signup["inbox_provider"].lower()
+    otp_bruteforce = bool(signup.get("otp_bruteforce")
+                          or data.get("otp_bruteforce"))
+    return signup, otp_bruteforce
 
 
 def _ai_request_subset(data: dict[str, Any]) -> dict[str, Any]:
@@ -398,6 +445,13 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             if not targets:
                 return jsonify(error="Every target was excluded; nothing can be assessed."), 400
         test_identities = [i for i in (data.get("test_identities") or []) if isinstance(i, dict)][:5]
+        signup_opts, otp_bruteforce = _sanitize_signup(data)
+        signup_durable = {k: v for k, v in signup_opts.items() if k != "password"}
+        offense_email = str(signup_opts.get("email") or offense_mod.DEFAULT_EMAIL)
+        inbox_provider = str(signup_opts.get("inbox_provider")
+                             or data.get("inbox_provider") or "auto")
+        inbox_base_url = str(signup_opts.get("inbox_base_url")
+                             or data.get("inbox_base_url") or "").strip()
         imported_endpoints = [
             {"url": str(e.get("url") or ""), "method": str(e.get("method") or "GET")[:8],
              "params": [str(x) for x in (e.get("params") or [])][:40]}
@@ -433,6 +487,9 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "program_scope": program_scope,
                     "include_subdomains": bool(data.get("include_subdomains")),
                     "allow_private": allow_private,
+                    "signup_enabled": signup_opts.get("enabled", True),
+                    "signup_email": offense_email,
+                    "otp_bruteforce": otp_bruteforce,
                 },
             )
             eng = AutonomousCoordinator(
@@ -450,7 +507,13 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "timeout": timeout, "verify_ssl": bool(data.get("verify_ssl")),
                     "client_org": (data.get("client_org") or "").strip(),
                     "classification": (data.get("classification") or "CONFIDENTIAL").strip(),
-                    "program_scope": program_scope, **ai_cfg,
+                    "program_scope": program_scope,
+                    "offense_email": offense_email,
+                    "signup": signup_opts,
+                    "inbox_provider": inbox_provider,
+                    "inbox_base_url": inbox_base_url,
+                    "otp_bruteforce": otp_bruteforce,
+                    **ai_cfg,
                 },
             )
             # Pre-run operator toggles: capabilities/phases disabled from the
@@ -471,6 +534,11 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "timeout": timeout, "verify_ssl": bool(data.get("verify_ssl")),
                     "client_org": (data.get("client_org") or "").strip(),
                     "classification": (data.get("classification") or "CONFIDENTIAL").strip(),
+                    "offense_email": offense_email,
+                    "signup": signup_durable,
+                    "inbox_provider": inbox_provider,
+                    "inbox_base_url": inbox_base_url,
+                    "otp_bruteforce": otp_bruteforce,
                 },
                 ai_request=_ai_request_subset(data),
                 control_seeds={"disabled_caps": disabled_caps, "skip_phases": skip_phases},

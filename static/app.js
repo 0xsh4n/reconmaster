@@ -936,6 +936,26 @@ function scopeFormMarkup() {
           <div id="auto-identities" class="auto-identities"></div>
           <button class="btn ghost small" id="auto-ident-add" type="button">+ Add identity</button>
         </details>
+        <details class="auto-ident auto-account-harness" open>
+          <summary class="auto-ident-summary">Autonomous account creation &amp; OTP harness <span class="muted">(live signup + inbox verification)</span></summary>
+          <p class="auto-ident-help">The main engine creates its own test account during Targeted Vulnerability Testing, submits the signup form/API with a generated identity, reads verification mail from a disposable inbox, completes OTP/link verification, then feeds the valid OTP and account email into OTP-bypass logic tests. Default email is <b>mrshan@bugcrowdninja.com</b>; enable the disposable inbox to auto-fill and auto-verify without an external mailbox. Credentials are never stored in reports.</p>
+          <label class="chk"><input id="auto-signup-enabled" type="checkbox" checked> Run live signup + verification harness in the engine</label>
+          <div class="auto-signup-grid">
+            <label>Signup URL <span class="muted">(optional &mdash; auto-discovered from forms/routes when blank)</span><input id="auto-signup-url" type="url" placeholder="https://app.example.com/signup" autocomplete="off"></label>
+            <label>Email <span class="muted">(default researcher alias)</span><input id="auto-signup-email" type="email" value="mrshan@bugcrowdninja.com" autocomplete="off"></label>
+            <label class="chk"><input id="auto-signup-inbox" type="checkbox"> Provision a disposable inbox (overrides email and auto-verifies)</label>
+            <label>Inbox provider
+              <select id="auto-signup-provider">
+                <option value="auto" selected>auto (mail.tm / mail.gw / guerrilla)</option>
+                <option value="mail.tm">mail.tm</option>
+                <option value="mail.gw">mail.gw</option>
+                <option value="guerrilla">Guerrilla Mail</option>
+              </select>
+            </label>
+            <label>Verify endpoint / OTP URL <span class="muted">(optional &mdash; auto-discovered when blank)</span><input id="auto-signup-verify-url" type="url" placeholder="https://app.example.com/api/verify" autocomplete="off"></label>
+            <label class="chk"><input id="auto-signup-bruteforce" type="checkbox"> Run bounded OTP brute force on verification endpoints (advanced, default off)</label>
+          </div>
+        </details>
         <details class="auto-ident auto-import">
           <summary class="auto-ident-summary">Import API spec <span class="muted">(OpenAPI / Postman, optional)</span><span class="auto-ident-count" id="auto-spec-count"></span></summary>
           <p class="auto-ident-help">Paste an OpenAPI 3 / Swagger 2 or Postman collection (JSON). Declared endpoints seed the crawler so documented routes are tested even when nothing links to them &mdash; only in-scope hosts are used. YAML: export it as JSON first.</p>
@@ -1453,6 +1473,21 @@ async function startAutonomous() {
   };
   if (identities.length) body.test_identities = identities;
   if (IMPORTED_ENDPOINTS.length) body.imported_endpoints = IMPORTED_ENDPOINTS;
+  const signupEnable = $("#auto-signup-enabled");
+  if (signupEnable) {
+    const signup = {
+      enabled: signupEnable.checked,
+      signup_url: (($("#auto-signup-url") || {}).value || "").trim(),
+      email: (($("#auto-signup-email") || {}).value || "").trim(),
+      auto_inbox: !!($("#auto-signup-inbox") || {}).checked,
+      inbox_provider: (($("#auto-signup-provider") || {}).value || "auto"),
+      verify_url: (($("#auto-signup-verify-url") || {}).value || "").trim(),
+      otp_bruteforce: !!($("#auto-signup-bruteforce") || {}).checked,
+    };
+    if (!signup.email && !signup.auto_inbox) signup.email = "mrshan@bugcrowdninja.com";
+    body.signup = signup;
+    body.otp_bruteforce = signup.otp_bruteforce;
+  }
   const preDisabled = $$('#auto-prerun-ctl input[data-cap]:checked').map((c) => c.dataset.cap);
   const preSkip = $$('#auto-prerun-ctl input[data-phase]:checked').map((c) => c.dataset.phase);
   if (preDisabled.length) body.disabled_capabilities = preDisabled;
@@ -1905,10 +1940,10 @@ function randomBrowserPassword() {
 }
 function browserShellMarkup() {
   return `<div class="auto-shell" id="browser-shell">
-    <header class="auto-min-head"><div><h2>AI Browser</h2><div class="muted small">Playwright Chromium · AI-picked safe checks · confirmed findings only</div></div><span id="br-state" class="auto-state">IDLE</span></header>
+    <header class="auto-min-head"><div><h2>AI Browser</h2><div class="muted small">Playwright Chromium · unrestricted offensive mode · auto signup + disposable inbox + OTP · confirmed findings only</div></div><span id="br-state" class="auto-state">IDLE</span></header>
     <div class="br-layout">
       <section class="card br-form-card">
-        <h3>Authorized target</h3>
+        <h3>Target</h3>
         <label for="br-target">Target URL</label>
         <input id="br-target" type="url" placeholder="https://app.example.com" autocomplete="off" spellcheck="false">
         <div class="br-grid3">
@@ -1918,14 +1953,22 @@ function browserShellMarkup() {
         </div>
         <details class="auto-ident" open>
           <summary class="auto-ident-summary">Create a test account <span class="muted">(optional)</span></summary>
-          <p class="auto-ident-help">The agent opens the signup page, fills it, and pauses so you can supply the OTP or email-verification link. The password is used once and never stored.</p>
-          <label class="chk"><input id="br-signup" type="checkbox"> Sign up and crawl authenticated</label>
+          <p class="auto-ident-help">The agent creates its own account with a default email of <b>mrshan@bugcrowdninja.com</b>, fills the signup form with a generated identity and strong password, submits it, then reads OTPs from a disposable inbox or follows verification links automatically. Clear the email field to auto-provision a disposable inbox instead. The password is used once and never stored.</p>
+          <label class="chk"><input id="br-signup" type="checkbox"> Auto-create an account and crawl authenticated</label>
           <div class="br-signup-fields">
             <label>Signup URL <span class="muted">(blank = target root)</span><input id="br-signup-url" type="url" placeholder="https://app.example.com/signup" autocomplete="off"></label>
-            <label>Email<input id="br-email" type="email" value="mrshan@bugcrowdninja.com" autocomplete="off"></label>
+            <label>Email <span class="muted">(clear = auto disposable inbox)</span><input id="br-email" type="email" value="mrshan@bugcrowdninja.com" placeholder="mrshan@bugcrowdninja.com" autocomplete="off"></label>
+            <label>Disposable inbox provider
+              <select id="br-inbox-provider">
+                <option value="auto">auto (mail.tm → mail.gw → guerrilla)</option>
+                <option value="mail.tm">mail.tm</option>
+                <option value="mail.gw">mail.gw</option>
+                <option value="guerrilla">guerrilla</option>
+              </select>
+            </label>
             <label>Password <button class="mini" id="br-genpass" type="button">Generate</button><input id="br-password" type="text" autocomplete="off" spellcheck="false"></label>
             <label>Username <span class="muted">(optional)</span><input id="br-username" type="text" placeholder="auto from email" autocomplete="off"></label>
-            <label>Display name <span class="muted">(optional)</span><input id="br-name" type="text" value="Alex Tester" autocomplete="off"></label>
+            <label>Display name <span class="muted">(optional)</span><input id="br-name" type="text" placeholder="auto-generated" autocomplete="off"></label>
           </div>
         </details>
         <details class="auto-ident">
@@ -1943,9 +1986,8 @@ function browserShellMarkup() {
             <label>Cookie header<input id="br-cookie" type="text" placeholder="SESSION=abc; csrftoken=…" autocomplete="off"></label>
           </div>
         </details>
-        <label class="chk br-auth"><input id="br-authorized" type="checkbox"> I am authorized to test this target</label>
         <div class="br-actions"><button class="btn primary" id="br-start" type="button">Start AI browser assessment</button><button class="btn stop small" id="br-stop" type="button" disabled>Stop</button><button class="btn ghost small" id="br-settings" type="button">AI settings</button></div>
-        <div id="br-msg" class="muted small" role="status">Playwright Chromium is installed. Findings are only reported after a differential probe confirms them.</div>
+        <div id="br-msg" class="muted small" role="status">Playwright Chromium is installed. Unrestricted offensive mode: signup, OTP/verification, logic/replay/IDOR and injection probes run automatically. Findings are only reported after a differential probe confirms them.</div>
       </section>
 
       <section class="card br-live-card">
@@ -1955,7 +1997,7 @@ function browserShellMarkup() {
         <div id="br-ai-note" class="br-ai-note muted small"></div>
         <div id="br-verify-box" class="br-verify hidden">
           <b>Email verification required</b>
-          <p id="br-verify-hint" class="muted small">Enter the OTP or paste the verification link.</p>
+          <p id="br-verify-hint" class="muted small">The agent is auto-reading the disposable inbox. You can also paste an OTP or verification link here.</p>
           <div class="br-verify-row"><input id="br-verify-input" type="text" placeholder="123456 or https://…/verify?token=…" aria-label="Verification code or link" autocomplete="one-time-code"><button class="btn primary small" id="br-verify-send" type="button">Submit verification</button></div>
         </div>
         <div class="br-actions br-live-actions"><button class="btn ghost small" id="br-copy-report" type="button" disabled>Copy report</button><button class="btn ghost small" id="br-download-report" type="button" disabled>Download Markdown</button><button class="btn ghost small" id="br-copy-findings" type="button" disabled>Copy findings JSON</button><button class="btn ghost small" id="br-reset" type="button">New run</button></div>
@@ -2034,9 +2076,11 @@ function renderBrowser(job) {
   const verifying = job && job.status === "awaiting_verification";  $("#br-verify-box")?.classList.toggle("hidden", !verifying);
   if (verifying && $("#br-verify-hint")) {
     const v = job.verification || {};
-    const email = job.signup?.email ? ` Verification email: ${job.signup.email}.` : "";
+    const inbox = job.inbox || {};
+    const email = inbox.address ? ` Disposable inbox: ${inbox.address} (${inbox.provider || "auto"}).` : (job.signup?.email ? ` Verification email: ${job.signup.email}.` : "");
     const where = v.page_url ? ` Waiting on ${v.page_url}.` : "";
-    $("#br-verify-hint").textContent = (v.hint || "Enter the OTP or paste the verification link.") + email + where;
+    const auto = inbox.auto || v.auto ? " Auto-read is active; the agent will submit the code/link itself." : "";
+    $("#br-verify-hint").textContent = (v.hint || "Enter the OTP or paste the verification link.") + email + where + auto;
   }
   if ($("#br-stop")) $("#br-stop").disabled = !job || ["done", "stopped", "error", "idle"].includes(job.status);
   if ($("#br-start")) $("#br-start").disabled = !!job && !["done", "stopped", "error"].includes(job.status);
@@ -2076,16 +2120,17 @@ function renderBrowser(job) {
 }
 async function startBrowserAgent() {
   const msg = $("#br-msg");
-  if (!$("#br-authorized").checked) { msg.textContent = "Confirm that you are authorized to test this target."; return; }
   const target = $("#br-target").value.trim();
   if (!target) { msg.textContent = "Enter the target URL."; return; }
   const body = {
-    target, project_id: PROJECT || null, authorized: true,
+    target, project_id: PROJECT || null,
+    allow_private: true,
     max_pages: +$("#br-pages").value || 35,
     max_depth: +$("#br-depth").value || 2,
     rate_limit: +$("#br-rate").value || 3,
     token: $("#br-token").value.trim(),
     cookie: $("#br-cookie").value.trim(),
+    inbox_provider: $("#br-inbox-provider")?.value || "auto",
   };
   if ($("#br-signup").checked) {
     body.signup = {
@@ -2094,13 +2139,17 @@ async function startBrowserAgent() {
       password: $("#br-password").value,
       username: $("#br-username").value.trim(),
       name: $("#br-name").value.trim(),
+      auto_inbox: !$("#br-email").value.trim(),
+      inbox_provider: $("#br-inbox-provider")?.value || "auto",
+      auto_verify: true,
     };
+    if (!body.signup.email) body.auto_inbox = true;
   }
   if ($("#br-login-url").value.trim()) {
     body.login = { login_url: $("#br-login-url").value.trim(), username: $("#br-login-user").value.trim(), password: $("#br-login-pass").value };
   }
   $("#br-start").disabled = true;
-  msg.textContent = "Starting Chromium and validating scope…";
+  msg.textContent = "Starting Chromium and opening the target in unrestricted offensive mode…";
   try {
     const r = await fetch("/api/browser/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();

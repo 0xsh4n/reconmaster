@@ -1,0 +1,635 @@
+{
+  "demo_target": "http://127.0.0.1:52989",
+  "mock_inbox": "http://127.0.0.1:52988",
+  "flows": {
+    "autonomous_signup": {
+      "identity": {
+        "name": "Cameron Morris",
+        "username": "cameron.morris3784",
+        "email": "btx60c1431289@mock.test",
+        "password_length": 18
+      },
+      "inbox_provider": "mail.tm",
+      "signup_http": 201,
+      "email_wait_seconds": 0.009,
+      "extracted_otp": "313935",
+      "extracted_link": "http://127.0.0.1:52989/verify?token=isM4qBXtJocqLIQA",
+      "verify_http": 200,
+      "verify_body": "{\"verified\": true, \"message\": \"Account verified\"}",
+      "link_http": 200,
+      "inbox_cleanup_called": true,
+      "ok": true
+    },
+    "engine_live_harness": {
+      "ok": true,
+      "discovery": "live GET probe of /signup (no pre-seeded form)",
+      "target": "http://127.0.0.1:52989",
+      "default_email": "mrshan@bugcrowdninja.com",
+      "email_used": "btx862bd282dd@mock.test",
+      "inbox_address": "btx862bd282dd@mock.test",
+      "signup_http": 201,
+      "signup_encoding": "form",
+      "signup_fields": [
+        "csrf",
+        "email",
+        "name",
+        "password"
+      ],
+      "verification_required": true,
+      "verified": true,
+      "verification_method": "link",
+      "verification_http": 200,
+      "valid_code_extracted": "891770",
+      "verify_url": "http://127.0.0.1:52989/api/verify",
+      "harvested_otp_keys": [
+        "*",
+        "http://127.0.0.1:52989/api/verify"
+      ],
+      "harvested_account": {
+        "email": "btx862bd282dd@mock.test",
+        "username": "quinn.hayes867",
+        "signup_url": "http://127.0.0.1:52989/signup",
+        "verify_url": "http://127.0.0.1:52989/api/verify",
+        "accepted": true,
+        "verified": true
+      },
+      "executor_synced": true,
+      "evidence": "POST http://127.0.0.1:52989/signup -> HTTP 201; verification ok (link)"
+    },
+    "strong_control": {
+      "label": "hardened reference verifier",
+      "url": "/api/v1/verify/secure",
+      "tested": 14,
+      "control": {
+        "status": 400,
+        "rejected": true
+      },
+      "rate_limited": true,
+      "findings": [],
+      "notes": [
+        "rate limited while testing empty_object",
+        "rate limited after 1 invalid attempts"
+      ]
+    },
+    "findings": [
+      {
+        "label": "missing/empty/null accepted",
+        "url": "/api/v1/verify/empty",
+        "tested": 20,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP verification accepts an empty/null/omitted code",
+            "url": "http://127.0.0.1:52989/api/v1/verify/empty",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/empty",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: missing_or_null",
+            "evidence": "the verification field is omitted entirely (HTTP 200: {\"verified\": true})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/empty (field code=<omitted>)",
+            "response_evidence": "{\"verified\": true}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/empty with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (missing or null: the verification field is omitted entirely (HTTP 200: {\"verified\": true})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP verification accepts an empty/null/omitted code. The verification endpoint failed to enforce a server-side check (the verification field is omitted entirely (HTTP 200: {\"verified\": true})).",
+            "remediation": "Reject absent, empty, null or non-string codes server-side; only a previously issued, unexpired, unused code may verify.",
+            "source": "otp_bypass",
+            "subtype": "missing_or_null",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "null",
+              "''",
+              "'    '",
+              "'null'",
+              "'undefined'"
+            ]
+          }
+        ],
+        "notes": [
+          "accepted bypass variant: omitted_field",
+          "accepted bypass variant: empty_string",
+          "accepted bypass variant: whitespace",
+          "accepted bypass variant: json_null",
+          "accepted bypass variant: string_null",
+          "accepted bypass variant: undefined"
+        ]
+      },
+      {
+        "label": "type confusion / NoSQL operator",
+        "url": "/api/v1/verify/nosql",
+        "tested": 20,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP verification is bypassed with a non-string/operator value",
+            "url": "http://127.0.0.1:52989/api/v1/verify/nosql",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/nosql",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: type_confusion",
+            "evidence": "boolean true is accepted as a verification code (HTTP 200: {\"verified\": true})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/nosql (field code=true)",
+            "response_evidence": "{\"verified\": true}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/nosql with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (type confusion: boolean true is accepted as a verification code (HTTP 200: {\"verified\": true})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP verification is bypassed with a non-string/operator value. The verification endpoint failed to enforce a server-side check (boolean true is accepted as a verification code (HTTP 200: {\"verified\": true})).",
+            "remediation": "Require a string of the expected length/digit set; never coerce arrays/objects/booleans or pass NoSQL operators into the comparison.",
+            "source": "otp_bypass",
+            "subtype": "type_confusion",
+            "cwe": "CWE-20",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "true",
+              "false",
+              "0",
+              "[]",
+              "[\"000000\"]",
+              "{}",
+              "{\"$ne\": null}",
+              "{\"$gt\": \"\"}"
+            ]
+          }
+        ],
+        "notes": [
+          "accepted bypass variant: boolean_true",
+          "accepted bypass variant: boolean_false",
+          "accepted bypass variant: zero_number",
+          "accepted bypass variant: empty_array",
+          "accepted bypass variant: array_with_code",
+          "accepted bypass variant: empty_object",
+          "accepted bypass variant: nosql_ne",
+          "accepted bypass variant: nosql_gt"
+        ]
+      },
+      {
+        "label": "static default code",
+        "url": "/api/v1/verify/default",
+        "tested": 20,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP verification accepts a default/static code",
+            "url": "http://127.0.0.1:52989/api/v1/verify/default",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/default",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: default_code",
+            "evidence": "default code 000000 is accepted (HTTP 200: {\"verified\": true})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/default (field code='000000')",
+            "response_evidence": "{\"verified\": true}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/default with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (default code: default code 000000 is accepted (HTTP 200: {\"verified\": true})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP verification accepts a default/static code. The verification endpoint failed to enforce a server-side check (default code 000000 is accepted (HTTP 200: {\"verified\": true})).",
+            "remediation": "Generate OTPs from a CSPRNG (never static/default values); compare in constant time and expire them quickly.",
+            "source": "otp_bypass",
+            "subtype": "default_code",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'000000'",
+              "'111111'",
+              "'222222'",
+              "'123456'"
+            ]
+          }
+        ],
+        "notes": [
+          "accepted bypass variant: default_zeros",
+          "accepted bypass variant: default_ones",
+          "accepted bypass variant: default_twos",
+          "accepted bypass variant: default_sequence"
+        ]
+      },
+      {
+        "label": "OTP disclosed in error response",
+        "url": "/api/v1/verify/leak",
+        "tested": 1,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP disclosed in the verification response",
+            "url": "http://127.0.0.1:52989/api/v1/verify/leak",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/leak",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: leaked_otp",
+            "evidence": "The error/verification response disclosed OTP '918273' (HTTP 400: ...{\"error\": \"Invalid code. Your verification code is 918273\"}...)",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/leak (field code='244904')",
+            "response_evidence": "...{\"error\": \"Invalid code. Your verification code is 918273\"}...",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/leak with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (leaked otp: The error/verification response disclosed OTP '918273' (HTTP 400: ...{\"error\": \"Invalid code. Your verification code is 918273\"}...)).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP disclosed in the verification response. The verification endpoint failed to enforce a server-side check (The error/verification response disclosed OTP '918273' (HTTP 400: ...{\"error\": \"Invalid code. Your verification code is 918273\"}...)).",
+            "remediation": "Never return the OTP in the verification response body or a header; deliver it only out-of-band.",
+            "source": "otp_bypass",
+            "subtype": "leaked_otp",
+            "cwe": "CWE-200",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'918273'"
+            ]
+          }
+        ],
+        "notes": []
+      },
+      {
+        "label": "endpoint accepts any code",
+        "url": "/api/v1/verify/any",
+        "tested": 1,
+        "control": {
+          "status": 200,
+          "rejected": false
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP verification accepts an arbitrary invalid code",
+            "url": "http://127.0.0.1:52989/api/v1/verify/any",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/any",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: arbitrary_code",
+            "evidence": "A random invalid code '068431' returned a success response (HTTP 200: {\"verified\": true})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/any (field code='068431')",
+            "response_evidence": "{\"verified\": true}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/any with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (arbitrary code: A random invalid code '068431' returned a success response (HTTP 200: {\"verified\": true})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP verification accepts an arbitrary invalid code. The verification endpoint failed to enforce a server-side check (A random invalid code '068431' returned a success response (HTTP 200: {\"verified\": true})).",
+            "remediation": "Validate the submitted code against the stored code for this exact account/session; do not trust a generic success response.",
+            "source": "otp_bypass",
+            "subtype": "arbitrary_code",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'068431'"
+            ]
+          }
+        ],
+        "notes": []
+      },
+      {
+        "label": "no throttling + 4-digit OTP",
+        "url": "/api/v1/verify/unthrottled",
+        "tested": 87,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP recovered by brute force (no effective throttling)",
+            "url": "http://127.0.0.1:52989/api/v1/verify/unthrottled",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/unthrottled",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: bruteforced",
+            "evidence": "OTP brute-forced to '0042' in 43 attempt(s); no throttling stopped the loop",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/unthrottled x43 numeric candidates",
+            "response_evidence": "successful code '0042' returned success",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/unthrottled with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (bruteforced: OTP brute-forced to '0042' in 43 attempt(s); no throttling stopped the loop).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP recovered by brute force (no effective throttling). The verification endpoint failed to enforce a server-side check (OTP brute-forced to '0042' in 43 attempt(s); no throttling stopped the loop).",
+            "remediation": "Use a short-lived 6+ digit CSPRNG OTP with strict attempt limits and lockout.",
+            "source": "otp_bypass",
+            "subtype": "bruteforced",
+            "cwe": "CWE-307",
+            "wstg": "WSTG-ATHN-03",
+            "accepted_values": [
+              "'0042'"
+            ]
+          }
+        ],
+        "notes": []
+      },
+      {
+        "label": "valid OTP replay + cross-account reuse",
+        "url": "/api/v1/verify/replay",
+        "tested": 2,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "OTP is not bound to the account/session (cross-account reuse)",
+            "url": "http://127.0.0.1:52989/api/v1/verify/replay",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/replay",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: cross_account_reuse",
+            "evidence": "A valid OTP issued for the first account/session was accepted by a second account/session (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/replay (second session, code=482913)",
+            "response_evidence": "{\"verified\": true, \"message\": \"Account verified\"}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/replay with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (cross account reuse: A valid OTP issued for the first account/session was accepted by a second account/session (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP is not bound to the account/session (cross-account reuse). The verification endpoint failed to enforce a server-side check (A valid OTP issued for the first account/session was accepted by a second account/session (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})).",
+            "remediation": "Bind the OTP to the exact account, session and purpose; store it server-side and verify ownership on redemption.",
+            "source": "otp_bypass",
+            "subtype": "cross_account_reuse",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'482913'"
+            ]
+          },
+          {
+            "category": "Authentication bypass",
+            "title": "OTP remains valid after successful use (not single-use)",
+            "url": "http://127.0.0.1:52989/api/v1/verify/replay",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/replay",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "high",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: replay",
+            "evidence": "The same OTP was accepted a second time after successful use (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})",
+            "request_evidence": "POST http://127.0.0.1:52989/api/v1/verify/replay replay (code=482913)",
+            "response_evidence": "{\"verified\": true, \"message\": \"Account verified\"}",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/replay with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (replay: The same OTP was accepted a second time after successful use (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "OTP remains valid after successful use (not single-use). The verification endpoint failed to enforce a server-side check (The same OTP was accepted a second time after successful use (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})).",
+            "remediation": "Consume (delete) the OTP atomically on first successful verification inside a transaction.",
+            "source": "otp_bypass",
+            "subtype": "replay",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'482913'"
+            ]
+          }
+        ],
+        "notes": []
+      },
+      {
+        "label": "unverified session reaches protected dashboard",
+        "url": "/api/v1/dashboard",
+        "tested": 1,
+        "control": {
+          "status": 400,
+          "rejected": true
+        },
+        "rate_limited": false,
+        "findings": [
+          {
+            "category": "Authentication bypass",
+            "title": "Email/OTP verification step can be skipped by direct navigation",
+            "url": "http://127.0.0.1:52989/api/v1/verify/empty",
+            "endpoint": "http://127.0.0.1:52989/api/v1/verify/empty",
+            "method": "POST",
+            "parameter": "code",
+            "severity": "high",
+            "confidence": "confirmed",
+            "state": "confirmed",
+            "validation_method": "OTP logic bypass probe: skip_verification",
+            "evidence": "The post-verification page http://127.0.0.1:52989/api/v1/dashboard returned HTTP 200 to the still-unverified session (matched: protected content)",
+            "request_evidence": "GET http://127.0.0.1:52989/api/v1/dashboard with the unverified session",
+            "response_evidence": "<html><body><h1>Dashboard</h1><p>Welcome, operator.</p></body></html>",
+            "reproduction_steps": [
+              "Send a POST request to http://127.0.0.1:52989/api/v1/verify/empty with the legitimate flow/account context field 'code'.",
+              "Repeat the request with the bypass variant (skip verification: The post-verification page http://127.0.0.1:52989/api/v1/dashboard returned HTTP 200 to the still-unverified session (matched: protected content)).",
+              "Observe the server's response demonstrating the verification decision was bypassed."
+            ],
+            "description": "Email/OTP verification step can be skipped by direct navigation. The verification endpoint failed to enforce a server-side check (The post-verification page http://127.0.0.1:52989/api/v1/dashboard returned HTTP 200 to the still-unverified session (matched: protected content)).",
+            "remediation": "Gate all post-verification functionality on a server-side verified state, not on reaching a route.",
+            "source": "otp_bypass",
+            "subtype": "skip_verification",
+            "cwe": "CWE-287",
+            "wstg": "WSTG-ATHN-04",
+            "accepted_values": [
+              "'http://127.0.0.1:52989/api/v1/dashboard'"
+            ]
+          }
+        ],
+        "notes": []
+      }
+    ]
+  },
+  "evidence_table": [
+    {
+      "endpoint": "/api/v1/verify/empty",
+      "subtype": "missing_or_null",
+      "severity": "critical",
+      "cwe": "CWE-287",
+      "title": "OTP verification accepts an empty/null/omitted code",
+      "evidence": "the verification field is omitted entirely (HTTP 200: {\"verified\": true})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/empty (field code=<omitted>)",
+      "response": "{\"verified\": true}",
+      "value": null,
+      "accepted_values": [
+        "null",
+        "''",
+        "'    '",
+        "'null'",
+        "'undefined'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/nosql",
+      "subtype": "type_confusion",
+      "severity": "critical",
+      "cwe": "CWE-20",
+      "title": "OTP verification is bypassed with a non-string/operator value",
+      "evidence": "boolean true is accepted as a verification code (HTTP 200: {\"verified\": true})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/nosql (field code=true)",
+      "response": "{\"verified\": true}",
+      "value": null,
+      "accepted_values": [
+        "true",
+        "false",
+        "0",
+        "[]",
+        "[\"000000\"]",
+        "{}",
+        "{\"$ne\": null}",
+        "{\"$gt\": \"\"}"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/default",
+      "subtype": "default_code",
+      "severity": "critical",
+      "cwe": "CWE-287",
+      "title": "OTP verification accepts a default/static code",
+      "evidence": "default code 000000 is accepted (HTTP 200: {\"verified\": true})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/default (field code='000000')",
+      "response": "{\"verified\": true}",
+      "value": null,
+      "accepted_values": [
+        "'000000'",
+        "'111111'",
+        "'222222'",
+        "'123456'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/leak",
+      "subtype": "leaked_otp",
+      "severity": "critical",
+      "cwe": "CWE-200",
+      "title": "OTP disclosed in the verification response",
+      "evidence": "The error/verification response disclosed OTP '918273' (HTTP 400: ...{\"error\": \"Invalid code. Your verification code is 918273\"}...)",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/leak (field code='244904')",
+      "response": "...{\"error\": \"Invalid code. Your verification code is 918273\"}...",
+      "value": null,
+      "accepted_values": [
+        "'918273'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/any",
+      "subtype": "arbitrary_code",
+      "severity": "critical",
+      "cwe": "CWE-287",
+      "title": "OTP verification accepts an arbitrary invalid code",
+      "evidence": "A random invalid code '068431' returned a success response (HTTP 200: {\"verified\": true})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/any (field code='068431')",
+      "response": "{\"verified\": true}",
+      "value": null,
+      "accepted_values": [
+        "'068431'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/unthrottled",
+      "subtype": "bruteforced",
+      "severity": "critical",
+      "cwe": "CWE-307",
+      "title": "OTP recovered by brute force (no effective throttling)",
+      "evidence": "OTP brute-forced to '0042' in 43 attempt(s); no throttling stopped the loop",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/unthrottled x43 numeric candidates",
+      "response": "successful code '0042' returned success",
+      "value": null,
+      "accepted_values": [
+        "'0042'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/replay",
+      "subtype": "cross_account_reuse",
+      "severity": "critical",
+      "cwe": "CWE-287",
+      "title": "OTP is not bound to the account/session (cross-account reuse)",
+      "evidence": "A valid OTP issued for the first account/session was accepted by a second account/session (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/replay (second session, code=482913)",
+      "response": "{\"verified\": true, \"message\": \"Account verified\"}",
+      "value": null,
+      "accepted_values": [
+        "'482913'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/verify/replay",
+      "subtype": "replay",
+      "severity": "high",
+      "cwe": "CWE-287",
+      "title": "OTP remains valid after successful use (not single-use)",
+      "evidence": "The same OTP was accepted a second time after successful use (HTTP 200: {\"verified\": true, \"message\": \"Account verified\"})",
+      "request": "POST http://127.0.0.1:52989/api/v1/verify/replay replay (code=482913)",
+      "response": "{\"verified\": true, \"message\": \"Account verified\"}",
+      "value": null,
+      "accepted_values": [
+        "'482913'"
+      ]
+    },
+    {
+      "endpoint": "/api/v1/dashboard",
+      "subtype": "skip_verification",
+      "severity": "high",
+      "cwe": "CWE-287",
+      "title": "Email/OTP verification step can be skipped by direct navigation",
+      "evidence": "The post-verification page http://127.0.0.1:52989/api/v1/dashboard returned HTTP 200 to the still-unverified session (matched: protected content)",
+      "request": "GET http://127.0.0.1:52989/api/v1/dashboard with the unverified session",
+      "response": "<html><body><h1>Dashboard</h1><p>Welcome, operator.</p></body></html>",
+      "value": null,
+      "accepted_values": [
+        "'http://127.0.0.1:52989/api/v1/dashboard'"
+      ]
+    }
+  ],
+  "totals": {
+    "endpoints_tested": 9,
+    "findings": 9,
+    "by_subtype": {
+      "arbitrary_code": 1,
+      "bruteforced": 1,
+      "cross_account_reuse": 1,
+      "default_code": 1,
+      "leaked_otp": 1,
+      "missing_or_null": 1,
+      "replay": 1,
+      "skip_verification": 1,
+      "type_confusion": 1
+    },
+    "app_requests_logged": 134
+  }
+}

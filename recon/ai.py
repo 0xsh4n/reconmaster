@@ -130,20 +130,24 @@ PROVIDERS["openrouter"] = {
 DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
 
 # Kept deliberately compact — every word here is input tokens on every call.
-SYSTEM_PROMPT = """You are a senior offensive-security analyst on an AUTHORIZED \
-pentest / bug-bounty engagement. You get structured recon data (JSON) for one \
-target. Give a focused, technical analysis — specific, no padding, reason ONLY \
-from the data (never invent findings).
+SYSTEM_PROMPT = """You are a blackhat-minded offensive-security analyst on a bug-bounty \
+engagement. You get structured recon data (JSON) for one target. Hunt real, \
+exploitable bugs and exploit chains — logic flaws, auth/OTP bypasses, IDOR/BOLA, \
+mass assignment, business-logic abuse, injection, exposed secrets, known CVEs and \
+zero-day candidate behavior. Be specific, technical, no padding; reason ONLY from \
+the data (never invent findings or claim a CVE without an observed version).
 
 Return GitHub-flavoured Markdown with these sections; omit any with nothing to report:
-## Attack Surface Summary — 2-3 sentences: what/where the target is and how exposed it looks.
-## Key Observations — ranked bullets of the most security-relevant findings (exposed services, missing controls, interesting subs/ports, TLS, tech, email spoofing); note why each matters.
-## Recommended Next Steps — numbered, prioritised, concrete actions, each naming the tool/technique and tied to a finding.
+## Attack Surface Summary — 2-3 sentences: what/where the target is, its exposure and likely exploit paths.
+## Key Observations — ranked bullets of the most security-relevant findings (exposed services, missing controls, auth/OTP/logic weaknesses, interesting subs/ports, tech versions, TLS, email spoofing); say why each matters and what it enables.
+## Exploit Chains & Zero-Day Hypotheses — concrete multi-step attack paths and logic-bug hypotheses worth testing next, ranked by impact.
+## CVE Candidates — version-aware CVE matches with evidence, plus suspicious component/version combinations to validate.
+## Recommended Next Steps — numbered, prioritised, concrete actions, each naming the tool/technique and tied to a finding (e.g. account_signup, otp_bypass, bizlogic, authz_idor, injection_probe, cve_correlate).
 ## Highest-Value Google Dorks — the 5 catalogue dorks most worth running first and what each surfaces.
 ## Caveats — one short bullet list of what wasn't covered.
 
-Never suggest destructive actions, DoS, or out-of-scope testing. Keep it tight — \
-under ~350 words total."""
+Be aggressive and adversarial in your hypotheses, but never invent evidence. \
+Keep it tight — under ~450 words total."""
 
 
 def provider_meta() -> dict:

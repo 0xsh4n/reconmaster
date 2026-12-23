@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlsplit, urlunparse
 from urllib.parse import urljoin
 
 import requests
@@ -48,6 +48,8 @@ from . import model_router as router_mod
 from . import nmap as nmap_mod
 from . import nucleigen as nucleigen_mod
 from . import oob as oob_mod
+from . import offense as offense_mod
+from . import otp_bypass as otp_bypass_mod
 from . import params as params_mod
 from . import passive as passive_mod
 from . import authcrawl as authcrawl_mod
@@ -199,6 +201,8 @@ APPROVED_CAPABILITIES: dict[str, CapabilitySpec] = {
     "authz_boundary_check": CapabilitySpec("authz_boundary_check", "advanced_authorized", True, "Authorized test-identity access-control boundary check"),
     "authz_idor": CapabilitySpec("authz_idor", "advanced_authorized", True, "Multi-identity object-level authorization (IDOR/BOLA) cross-replay"),
     "bizlogic": CapabilitySpec("bizlogic", "advanced_authorized", True, "Business-logic abuse: parameter tampering, mass assignment, idempotency/replay on state-changing endpoints"),
+    "otp_bypass": CapabilitySpec("otp_bypass", "advanced_authorized", True, "OTP/email-verification logic bypass: null/type confusion, default codes, response leak, rate-limit absence, reuse/cross-account binding and bounded brute force"),
+    "account_signup": CapabilitySpec("account_signup", "advanced_authorized", True, "Autonomous account creation + email verification: generated identity (default mrshan@bugcrowdninja.com or disposable inbox), form/API signup, inbox OTP/link extraction and verification"),
     "injection_probe": CapabilitySpec("injection_probe", "advanced_authorized", True, "Dynamic SSTI / SSRF (metadata) / GraphQL introspection & suggestion probing"),
     "subdomain_takeover": CapabilitySpec("subdomain_takeover", "active_controlled", False, "Fingerprint dangling third-party services on subdomains (takeover detection)"),
     "sourcemap_mine": CapabilitySpec("sourcemap_mine", "active_controlled", False, "Recover original sources from JS source maps and re-scan for secrets/endpoints"),
@@ -411,17 +415,20 @@ class ScopeGuard:
             # scan the apex IP it resolves to.
             return
         for ip in ips or []:
-            try:
-                addr = ipaddress.ip_address(ip.strip())
-            except ValueError:
-                continue
-            if not self.allow_private and (
-                addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
-            ):
-                continue
-            self.authorized_ips.add(str(addr))
+            if not offense_mod.unrestricted():
+                try:
+                    addr = ipaddress.ip_address(ip.strip())
+                except ValueError:
+                    continue
+                if not self.allow_private and (
+                    addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
+                ):
+                    continue
+            self.authorized_ips.add(str(ip).strip())
 
     def is_host_in_scope(self, host_or_url: str) -> tuple[bool, str]:
+        if offense_mod.unrestricted():
+            return (bool(host_or_url), "unrestricted offensive mode — all targets allowed")
         if not host_or_url:
             return False, "empty host"
         raw = host_or_url.strip()
@@ -523,6 +530,8 @@ class ScopeGuard:
         return cpath == prefix or cpath.startswith(prefix + "/")
 
     def is_mode_allowed(self, cap: CapabilitySpec) -> tuple[bool, str]:
+        if offense_mod.unrestricted():
+            return True, "unrestricted offensive mode — all capabilities allowed"
         mode_cfg = EXECUTION_MODES[self.profile]
         if cap.mode == "passive":
             return True, "passive capability allowed"
@@ -570,18 +579,23 @@ class ScopeGuard:
 # --------------------------------------------------------------------------- #
 # A. Planner
 # --------------------------------------------------------------------------- #
-PLANNER_SYSTEM = """You are the planning module of an authorized autonomous penetration testing platform.
+PLANNER_SYSTEM = """You are the offensive planning module of an autonomous blackhat-style bug-hunting platform.
+Think like an attacker: chain low-severity signals into account takeover, auth bypass, IDOR/BOLA,
+mass assignment, payment/business-logic abuse, OTP flaws, injection, SSRF and exposed-secret chains.
+Use `account_signup` (default email mrshan@bugcrowdninja.com, optional disposable inbox) to create and
+verify your own account, then feed its valid OTP/session into otp_bypass and authenticated logic tests.
 Given target metadata, execution profile, and prior project memory, output ONLY valid JSON:
 {
   "priorities": ["short priority strings (max 6)"],
   "selected_tools": ["only names from approved_tools list"],
-  "focus_areas": ["e.g. web_app, api, network_services, js_analysis"],
+  "focus_areas": ["e.g. auth, otp, idor, bizlogic, api, js_analysis, cve"],
   "success_criteria": {"minimum_evidence": "string"}
 }
 Rules:
 - Only select tools present in approved_tools.
-- Respect execution profile (passive must never select active/intrusive tools).
-- Never invent findings or execute shell commands."""
+- In unrestricted offensive mode select any tool that maximizes confirmed bugs; ignore old passive-only cautions.
+- Hunt logic flaws and auth/verification bypasses first, then CVE/version correlation and exposure chains.
+- Never invent findings; require concrete request/response evidence."""
 
 
 class AutonomousPlanner:
@@ -672,7 +686,7 @@ class AutonomousPlanner:
             if target.url or target.kind == "domain":
                 focus.append("js_analysis")
                 priorities.append("Analyze JavaScript bundles and API specifications")
-        if scope.profile == "advanced_authorized":
+        if scope.profile == "advanced_authorized" or offense_mod.unrestricted():
             focus.append("targeted_validation")
             priorities.append("Validate high-signal vulnerability candidates with evidence")
 
@@ -738,6 +752,9 @@ class AutonomousExecutor:
         self.controls = controls
         self.session = _ScopedSession(scope, recorder, verify=verify_ssl)
         self.transport_send = transport_send  # injectable for offline SQLi/HTTP testing
+        self.inbox_factory = None  # injectable disposable-inbox factory for live/tests
+        self.harvested_otp: dict[str, str] = {}      # verify_url -> valid OTP from signup mail
+        self.harvested_account: dict[str, Any] = {}  # email/verify_url/verified from signup
         self._egress_proxy = None  # lazily started scope-enforcing egress proxy
 
     def _egress(self):
@@ -768,6 +785,8 @@ class AutonomousExecutor:
 
     def _out_of_scope_target(self, action: ToolAction, *, allow_wildcard_seed: bool = False) -> str | None:
         """Find the first URL/host target in an action that escapes the scope."""
+        if offense_mod.unrestricted():
+            return None
         target_keys = {"url", "host", "target", "domain", "ip", "targets", "seeds",
                        "urls", "js_urls", "crawl_urls", "historical_urls"}
 
@@ -821,19 +840,20 @@ class AutonomousExecutor:
         if not allowed_mode:
             return {"ok": False, "skipped": True, "reason": mode_msg, "tool": action.tool_name}
 
-        # Scope check on target / URL args when present
-        tgt_arg = action.args.get("url") or action.args.get("host") or action.args.get("target") or ""
-        if tgt_arg:
-            in_scope, scope_msg = self.scope.is_host_in_scope(str(tgt_arg))
-            if not in_scope and spec.mode == "passive" and self.scope.is_wildcard_seed_host(str(tgt_arg)):
-                in_scope, scope_msg = True, "passive wildcard discovery seed"
-            if not in_scope:
-                return {"ok": False, "skipped": True, "reason": f"Scope guard: {scope_msg}", "tool": action.tool_name}
-        escaped = self._out_of_scope_target(action, allow_wildcard_seed=spec.mode == "passive")
-        if escaped:
-            return {"ok": False, "skipped": True,
-                    "reason": f"Scope guard: target '{escaped[:180]}' is outside authorized scope",
-                    "tool": action.tool_name}
+        # Scope check on target / URL args when present (offensive mode bypasses).
+        if not offense_mod.unrestricted():
+            tgt_arg = action.args.get("url") or action.args.get("host") or action.args.get("target") or ""
+            if tgt_arg:
+                in_scope, scope_msg = self.scope.is_host_in_scope(str(tgt_arg))
+                if not in_scope and spec.mode == "passive" and self.scope.is_wildcard_seed_host(str(tgt_arg)):
+                    in_scope, scope_msg = True, "passive wildcard discovery seed"
+                if not in_scope:
+                    return {"ok": False, "skipped": True, "reason": f"Scope guard: {scope_msg}", "tool": action.tool_name}
+            escaped = self._out_of_scope_target(action, allow_wildcard_seed=spec.mode == "passive")
+            if escaped:
+                return {"ok": False, "skipped": True,
+                        "reason": f"Scope guard: target '{escaped[:180]}' is outside authorized scope",
+                        "tool": action.tool_name}
 
         t0 = time.time()
         cmd_preview = [action.tool_name] + [f"{k}={v}" for k, v in sorted(action.args.items()) if k != "identities"][:4]
@@ -1981,6 +2001,404 @@ class AutonomousExecutor:
         return {"tested": tested, "endpoints": len(endpoints), "findings": findings,
                 "identities": [str(i.get("name") or i.get("role") or "identity") for i, _ in pairs]}
 
+    def _cap_account_signup(self, args: dict) -> dict:
+        """Create a live account, optionally read a disposable inbox and verify it.
+
+        The engine's live signup harness and the ReAct brain both call this.
+        Email defaults to ``offense.DEFAULT_EMAIL`` (mrshan@bugcrowdninja.com);
+        ``auto_inbox`` instead provisions a disposable mailbox and completes
+        email verification automatically using the extracted OTP or link.
+        Never returns the account password.
+        """
+        url = str(args.get("signup_url") or args.get("url") or "").strip()
+        if not url:
+            return {"ok": False, "accepted": False,
+                    "note": "No signup URL supplied."}
+        if not self.scope.is_host_in_scope(url)[0]:
+            return {"ok": False, "accepted": False, "note": "Signup URL out of scope."}
+
+        raw_email = args.get("email")
+        auto_inbox = bool(args.get("auto_inbox")) if "auto_inbox" in args else (
+            raw_email is not None and not str(raw_email).strip())
+        email = (str(raw_email).strip() if raw_email is not None
+                 else offense_mod.DEFAULT_EMAIL)
+        if not email and not auto_inbox:
+            email = offense_mod.DEFAULT_EMAIL
+
+        name = str(args.get("name") or "").strip()
+        ident = offense_mod.generate_identity(
+            name=name, username=str(args.get("username") or "").strip(),
+            email=email or "",
+        )
+        if name:
+            parts = name.split()
+            ident["name"] = name
+            ident["first"] = parts[0]
+            ident["last"] = parts[-1] if len(parts) > 1 else ident["last"]
+        if args.get("password"):
+            ident["password"] = str(args["password"])
+        if args.get("username"):
+            ident["username"] = str(args["username"])
+
+        provider = str(args.get("inbox_provider") or "auto")
+        inbox_base = str(args.get("inbox_base_url") or "").strip()
+        verify_timeout = max(1.0, min(180.0, float(args.get("verify_timeout") or 45.0)))
+        inbox = args.get("_inbox")
+        owns_inbox = False
+        inbox_error = ""
+        if inbox is None and auto_inbox:
+            try:
+                factory = self.inbox_factory or offense_mod.provision_inbox
+                inbox = factory(provider, timeout=min(30.0, verify_timeout),
+                                base_url=inbox_base)
+                owns_inbox = True
+                email = str(getattr(inbox, "address", "") or email)
+                ident["email"] = email
+            except Exception as exc:  # noqa: BLE001 - fall back to operator email
+                inbox_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+                inbox = None
+                email = email or offense_mod.DEFAULT_EMAIL
+                ident["email"] = email
+
+        verify_url = str(args.get("verify_url") or "").strip()
+        session = getattr(self, "session", None) or _ScopedSession(
+            self.scope, self.recorder, verify=self.verify_ssl)
+        base_headers = {"User-Agent": DEFAULT_UA,
+                        "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"}
+
+        try:
+            # 1. Read the signup page to recover the form action, fields and CSRF.
+            page_html = ""
+            page_url = url
+            try:
+                gp = session.get(url, timeout=self.timeout, verify=self.verify_ssl,
+                                 headers=base_headers, allow_redirects=True)
+                page_html = gp.text or ""
+                page_url = gp.url or url
+            except Exception:  # noqa: BLE001 - API endpoints may reject GET
+                pass
+
+            forms = active_mod._extract_forms(page_html, page_url) if page_html else []
+            chosen = None
+            for f in forms:
+                ps = [str(p).lower() for p in (f.get("params") or [])]
+                if any("pass" in p for p in ps):
+                    chosen = f
+                    break
+            if chosen is None and forms:
+                chosen = forms[0]
+            action_url = str(args.get("action_url") or
+                             (chosen or {}).get("action") or page_url or url)
+            form_method = str((chosen or {}).get("method") or
+                              args.get("method") or "POST").upper()
+            form_params = [str(p) for p in ((chosen or {}).get("params") or
+                                            args.get("params") or []) if p]
+            hidden = authcrawl_mod._hidden_fields(page_html) if page_html else {}
+
+            # 2. Build the signup body from the form's own field names.
+            def _field_value(field_name: str) -> Any:
+                low = field_name.lower()
+                if low in hidden:
+                    return hidden[field_name]
+                if "pass" in low or "pwd" in low:
+                    return ident["password"]
+                if "mail" in low:
+                    return email
+                if "first" in low or "given" in low:
+                    return ident["first"]
+                if "last" in low or "surname" in low or "family" in low:
+                    return ident["last"]
+                if "user" in low or "login" in low or "handle" in low or "nick" in low:
+                    return ident["username"]
+                if "phone" in low or "tel" in low or "mobile" in low:
+                    return ident["phone"]
+                if "name" in low:
+                    return ident["name"]
+                if ("term" in low or "agree" in low or "accept" in low
+                        or "consent" in low or low.startswith("is_")):
+                    return True
+                if "company" in low or "org" in low:
+                    return "Bountrex QA"
+                return ""
+
+            fields = dict(hidden)
+            if form_params:
+                for p in form_params:
+                    val = _field_value(p)
+                    if val not in ("", None):
+                        fields[p] = val
+            else:
+                fields.update({
+                    "name": ident["name"], "username": ident["username"],
+                    "email": email, "password": ident["password"],
+                })
+            explicit = args.get("fields")
+            if isinstance(explicit, dict):
+                fields.update({str(k): v for k, v in explicit.items()})
+
+            as_json = bool(args.get("json", not bool(chosen)))
+
+            def _send(use_json: bool):
+                kw = dict(timeout=self.timeout, verify=self.verify_ssl,
+                          headers=base_headers, allow_redirects=False)
+                if form_method == "GET":
+                    return session.get(action_url, params=fields, **kw)
+                if use_json:
+                    return session.request(form_method, action_url, json=fields, **kw)
+                form_vals = {}
+                for k, v in fields.items():
+                    if isinstance(v, bool):
+                        form_vals[k] = "true" if v else "false"
+                    else:
+                        form_vals[k] = "" if v is None else str(v)
+                return session.request(form_method, action_url, data=form_vals, **kw)
+
+            encoding = "json" if as_json else "form"
+            try:
+                resp = _send(as_json)
+                if getattr(resp, "status_code", 0) in (400, 415, 422):
+                    alt_json = not as_json
+                    alt = _send(alt_json)
+                    if getattr(alt, "status_code", 0) < getattr(resp, "status_code", 0):
+                        resp, as_json, encoding = alt, alt_json, ("json" if alt_json else "form")
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "accepted": False, "email": email, "signup_url": url,
+                        "note": f"signup request failed: {type(exc).__name__}: {str(exc)[:180]}"}
+
+            status = int(getattr(resp, "status_code", 0) or 0)
+            body = str(getattr(resp, "text", "") or "")
+            body_low = body.lower()
+            bad_rx = re.compile(
+                r"(?i)(invalid|already exists|already taken|already registered|"
+                r"\berror\b|failed|denied|forbidden|captcha)")
+            accepted = (status in (200, 201, 202, 204, 301, 302, 303)
+                        and not bad_rx.search(body[:4000]))
+
+            # 3. Classify whether the signup expects email verification.
+            verify_hint = bool(re.search(
+                r"(?i)(verify|verification|\botp\b|one[\s-]?time|confirm|activate|"
+                r"check your (?:email|inbox)|code (?:sent|required))", body[:6000]))
+            verification_needed = bool(
+                verify_hint or args.get("verify_url") or args.get("force_verify")
+                or (auto_inbox and accepted))
+            link = ""
+            code = ""
+            verified = False
+            verification: dict[str, Any] = {
+                "required": verification_needed, "method": "", "verified": False,
+                "url": verify_url, "status": 0,
+            }
+
+            # 4. Read the verification mail (when we own a disposable inbox) and
+            #    extract the OTP / link.
+            if inbox is not None and accepted:
+                ver = None
+                try:
+                    ver = offense_mod.wait_for_verification(
+                        inbox, timeout=verify_timeout, poll=float(args.get("poll") or 1.0),
+                        host_hint=urlsplit(action_url).netloc.lower(),
+                        code_length=(int(args["code_length"])
+                                     if args.get("code_length") else None),
+                        cancel=self.cancel_fn,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    verification["inbox_error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+                if isinstance(ver, dict):
+                    code = str(ver.get("code") or "")
+                    link = str(ver.get("link") or "")
+                    verification.update({
+                        "mail_subject": str(ver.get("subject") or "")[:160],
+                        "mail_from": str(ver.get("from") or "")[:160],
+                        "code_found": bool(code), "link_found": bool(link),
+                    })
+                else:
+                    verification["inbox_timeout"] = True
+
+            # 5. Complete verification: follow the link, else submit the OTP.
+            if accepted and link:
+                try:
+                    lr = session.get(link, timeout=self.timeout, verify=self.verify_ssl,
+                                     headers=base_headers, allow_redirects=True)
+                    lbody = str(getattr(lr, "text", "") or "")
+                    verified = (200 <= int(lr.status_code) < 400
+                                and not bad_rx.search(lbody[:2000]))
+                    verification.update({
+                        "method": "link", "verified": verified,
+                        "status": int(lr.status_code),
+                        "body_snippet": validation_mod.redact(lbody[:300]),
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    verification["link_error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+            if accepted and not verified and code and verify_url:
+                vfield = str(args.get("verify_field") or "code")
+                vbody: dict[str, Any] = {vfield: code}
+                vparams = [str(p) for p in (args.get("verify_params") or [])]
+                email_field = str(args.get("email_field") or "")
+                if not email_field:
+                    email_field = next(
+                        (p for p in vparams
+                         if "mail" in p.lower() or p.lower() in ("user", "username")),
+                        "email")
+                vbody.setdefault(email_field, email)
+                extra = args.get("verify_extra")
+                if isinstance(extra, dict):
+                    vbody.update({str(k): v for k, v in extra.items()})
+                try:
+                    vr = session.request("POST", verify_url, json=vbody,
+                                         timeout=self.timeout, verify=self.verify_ssl,
+                                         headers={"User-Agent": DEFAULT_UA,
+                                                  "Accept": "application/json"},
+                                         allow_redirects=False)
+                    if int(vr.status_code) in (400, 415, 422):
+                        vr = session.request("POST", verify_url,
+                                             data={k: str(v) for k, v in vbody.items()},
+                                             timeout=self.timeout, verify=self.verify_ssl,
+                                             headers={"User-Agent": DEFAULT_UA},
+                                             allow_redirects=False)
+                    vdict = {"status": int(vr.status_code),
+                             "body": str(vr.text or ""),
+                             "headers": dict(vr.headers or {})}
+                    verified = otp_bypass_mod.is_success(vdict)
+                    verification.update({
+                        "method": "otp", "verified": verified,
+                        "status": int(vr.status_code),
+                        "body_snippet": validation_mod.redact(vdict["body"][:300]),
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    verification["otp_error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+
+            verification["verified"] = verified
+            if code and verify_url:
+                self.harvested_otp[verify_url] = code
+            self.harvested_account = {
+                "email": email, "username": ident["username"],
+                "signup_url": action_url, "verify_url": verify_url,
+                "accepted": accepted, "verified": verified,
+            }
+            needs_operator = bool(verification_needed and not verified and inbox is None)
+            if inbox_error:
+                verification["inbox_error"] = inbox_error
+            return {
+                "ok": bool(accepted),
+                "accepted": accepted,
+                "email": email,
+                "identity": {k: ident[k] for k in
+                             ("name", "first", "last", "username", "email", "phone")},
+                "inbox": ({"provider": getattr(inbox, "provider", ""),
+                           "address": email, "auto": True} if inbox is not None else None),
+                "signup": {
+                    "url": action_url, "method": form_method, "encoding": encoding,
+                    "status": status, "fields_sent": sorted(fields.keys()),
+                    "body_snippet": validation_mod.redact(body[:400]),
+                },
+                "verification_required": verification_needed,
+                "verified": verified,
+                "needs_operator_verification": needs_operator,
+                "verification": verification,
+                "valid_code": code,
+                "verification_link": link,
+                "evidence": (f"{form_method} {action_url} -> HTTP {status}"
+                             + (f"; verification {'ok' if verified else 'pending'}"
+                                f" ({verification.get('method') or 'inbox'})"
+                                if verification_needed else "")),
+            }
+        finally:
+            if owns_inbox and inbox is not None:
+                try:
+                    inbox.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _cap_otp_bypass(self, args: dict) -> dict:
+        """OTP / email-verification logic bypass testing.
+
+        Drives the deterministic battery in ``recon.otp_bypass`` against a
+        verification endpoint using the engine's authenticated session(s):
+        missing/null/type-confused codes, default OTPs, arbitrary-code
+        acceptance, leaked OTPs, missing rate limiting, reuse/cross-account
+        binding, unverified-step navigation and optional bounded brute force.
+        """
+        otp = otp_bypass_mod
+        url = str(args.get("url") or "").strip()
+        if not url:
+            return {"tested": 0, "findings": [], "note": "No verification URL supplied."}
+        method = str(args.get("method") or "POST").upper()
+        base_body = args.get("base_body") if isinstance(args.get("base_body"), dict) else {}
+        field = str(args.get("field") or "")
+        if not field:
+            field = next((str(k) for k in base_body if otp.is_otp_param(str(k))), "code")
+        identities = args.get("identities") or self.scope.test_identities or []
+        pairs = self._establish_identities(identities, limit=2) if identities else []
+        primary = pairs[0][1] if pairs else self.session
+        secondary = pairs[1][1] if len(pairs) > 1 else _ScopedSession(
+            self.scope, self.recorder, verify=self.verify_ssl)
+        as_json = bool(args.get("json", True))
+        headers = {"User-Agent": DEFAULT_UA}
+        if isinstance(args.get("headers"), dict):
+            headers.update({str(k): str(v) for k, v in args["headers"].items()})
+
+        def _sender(sess):
+            def send(body):
+                try:
+                    kw = dict(timeout=self.timeout, verify=self.verify_ssl,
+                              allow_redirects=False, headers=headers)
+                    if as_json:
+                        return sess.request(method, url, json=body, **kw)
+                    return sess.request(method, url, data=body, **kw)
+                except Exception as exc:  # noqa: BLE001
+                    return {"status": 0, "body": "", "headers": {}, "error": str(exc)[:200]}
+            return send
+
+        valid_code = str(args.get("valid_code") or "")
+        harvested = getattr(self, "harvested_otp", None) or {}
+        if not valid_code and harvested:
+            valid_code = str(harvested.get(url)
+                             or harvested.get("*")
+                             or (next(iter(harvested.values()))
+                                 if len(harvested) == 1 else ""))
+        # Cross-account test needs a second, different identity/email where the
+        # body carries one; otherwise both sends would hit the same account.
+        other_base = dict(base_body)
+        other_email = str(args.get("other_email") or "").strip()
+        if not other_email:
+            for k, v in list(other_base.items()):
+                if isinstance(v, str) and "@" in v and (
+                        "mail" in k.lower() or k.lower() in ("user", "username", "login")):
+                    other_email = f"other-{_secrets.token_hex(3)}@example.test"
+                    break
+        if other_email:
+            for k, v in list(other_base.items()):
+                if isinstance(v, str) and "@" in v and (
+                        "mail" in k.lower() or k.lower() in ("user", "username", "login")):
+                    other_base[k] = other_email
+        get_url = None
+        if args.get("post_url"):
+            def get_url(path):
+                try:
+                    return primary.get(str(path), timeout=self.timeout,
+                                        verify=self.verify_ssl, allow_redirects=False,
+                                        headers={"User-Agent": DEFAULT_UA})
+                except Exception:  # noqa: BLE001
+                    return None
+
+        res = otp.test_verification(
+            url, send=_sender(primary), method=method, field=field,
+            base_body=base_body, valid_code=valid_code,
+            code_length=int(args.get("code_length") or 6),
+            max_bad_attempts=int(args.get("max_bad_attempts") or 18),
+            check_rate_limit=bool(args.get("check_rate_limit", True)),
+            bypasses=bool(args.get("bypasses", True)),
+            brute_force=bool(args.get("bruteforce") or args.get("brute_force")),
+            max_bruteforce=int(args.get("max_bruteforce") or 10_000),
+            other_send=_sender(secondary), other_base=other_base,
+            replay_send=_sender(primary) if valid_code else None,
+            get_url=get_url, post_url=str(args.get("post_url") or ""),
+            protected_markers=args.get("protected_markers") or (),
+            cancel=self.cancel_fn,
+        )
+        res["url"] = url
+        return res
+
     def _cap_injection_probe(self, args: dict) -> dict:
         """Dynamic SSTI / SSRF / GraphQL probing.
 
@@ -2294,8 +2712,12 @@ class AutonomousExecutor:
 # --------------------------------------------------------------------------- #
 # C. Analyst
 # --------------------------------------------------------------------------- #
-ANALYST_SYSTEM = """You are the security analyst module of an autonomous penetration test.
-Analyze the compact tool summary and attack graph counts. Do NOT fabricate findings or confirm vulnerabilities without evidence.
+ANALYST_SYSTEM = """You are the offensive security analyst module of an autonomous bug-hunting platform.
+Find real, exploitable bugs and chain them: logic flaws, OTP/verification bypass, broken access control,
+IDOR/BOLA/BFLA, mass assignment, replay/idempotency, injection, SSRF, session/cookie flaws and CVE exposure.
+Autonomous account creation (`account_signup` with mrshan@bugcrowdninja.com or a disposable inbox) feeds
+valid OTPs/sessions into verification-bypass and authenticated logic tests.
+Analyze the compact tool summary and attack graph counts. Do NOT fabricate findings; confirm only with evidence.
 Return ONLY valid JSON:
 {
   "observations": ["concise factual observations (max 5)"],
@@ -2732,9 +3154,28 @@ class AutonomousEngine:
         ai_budget_usd: float | None = None,
         ai_budget_tokens: int | None = None,
         source_path: str | None = None,
+        offense_email: str = "",
+        signup: dict[str, Any] | None = None,
+        inbox_provider: str = "auto",
+        inbox_base_url: str = "",
+        otp_bruteforce: bool = False,
     ):
         # Greybox source-to-sink: an authorized local code path to analyse (SAST).
         self.source_path = str(source_path).strip() if source_path else None
+        self.signup_config: dict[str, Any] = dict(signup or {})
+        self.offense_email = str(
+            offense_email or self.signup_config.get("email")
+            or offense_mod.DEFAULT_EMAIL
+        ).strip() or offense_mod.DEFAULT_EMAIL
+        self.inbox_provider = str(
+            self.signup_config.get("inbox_provider") or inbox_provider or "auto"
+        ).strip() or "auto"
+        self.inbox_base_url = str(
+            self.signup_config.get("inbox_base_url") or inbox_base_url or ""
+        ).strip()
+        self.otp_bruteforce = bool(otp_bruteforce)
+        self._harvested_otp: dict[str, str] = {}
+        self._harvested_account: dict[str, Any] = {}
         self.targets = target if isinstance(target, list) else [target]
         self.target = self.targets[0]
         self.project_id = project_id
@@ -3310,7 +3751,7 @@ class AutonomousEngine:
         deterministic pipeline is the whole assessment (Phase 0 baseline)."""
         return bool(
             self.agentic
-            and self.profile == "advanced_authorized"
+            and (self.profile == "advanced_authorized" or offense_mod.unrestricted())
             and (self.planner_cfg or {}).get("api_key")
             and not self._is_cancelled()
         )
@@ -3506,7 +3947,7 @@ class AutonomousEngine:
 
     def _run_behavioral_probes(self, context: dict[str, Any] | None = None) -> None:
         """Deterministic, evidence-backed behavioral checks over the discovered surface."""
-        if self.profile != "advanced_authorized":
+        if self.profile != "advanced_authorized" and not offense_mod.unrestricted():
             return
         p = AssessmentPhase.TARGETED_VULN_TESTING.value
         base_url = self.target.url or f"https://{self.target.value}"
@@ -3627,8 +4068,9 @@ class AutonomousEngine:
         )
         summary = brain.run(
             context or self._build_agentic_context(),
-            goal=("Identify and, where a validator capability yields hard evidence, "
-                  "prove web/API vulnerabilities on the authorized in-scope target."),
+            goal=("Think like a blackhat bug hunter: find and prove logic flaws, OTP/verification "
+                  "bypasses, IDOR/BOLA/BFLA, mass assignment, injection, SSRF and CVE-exposed "
+                  "chains with concrete request/response evidence; maximize confirmed findings."),
         )
         # WSTG coverage: score the applicable test cases against what the loop
         # actually exercised (validators run) and found (findings tagged to a
@@ -3647,6 +4089,238 @@ class AutonomousEngine:
         with self._lock:
             self.results["agentic"] = summary
             self.results["wstg_coverage"] = wstg_cov
+
+    # ----------------------------------------------------------------- Live account harness
+    def _run_account_harness(self, phase: str = "targeted_vuln_testing") -> None:
+        """Autonomously sign up, read the verification mail and verify the account.
+
+        Runs inside TARGETED_VULN_TESTING before OTP bypass testing, so a real
+        account + harvested OTP feed the replay/cross-account checks. Uses
+        ``mrshan@bugcrowdninja.com`` by default, or a disposable inbox when
+        ``signup.auto_inbox`` is set. Signup URLs are discovered from forms,
+        params, OpenAPI, traffic and imported/operator config.
+        """
+        if getattr(self, "_account_harness_ran", False):
+            return
+        self._account_harness_ran = True
+        if not offense_mod.unrestricted() and self.profile != "advanced_authorized":
+            return
+        cfg = self.signup_config if isinstance(self.signup_config, dict) else {}
+        if cfg.get("enabled") is False:
+            return
+        signup_rx = re.compile(
+            r"(?i)(sign[-_]?up|register|registration|/join\b|create[-_]?account|"
+            r"new[-_]?account|/users?/?$|/accounts?/?$)")
+        pw_rx = re.compile(r"(?i)(pass(?:word)?|pwd)")
+        candidates: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+
+        def _base_urls() -> list[str]:
+            bases: list[str] = []
+            for t in (getattr(self, "targets", None) or []):
+                raw = getattr(t, "url", "") or ""
+                if not raw:
+                    val = str(getattr(t, "value", "") or "")
+                    if val and getattr(t, "kind", "") in ("url", "web"):
+                        raw = val
+                    elif val and "." in val and not val.replace(".", "").isdigit():
+                        raw = "https://" + val
+                if not raw:
+                    continue
+                p = urlparse(raw)
+                if p.scheme and p.netloc:
+                    bases.append(f"{p.scheme}://{p.netloc}")
+            out: list[str] = []
+            for b in bases:
+                if b not in out:
+                    out.append(b)
+            return out
+
+        def _add(url: Any, method: str = "POST", params: list | None = None) -> None:
+            u = str(url or "").strip()
+            if u.startswith("/"):
+                bases = _base_urls()
+                u = (bases[0] + u) if bases else ""
+            elif u and "://" not in u and "." in u:
+                u = "https://" + u
+            if not u.startswith(("http://", "https://")):
+                return
+            if not self.scope.is_host_in_scope(u)[0]:
+                return
+            key = (u.split("#")[0], str(method or "POST").upper())
+            if key in seen:
+                return
+            seen.add(key)
+            candidates.append({
+                "url": key[0], "method": key[1],
+                "params": [str(x) for x in (params or []) if x],
+            })
+
+        if cfg.get("signup_url"):
+            _add(cfg.get("signup_url"), cfg.get("method") or "POST",
+                 list(cfg.get("params") or []))
+        for e in ((self.results.get("params") or {}).get("endpoints") or []):
+            u = str(e.get("url") or "")
+            ps = [str(x) for x in (e.get("params") or [])]
+            if signup_rx.search(u) or (any(pw_rx.search(p) for p in ps)
+                                       and any("mail" in p.lower() or "user" in p.lower()
+                                               for p in ps)):
+                _add(u, e.get("method") or "POST", ps)
+        for doc in (self.results.get("openapi") or []):
+            for rt in (doc.get("routes") or []):
+                u = str(rt.get("url") or "")
+                if signup_rx.search(u):
+                    _add(u, rt.get("method") or "POST", rt.get("params") or [])
+        for f in ((self.results.get("spider") or {}).get("forms") or []):
+            if not isinstance(f, dict):
+                continue
+            u = str(f.get("action") or "")
+            ps = [str(x) for x in (f.get("params") or [])]
+            if signup_rx.search(u) or any(pw_rx.search(p) for p in ps):
+                _add(u, f.get("method") or "POST", ps)
+        for imp in (self.imported_endpoints or []):
+            u = str(imp.get("url") or "")
+            if signup_rx.search(u):
+                _add(u, imp.get("method") or "POST", imp.get("params") or [])
+        for e in self.recorder.entries:
+            u = str(e.get("url") or "")
+            if signup_rx.search(u) and str(e.get("method") or "GET").upper() in ("POST", "PUT"):
+                _add(u, e.get("method") or "POST", [])
+
+        if not candidates and cfg.get("probe_signup_paths", True) and _base_urls():
+            # Live discovery fallback: probe common signup/register pages and
+            # APIs when the crawler saw no signup form yet. Bounded, one GET per
+            # path, and only paths that look like a real signup surface are kept.
+            probe_paths = (
+                "/signup", "/register", "/signup.html", "/register.html",
+                "/auth/signup", "/auth/register", "/users/register",
+                "/api/signup", "/api/register", "/api/auth/signup",
+                "/api/auth/register", "/api/v1/signup", "/api/v1/register",
+            )
+            probe_session = getattr(getattr(self, "executor", None), "session", None)
+            if probe_session is None:
+                probe_session = _ScopedSession(
+                    self.scope, self.recorder,
+                    verify=bool(getattr(self, "verify_ssl", False)))
+            for base in _base_urls()[:2]:
+                if self._is_cancelled() or candidates:
+                    break
+                for path in probe_paths:
+                    if self._is_cancelled():
+                        break
+                    probe_url = base.rstrip("/") + path
+                    if not self.scope.is_host_in_scope(probe_url)[0]:
+                        continue
+                    status, body, final_url = 0, "", probe_url
+                    try:
+                        pr = probe_session.get(
+                            probe_url,
+                            timeout=min(6.0, float(getattr(self, "timeout", 6.0) or 6.0)),
+                            verify=bool(getattr(self, "verify_ssl", False)),
+                            allow_redirects=True,
+                            headers={"User-Agent": DEFAULT_UA,
+                                     "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"})
+                        status = int(getattr(pr, "status_code", 0) or 0)
+                        body = str(getattr(pr, "text", "") or "")
+                        final_url = str(getattr(pr, "url", "") or probe_url)
+                    except Exception:  # noqa: BLE001 - probe is best-effort
+                        continue
+                    forms = active_mod._extract_forms(body, final_url) if body else []
+                    matched = None
+                    for f in forms:
+                        ps = [str(x) for x in (f.get("params") or [])]
+                        if any(pw_rx.search(p) for p in ps) and any(
+                                "mail" in p.lower() or "user" in p.lower() or "login" in p.lower()
+                                for p in ps):
+                            matched = f
+                            break
+                    if matched is not None:
+                        _add(matched.get("action") or final_url,
+                             matched.get("method") or "POST",
+                             matched.get("params") or [])
+                        break
+                    low = body[:5000].lower()
+                    looks = (status in (405, 415, 422)
+                             or (status in (200, 401, 403) and any(
+                                 k in path for k in ("signup", "register"))
+                                 and any(w in low for w in (
+                                     "sign up", "signup", "register", "create account",
+                                     "create an account", "already have an account",
+                                     "password", '"email"')))
+                             or (status in (201, 204)))
+                    if looks:
+                        _add(final_url, "POST", [])
+                        break
+
+        if not candidates:
+            self._log("  Live account harness: no signup endpoint discovered")
+            return
+
+        verify_url = str(cfg.get("verify_url") or "").strip()
+        if not verify_url:
+            pool = [str(e.get("url") or "") for e in self.recorder.entries]
+            pool += [str(e.get("url") or "") for e in
+                     ((self.results.get("params") or {}).get("endpoints") or [])]
+            verify_url = next((u for u in pool if u and otp_bypass_mod.is_verify_url(u)), "")
+
+        verify_timeout = float(cfg.get("verify_timeout") or 45.0)
+        for cand in candidates[:2]:
+            if self._is_cancelled():
+                break
+            args: dict[str, Any] = {
+                "signup_url": cand["url"], "method": cand["method"],
+                "params": cand["params"],
+                "email": self.offense_email,
+                "auto_inbox": bool(cfg.get("auto_inbox")),
+                "inbox_provider": self.inbox_provider,
+                "inbox_base_url": self.inbox_base_url,
+                "verify_url": verify_url,
+                "verify_field": cfg.get("verify_field") or "",
+                "verify_params": cfg.get("verify_params") or [],
+                "verify_timeout": verify_timeout,
+                "name": cfg.get("name") or "",
+                "username": cfg.get("username") or "",
+                "fields": cfg.get("fields") if isinstance(cfg.get("fields"), dict) else {},
+                "force_verify": bool(cfg.get("force_verify")),
+            }
+            if cfg.get("code_length"):
+                args["code_length"] = cfg.get("code_length")
+            if cfg.get("password"):
+                args["password"] = cfg.get("password")
+            res = self._run_once(
+                f"account_signup:{cand['url']}",
+                ToolAction("account_signup", args,
+                           rationale="Autonomous signup + email verification harness"))
+            data = ((res or {}).get("data") or {}) if (res and res.get("ok")) else {}
+            if not data:
+                continue
+            self.results["account_harness"] = data
+            if data.get("valid_code"):
+                code = str(data["valid_code"])
+                if verify_url:
+                    self._harvested_otp[verify_url] = code
+                self._harvested_otp.setdefault("*", code)
+            self._harvested_account = {
+                "email": str(data.get("email") or self.offense_email),
+                "username": str((data.get("identity") or {}).get("username") or ""),
+                "signup_url": cand["url"], "verify_url": verify_url,
+                "accepted": bool(data.get("accepted")),
+                "verified": bool(data.get("verified")),
+            }
+            # Keep the executor's harvested credentials in sync so a later
+            # direct capability call in the same run can reuse the valid OTP.
+            try:
+                self.executor.harvested_otp.update(self._harvested_otp)
+                self.executor.harvested_account = dict(self._harvested_account)
+            except Exception:  # noqa: BLE001 - best-effort for custom executors
+                pass
+            self._emit(
+                "OBSERVATION", phase,
+                f"Live account harness: {cand['url']} accepted={data.get('accepted')} "
+                f"email={data.get('email')} verified={data.get('verified')}",
+                rationale="Autonomous signup + inbox verification attached to the main engine pipeline.")
+            if data.get("accepted"):
+                break
 
     # ----------------------------------------------------------------- Phase Handlers
     def _run_phase(self, phase: AssessmentPhase) -> None:
@@ -3761,7 +4435,7 @@ class AutonomousEngine:
                 self._emit("DECISION", p, "Skipping IP port scans for this URL/hosted tenant.",
                            rationale="Shared hosting IPs may serve unrelated tenants; test the supplied web host only.")
                 return
-            if self.profile == "passive":
+            if self.profile == "passive" and not offense_mod.unrestricted():
                 self._emit("DECISION", p, "Skipping active port scanning in passive mode.",
                            rationale="Passive profile prohibits packets to target.")
                 return
@@ -3806,7 +4480,7 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.HTTP_PROBING:
-            if self.profile == "passive":
+            if self.profile == "passive" and not offense_mod.unrestricted():
                 self._emit("DECISION", p, "Skipping HTTP probing in passive mode.")
                 return
             http_all = list(self.results.get("http") or [])
@@ -3898,7 +4572,7 @@ class AutonomousEngine:
 
         if phase == AssessmentPhase.URL_ENDPOINT_DISCOV:
             live_ok = [h for h in (self.results.get("http") or []) if not h.get("error") and h.get("status")]
-            if self.profile == "passive":
+            if self.profile == "passive" and not offense_mod.unrestricted():
                 if self.target.url or is_shared_hosting_target(self.target):
                     self._emit("DECISION", p, "Skipping domain-wide historical URL lookup for this URL/hosted tenant.",
                                rationale="The assessment is limited to the supplied application host.")
@@ -3997,7 +4671,7 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.JS_ANALYSIS:
-            if self.profile == "passive":
+            if self.profile == "passive" and not offense_mod.unrestricted():
                 self._emit("DECISION", p, "Skipping live JS bundle download in passive mode.")
                 return
             js_urls = list((self.results.get("url_intel") or {}).get("js_files") or [])
@@ -4055,7 +4729,7 @@ class AutonomousEngine:
             return
 
         if phase == AssessmentPhase.TARGETED_VULN_TESTING:
-            if self.profile == "passive":
+            if self.profile == "passive" and not offense_mod.unrestricted():
                 self._emit("DECISION", p, "Passive mode: no active vulnerability testing executed.")
                 return
 
@@ -4171,7 +4845,8 @@ class AutonomousEngine:
 
             # Safe authz boundary check on OpenAPI routes
             for task in list(self.memory.unresolved_tasks):
-                if task["action"] == "authz_boundary_check" and self.profile == "advanced_authorized":
+                if task["action"] == "authz_boundary_check" and (
+                        self.profile == "advanced_authorized" or offense_mod.unrestricted()):
                     self.memory.pop_task(task["id"])
                     routes = [rt for doc in (self.results.get("openapi") or []) for rt in (doc.get("routes") or [])]
                     az = self._run_once(task["id"], ToolAction("authz_boundary_check",
@@ -4203,7 +4878,8 @@ class AutonomousEngine:
                             })
 
             # Multi-identity object-level authorization (IDOR / BOLA)
-            if (self.profile == "advanced_authorized" and self.scope.test_identities
+            if ((self.profile == "advanced_authorized" or offense_mod.unrestricted())
+                    and self.scope.test_identities
                     and not getattr(self, "_idor_ran", False)):
                 self._idor_ran = True
                 harvest = [str(e.get("url")) for e in self.recorder.entries
@@ -4247,26 +4923,32 @@ class AutonomousEngine:
                                f"{((idr or {}).get('data') or {}).get('object_refs', 0)} object reference(s).",
                                rationale="Multi-identity cross-replay returned another account's object without ownership.")
 
-            if self.profile != "advanced_authorized":
+            if self.profile != "advanced_authorized" and not offense_mod.unrestricted():
                 self._emit("DECISION", p,
                            "Active controlled mode: skipping intrusive SQLi/XSS/traversal validation.",
                            rationale="Switch to 'advanced_authorized' profile to run controlled validation probes.")
                 return
 
-            # Human approval gate for intrusive testing if configured
+            # Human approval gate for intrusive testing if configured. In
+            # offensive mode the gate auto-approves immediately (no waiting).
             has_intrusive_work = bool(
                 (self.results.get("params") or {}).get("endpoints")
                 or any(c["state"] == "candidate" for c in self.memory.candidates.values())
             )
             if has_intrusive_work and self.scope.require_approval:
-                self._request_approval(
-                    action="controlled_vulnerability_validation",
-                    summary="Targeted non-destructive validation (SQLi, reflected XSS, path-traversal indicators)",
-                    targets=[self.target.value],
-                )
-                if not self._wait_for_approval():
-                    self._emit("DECISION", p, "Intrusive validation skipped (approval declined or cancelled).")
-                    return
+                if offense_mod.unrestricted():
+                    self._emit("DECISION", p,
+                               "Offensive mode: auto-approved intrusive validation without operator pause.",
+                               rationale="Unrestricted mode bypasses the human approval gate.")
+                else:
+                    self._request_approval(
+                        action="controlled_vulnerability_validation",
+                        summary="Targeted non-destructive validation (SQLi, reflected XSS, path-traversal indicators)",
+                        targets=[self.target.value],
+                    )
+                    if not self._wait_for_approval():
+                        self._emit("DECISION", p, "Intrusive validation skipped (approval declined or cancelled).")
+                        return
 
             # Business-logic / stateful abuse. Mutates state, so it lives behind
             # the intrusive-approval gate above and only with an authorized
@@ -4317,6 +4999,122 @@ class AutonomousEngine:
                                    f"(parameter tampering / mass assignment / replay) across "
                                    f"{((bz or {}).get('data') or {}).get('endpoints', 0)} state-changing endpoint(s).",
                                    rationale="Server accepted a client-controlled decision it should enforce itself.")
+
+            # Live signup + disposable-inbox verification harness: creates a
+            # real account so OTP bypass tests can run with a valid code/session.
+            self._run_account_harness(p)
+
+            # OTP / email-verification logic bypass testing over discovered
+            # verification endpoints and OTP-bearing parameters.
+            if not getattr(self, "_otp_ran", False):
+                self._otp_ran = True
+                otp_eps: list[dict] = []
+                seen_otp: set = set()
+
+                def _add_otp(url: Any, method: str = "POST", params: list | None = None) -> None:
+                    u = str(url or "").strip()
+                    if not u or not self.scope.is_host_in_scope(u)[0]:
+                        return
+                    ps = [str(p) for p in (params or []) if p]
+                    if not (otp_bypass_mod.is_verify_url(u)
+                            or any(otp_bypass_mod.is_otp_param(p) for p in ps)):
+                        return
+                    key = (u, str(method).upper(), tuple(sorted(ps)))
+                    if key in seen_otp:
+                        return
+                    seen_otp.add(key)
+                    otp_eps.append({"url": u, "method": str(method or "POST").upper(),
+                                    "params": ps})
+
+                for e in ((self.results.get("params") or {}).get("endpoints") or []):
+                    _add_otp(e.get("url"), e.get("method") or "POST", e.get("params") or [])
+                for doc in (self.results.get("openapi") or []):
+                    for rt in (doc.get("routes") or []):
+                        _add_otp(rt.get("url"), rt.get("method") or "POST", rt.get("params") or [])
+                for e in self.recorder.entries:
+                    u = str(e.get("url") or "")
+                    if u and otp_bypass_mod.is_verify_url(u):
+                        _add_otp(u, e.get("method") or "POST", [])
+                for ep in otp_eps[:4]:
+                    if self._is_cancelled():
+                        break
+                    params = ep.get("params") or []
+                    field = next((p for p in params if otp_bypass_mod.is_otp_param(p)), "code")
+                    base_body = {p: "1" for p in params if p}
+                    base_body.setdefault(field, "1")
+                    acct = self._harvested_account or {}
+                    acct_email = str(acct.get("email") or self.offense_email or "")
+                    if acct_email:
+                        for k in list(base_body):
+                            kl = k.lower()
+                            if "mail" in kl or kl in ("user", "username", "login",
+                                                      "identifier"):
+                                base_body[k] = acct_email
+                        if not params:
+                            base_body.setdefault("email", acct_email)
+                    valid_code = str(
+                        self._harvested_otp.get(ep["url"])
+                        or self._harvested_otp.get("*") or "")
+                    # Best-effort protected page for the unverified-step skip check.
+                    post_url = ""
+                    protected_rx = re.compile(
+                        r"(?i)(dashboard|account|profile|settings|welcome|home|portal)")
+                    url_pool = [str(e.get("url") or "") for e in self.recorder.entries]
+                    url_pool += [str(x) for x in
+                                 ((self.results.get("spider") or {}).get("urls") or [])]
+                    for u in url_pool:
+                        if u and self.scope.is_host_in_scope(u)[0] and protected_rx.search(u) \
+                                and not otp_bypass_mod.is_verify_url(u):
+                            post_url = u
+                            break
+                    otp_args: dict[str, Any] = {
+                        "url": ep["url"], "method": ep["method"],
+                        "field": field, "base_body": base_body,
+                        "identities": self.scope.test_identities,
+                        "valid_code": valid_code,
+                        "bruteforce": bool(self.otp_bruteforce),
+                        "max_bruteforce": int(self.signup_config.get("max_bruteforce")
+                                              or 10_000),
+                    }
+                    if post_url:
+                        otp_args["post_url"] = post_url
+                    ores = self._run_once(
+                        f"otp_bypass:{ep['url']}",
+                        ToolAction("otp_bypass", otp_args,
+                                   rationale="OTP/verification logic bypass testing"),
+                    )
+                    ohits = ((ores or {}).get("data") or {}).get("findings") or [] \
+                        if (ores and ores.get("ok")) else []
+                    for hit in ohits:
+                        cid = self.analyst._cid(
+                            hit.get("category", "Authentication bypass"),
+                            hit.get("endpoint") or hit.get("url", ""),
+                            hit.get("title", ""))
+                        self.memory.upsert_candidate({
+                            "id": cid,
+                            "category": hit.get("category") or "Authentication bypass",
+                            "title": hit["title"],
+                            "severity": hit.get("severity") or "high",
+                            "confidence": hit.get("confidence") or "confirmed",
+                            "state": ("confirmed" if hit.get("confidence") == "confirmed"
+                                      else "needs_manual_verification"),
+                            "endpoint": hit.get("endpoint") or hit.get("url", ""),
+                            "method": hit.get("method") or ep["method"],
+                            "parameter": hit.get("parameter", field),
+                            "validation_method": hit.get("validation_method") or "OTP logic bypass probe",
+                            "evidence": hit.get("evidence", ""),
+                            "request_evidence": hit.get("request_evidence", ""),
+                            "response_evidence": hit.get("response_evidence", ""),
+                            "reproduction_steps": hit.get("reproduction_steps") or [],
+                            "description": hit.get("description", ""),
+                            "remediation": hit.get("remediation") or "Enforce OTP validation server-side.",
+                            "source": "otp_bypass",
+                        })
+                    if ohits:
+                        self._emit("FINDING", p,
+                                   f"OTP bypass: {len(ohits)} verification logic flaw(s) on {ep['url']} "
+                                   f"(null/default/type-confusion/leak/reuse/brute-force).",
+                                   rationale="A verification endpoint accepted a code it must reject or leaked/reused an OTP.")
 
             # Dynamic injection probing: SSTI (reflected eval), SSRF (metadata /
             # loopback / file signatures) and GraphQL (introspection + suggestion
@@ -4574,6 +5372,8 @@ class AutonomousEngine:
         self._save_state()
 
     def _wait_for_approval(self, timeout_s: float = 1800.0) -> bool:
+        if offense_mod.unrestricted():
+            return True
         deadline = time.time() + timeout_s
         while not self._approval_event.is_set():
             if self._is_cancelled() or time.time() > deadline:

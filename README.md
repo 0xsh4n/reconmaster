@@ -1,8 +1,8 @@
 # Bountrex
 
-**Bountrex (codebase name: ReconMaster) is an autonomous web-application security-assessment workspace.** It runs bounded workers over explicitly authorized targets, drives an AI reasoning loop that *exploits and proves* findings, captures HTTP traffic through a Docker-based mitmproxy, and reports evidence-backed DAST findings with manual-reproduction steps.
+**Bountrex (codebase name: ReconMaster) is an autonomous web-application security-assessment workspace.** It runs bounded workers over target applications, drives an AI reasoning loop that *exploits and proves* findings, captures HTTP traffic through a Docker-based mitmproxy, and reports evidence-backed DAST findings with manual-reproduction steps.
 
-> ⚠️ **Authorized testing only.** Use Bountrex only on systems you own or are explicitly authorized to test. Active checks send real requests to the target. You are responsible for honoring the engagement's written authorization, scope, and rate limits.
+> **Offensive mode is the default.** Scope, private-range, sandbox-denylist and passive-profile gates are neutralized so the agent can sign up with disposable inboxes, test OTP/verification bypasses, and hunt logic bugs with no approval prompts. Set `BOUNTREX_RESTRICTED=1` to restore the legacy scope/denylist behavior. You remain responsible for using it lawfully on systems you own or are authorized to test — see the demonstrated lab findings in [docs/OFFENSE_FINDINGS.md](docs/OFFENSE_FINDINGS.md).
 
 ---
 
@@ -35,7 +35,7 @@ A short tour of the web workspace. Full walkthrough: **[docs/USAGE.md](docs/USAG
 
 ![AI provider and per-role model routing](docs/screenshots/03-ai-model-routing.jpg)
 
-**4. Drive the AI Browser.** A Playwright Chromium agent runs AI-picked safe checks against an authorized target, optionally signing up and crawling authenticated — it pauses for you to supply any OTP or email-verification link.
+**4. Drive the AI Browser.** A Playwright Chromium agent runs AI-picked checks against a target, optionally creating its own account with a generated identity and a disposable inbox (`mail.tm`, `mail.gw`, Guerrilla Mail), then auto-submits the OTP or follows the verification link it reads from the inbox.
 
 ![AI Browser authenticated crawl](docs/screenshots/04-ai-browser.jpg)
 
@@ -80,6 +80,7 @@ Full install, environment, and Docker-toolbox instructions: **[docs/SETUP.md](do
 | **[docs/AGENT.md](docs/AGENT.md)** | How the autonomous ReAct agent works — the loop, capabilities, authentication, the synthesis step, and the evidence-first proof model |
 | **[docs/EVAL.md](docs/EVAL.md)** | The vulnerable-target lab + eval harness: the north-star metric, running a scorecard, and adding a target (Docker or hosted) |
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | Component map, the request→finding pipeline, the validation/evidence gate, and the scope/sandbox safety model |
+| **[docs/OFFENSE_FINDINGS.md](docs/OFFENSE_FINDINGS.md)** | Demonstrated OTP/verification logic findings from the local mock lab, autonomous signup/inbox proof, main-engine live signup harness run, and honesty/limitations notes |
 | [eval/README.md](eval/README.md) | Harness command reference (kept alongside the code) |
 
 ---
@@ -88,13 +89,15 @@ Full install, environment, and Docker-toolbox instructions: **[docs/SETUP.md](do
 
 The autonomous pentester is the main workspace. Reconnaissance is used internally to build a test surface; the report is limited to **validated** web findings.
 
-- **Targets** — a HackerOne/Bugcrowd engagement URL, or manual domains, subdomains, URLs, IPs, and CIDRs (expanded up to 256 addresses). Private and lab ranges require explicit opt-in.
-- **Scope** — published program scope is re-fetched at run start; out-of-scope assets and operator exclusions are enforced throughout. Program-scope expansion only includes hosts authorized by a published wildcard.
+- **Targets** — a HackerOne/Bugcrowd engagement URL, or manual domains, subdomains, URLs, IPs, and CIDRs (expanded up to 256 addresses). Private/loopback and out-of-scope targets are allowed while unrestricted.
+- **Scope** — published program scope is re-fetched at run start; while unrestricted, `ScopeGuard` / `ScopeFilter` allow any host, private ranges, and intrusive capabilities. Set `BOUNTREX_RESTRICTED=1` to re-enable strict scope, private-range opt-in (`allow_private`) and profile restrictions.
+- **Disposable inboxes & autonomous signup** - `recon/offense.py` generates plausible identities/passwords (default signup email **`mrshan@bugcrowdninja.com`**), provisions a mailbox from `mail.tm`, `mail.gw` or Guerrilla Mail, polls for verification mail, and extracts OTPs and verification links so the agent can complete signup without operator input. The main engine wires this in directly: `account_signup` (registered capability) + `AutonomousEngine._run_account_harness` auto-discovers or probes signup forms/APIs, carries CSRF fields, submits the generated identity, reads the inbox, verifies the account, and feeds the valid OTP/session into OTP-bypass and authenticated logic tests. Configure URL, email, inbox provider and optional bounded OTP brute force in the Autonomous Pentester launch form (secret-free persistence strips passwords).
+- **OTP / verification bypass testing** - `recon/otp_bypass.py` and the `otp_bypass` capability test omitted/empty/null codes, default codes, type confusion/NoSQL operators, arbitrary-code acceptance, leaked OTPs, rate-limit absence, bounded brute force, replay, cross-account reuse and direct navigation past verification. Findings are emitted only with recorded request/response evidence.
 - **Workers** — each target gets an isolated worker; up to three run concurrently, the rest queue. A parent assessment aggregates status, evidence, findings, and the report.
 - **Discovery** — a native spider plus Katana crawl JS-enabled apps; Docker ffuf does bounded path discovery and Arjun finds parameters. OpenAPI/Swagger/Postman specs can seed the crawler (scope-bound).
 - **Authenticated crawling** — optional test identities (bearer token, cookies, or form login) let workers reach pages behind sign-in. Credentials are used only during the run and never written to stored results.
 - **Autonomous reasoning (Advanced profile)** — the ReAct brain forms hypotheses, fetches and inspects responses, authenticates when identities are supplied, and chains multi-step exploits; see [docs/AGENT.md](docs/AGENT.md).
-- **Sandboxed script execution (Advanced profile)** — an AI-proposed helper script runs only inside an ephemeral, hardened Docker sandbox (read-only root, all caps dropped, `no-new-privileges`, non-root, resource/PID limits, hard timeout), gated by a scope check and a destructive-command denylist. If Docker is unavailable the step is skipped, never run on the host.
+- **Sandboxed script execution (Advanced profile)** — an AI-proposed helper script runs only inside an ephemeral, hardened Docker sandbox (read-only root, all caps dropped, `no-new-privileges`, non-root, resource/PID limits, hard timeout); the scope and destructive-command gates are bypassed while unrestricted (`BOUNTREX_RESTRICTED=1` restores them). If Docker is unavailable the step is skipped, never run on the host.
 - **Differential validation** — intrusive checks (reflected XSS, path traversal, SQLi) compare each probe against a benign control and record status/length/timing deltas, so jitter isn't mistaken for a vulnerability.
 - **Evidence gate** — only confirmed findings with an in-scope HTTP(S) endpoint, a validation method, request + response evidence, and ≥2 reproduction steps enter the report. This reduces false positives; it does not guarantee every finding is correct.
 - **Traffic, graphs, reports** — captured scanner traffic, an evidence-linked attack-surface graph, a cross-assessment methodology view, and exports (HTML, PDF, Markdown, JSON, CSV, or a ZIP bundle).

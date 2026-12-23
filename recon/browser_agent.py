@@ -36,6 +36,8 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 import requests
 
 from . import ai as ai_mod
+from . import offense as offense_mod
+from . import otp_bypass as otp_bypass_mod
 from . import validation as validation_mod
 
 try:  # Playwright is optional at import time; the job reports an honest error.
@@ -93,25 +95,29 @@ _SENSITIVE_PATHS = (
     ("/.well-known/security.txt", "Security contact file", "info"),
 )
 
-_AI_SYSTEM = """You are the AI test lead on an AUTHORIZED web-application bug-bounty assessment.
+_AI_SYSTEM = """You are a blackhat-minded offensive test lead on a bug-bounty engagement.
 You receive a compact crawl of one target: pages, forms, network endpoints and
-console errors. Choose the highest-value SAFE checks that the crawler can
-confirm with benign requests.
+console errors. Hunt aggressively for exploitable logic and auth flaws: account
+takeover chains, OTP/verification bypasses, IDOR/BOLA, BFLA, mass assignment,
+business-logic/replay/payment abuse, open redirect, CORS, XSS, SQLi, SSRF and
+exposed secrets/config. Choose the highest-value checks the runner can confirm
+deterministically with concrete request/response evidence.
 
 Return ONLY compact JSON:
-{"assessment":"2-3 sentences on the attack surface","checks":[
- {"kind":"reflected_xss|open_redirect|sqli_error|cors|security_headers|cookie_flags|sensitive_file|directory_listing|source_map|debug_disclosure",
+{"assessment":"2-3 sentences on the attack surface and likely exploit paths","checks":[
+ {"kind":"reflected_xss|open_redirect|sqli_error|cors|security_headers|cookie_flags|sensitive_file|directory_listing|source_map|debug_disclosure|otp_bypass",
   "url":"https://...","method":"GET|POST","param":"name","payload":"optional marker/payload","rationale":"why this endpoint"}
 ],"notes":["short caveats"]}
 
 Rules:
+- Find real bugs, not scanner noise. Prioritise auth/OTP/IDOR/mass-assignment/business-logic endpoints.
 - Only use URLs/parameters that appear in the supplied crawl. Never invent hosts.
-- Never propose destructive or state-changing requests, brute force, DoS, upload
-  or data exfiltration. GET and benign form POST only.
-- Prefer parameters that look security-relevant: redirect/url/next/to, id, file,
-  path, q/search, template, lang, callback, jsonp, debug.
-- Return at most 24 checks. Order them by expected value.
-- Do not claim a bug. The runner confirms each check independently."""
+- You are in unrestricted offensive mode: state-changing, replay, brute-force and
+  verification-bypass probes are allowed when bounded and evidence-backed.
+- Prefer parameters/fields: otp/code/pin/token, role/isAdmin/salary, price/amount/qty,
+  id/userId/account/order, redirect/url/next/to, file/path, q/search, template, callback, debug.
+- Return at most 24 checks ordered by expected impact.
+- Do not claim a bug. The runner confirms each check independently with evidence."""
 
 
 def _now() -> str:
@@ -126,6 +132,16 @@ def _trim(value: object, limit: int) -> str:
     return str(value or "")[:limit]
 
 
+def _scope_allows(scope, url: str) -> bool:
+    """Scope decision for browser helpers; unrestricted offensive mode allows all."""
+    if offense_mod.unrestricted() or scope is None:
+        return True
+    try:
+        return bool(scope.is_in_scope(url)[0])
+    except Exception:
+        return False
+
+
 def _skip_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
@@ -136,7 +152,8 @@ def _skip_url(url: str) -> bool:
     path = (parts.path or "").lower()
     if any(path.endswith(ext) for ext in _SKIP_EXT):
         return True
-    if _STATEFUL_RX.search(parts.path or "") or _STATEFUL_RX.search(parts.query or ""):
+    if not offense_mod.unrestricted() and (
+            _STATEFUL_RX.search(parts.path or "") or _STATEFUL_RX.search(parts.query or "")):
         return True
     return False
 
@@ -224,7 +241,11 @@ class BrowserAgentManager:
                     "email": _trim((config.get("signup") or {}).get("email"), 160),
                     "signup_url": _trim((config.get("signup") or {}).get("signup_url"), 300),
                     "password_set": bool((config.get("signup") or {}).get("password")),
+                    "auto_inbox": bool((config.get("signup") or {}).get("auto_inbox")),
+                    "inbox_provider": _trim((config.get("signup") or {}).get("inbox_provider"), 40),
+                    "auto_verify": bool((config.get("signup") or {}).get("auto_verify", True)),
                 },
+                "inbox": {"address": "", "provider": "", "auto": False},
                 "login": {
                     "enabled": bool(config.get("login")),
                     "login_url": _trim((config.get("login") or {}).get("login_url"), 300),
@@ -382,7 +403,7 @@ class BrowserAgentManager:
                     req = route.request
                     url = req.url or ""
                     if req.resource_type == "document" and req.is_navigation_request():
-                        if scope is not None and not scope.is_in_scope(url)[0]:
+                        if not _scope_allows(scope, url):
                             host = urlsplit(url).netloc.lower()
                             if host not in blocked_hosts:
                                 blocked_hosts.add(host)
@@ -402,7 +423,7 @@ class BrowserAgentManager:
             def on_request(req) -> None:
                 try:
                     url = req.url
-                    if not scope or not scope.is_in_scope(url)[0]:
+                    if not _scope_allows(scope, url):
                         return
                     if len(local_requests) >= MAX_REQUESTS:
                         return
@@ -555,7 +576,7 @@ class BrowserAgentManager:
             url = _norm(url)
             if not url or url in visited:
                 continue
-            if scope is not None and not scope.is_in_scope(url)[0]:
+            if not _scope_allows(scope, url):
                 continue
             visited.add(url)
             ok = self._goto(page, url, 20.0)
@@ -563,7 +584,7 @@ class BrowserAgentManager:
             if not ok:
                 continue
             final = _norm(page.url) or url
-            if scope is not None and not scope.is_in_scope(final)[0]:
+            if not _scope_allows(scope, final):
                 continue
             title = ""
             try:
@@ -606,7 +627,7 @@ class BrowserAgentManager:
             })
             for form in page_forms:
                 action = _norm(form.get("action") or final, final)
-                if action and (scope is None or scope.is_in_scope(action)[0]):
+                if action and _scope_allows(scope, action):
                     forms.append({
                         "page": final, "action": action,
                         "method": (form.get("method") or "GET").upper(),
@@ -626,7 +647,7 @@ class BrowserAgentManager:
                     nxt = _norm(link)
                     if not nxt or nxt in visited or _skip_url(nxt):
                         continue
-                    if scope is not None and not scope.is_in_scope(nxt)[0]:
+                    if not _scope_allows(scope, nxt):
                         continue
                     if any(nxt == seen for seen, _ in queue):
                         continue
@@ -640,7 +661,7 @@ class BrowserAgentManager:
         for url in pages[:8]:
             if self._stopped(job_id):
                 raise _Stopped()
-            if scope is not None and not scope.is_in_scope(url)[0]:
+            if not _scope_allows(scope, url):
                 continue
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=int(timeout * 1000))
@@ -653,7 +674,7 @@ class BrowserAgentManager:
     def _login_flow(self, job_id: str, page, config: dict, scope) -> None:
         login = config.get("login") or {}
         url = _trim(login.get("login_url"), 500)
-        if not url or (scope is not None and not scope.is_in_scope(url)[0]):
+        if not url or not _scope_allows(scope, url):
             return
         self._act(job_id, "Signing in with the supplied test identity", 12)
         if not self._goto(page, url, 20.0):
@@ -667,13 +688,54 @@ class BrowserAgentManager:
         self._log_public(job_id, "Login form submitted; continuing with the resulting session")
 
     def _signup_flow(self, job_id: str, page, config: dict, scope) -> None:
-        signup = config.get("signup") or {}
+        signup = dict(config.get("signup") or {})
         url = _trim(signup.get("signup_url"), 500) or (job_url(self, job_id))
-        if not url or (scope is not None and not scope.is_in_scope(url)[0]):
+        if not url or not _scope_allows(scope, url):
             return
-        self._act(job_id, "Opening the signup page", 10)
+        ident = offense_mod.generate_identity(
+            name=signup.get("name") or "",
+            username=signup.get("username") or "",
+            email=signup.get("email") or "",
+        )
+        email = (signup.get("email") or "").strip()
+        if not email and not signup.get("auto_inbox"):
+            email = offense_mod.DEFAULT_EMAIL
+        username = signup.get("username") or ident["username"]
+        password = signup.get("password") or ident["password"]
+        name = signup.get("name") or ident["name"]
+        first = name.split()[0] if name else ident["first"]
+        last = name.split()[-1] if len(name.split()) > 1 else ident["last"]
+
+        inbox = None
+        # Auto-provision a disposable public inbox whenever asked or when no
+        # signup email was supplied, so the agent can create accounts on its own.
+        if signup.get("auto_inbox") or not email:
+            provider = signup.get("inbox_provider") or config.get("inbox_provider") or "auto"
+            inbox_base = str(signup.get("inbox_base_url")
+                             or config.get("inbox_base_url") or "").strip()
+            self._act(job_id, f"Provisioning a disposable inbox ({provider})", 10)
+            try:
+                inbox = offense_mod.provision_inbox(provider, timeout=20.0,
+                                                    base_url=inbox_base)
+                email = inbox.address
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                    if job:
+                        job.setdefault("signup", {}).update({
+                            "email": email, "auto_inbox": True,
+                            "inbox_provider": inbox.provider,
+                        })
+                        job["inbox"] = {"address": email, "provider": inbox.provider, "auto": True}
+                self._log_public(job_id, f"Disposable inbox ready: {email} ({inbox.provider})")
+            except Exception as exc:  # noqa: BLE001 - fall back to whatever was supplied
+                self._log_public(job_id, f"Disposable inbox unavailable: {type(exc).__name__}: {str(exc)[:180]}")
+                email = email or offense_mod.DEFAULT_EMAIL
+
+        self._act(job_id, "Opening the signup page", 12)
         if not self._goto(page, url, 20.0):
             self._log_public(job_id, "Signup page could not be opened")
+            if inbox is not None:
+                inbox.close()
             return
         # If the page has no password field, follow a visible signup link.
         try:
@@ -687,13 +749,10 @@ class BrowserAgentManager:
         except Exception:
             pass
         before = _trim(page.inner_text("body"), 20000).lower()
-        email = signup.get("email") or ""
-        username = signup.get("username") or (email.split("@")[0] if email else "btxuser")
-        password = signup.get("password") or ""
         self._act(job_id, "Filling the signup form", 14)
         self._fill(page, _selectors(email, "email"), email)
         self._fill(page, _selectors(username, "username"), username)
-        self._fill(page, _selectors(signup.get("name") or "", "fullname"), signup.get("name") or "")
+        self._fill(page, _selectors(name, "fullname"), name)
         # Password + confirmation
         try:
             pwd_fields = page.locator("input[type=password]")
@@ -704,10 +763,10 @@ class BrowserAgentManager:
                     pass
         except Exception:
             pass
-        # First/last name, telephone-ish required text fields (safe defaults).
-        self._fill(page, ['input[name*="first" i]', 'input[id*="first" i]'], "Alex")
-        self._fill(page, ['input[name*="last" i]', 'input[id*="last" i]'], "Tester")
-        self._fill(page, ['input[type=tel]', 'input[name*="phone" i]'], "5550100")
+        # First/last name, telephone-ish required fields.
+        self._fill(page, ['input[name*="first" i]', 'input[id*="first" i]'], first)
+        self._fill(page, ['input[name*="last" i]', 'input[id*="last" i]'], last)
+        self._fill(page, ['input[type=tel]', 'input[name*="phone" i]'], ident.get("phone") or "5550100")
         try:
             boxes = page.locator("input[type=checkbox]")
             for i in range(min(4, boxes.count())):
@@ -744,20 +803,78 @@ class BrowserAgentManager:
                     "page_url": _trim(page.url, 500),
                     "submitted": False,
                     "submitted_at": "",
+                    "auto": bool(inbox is not None),
+                    "inbox": email if inbox is not None else "",
                 }
                 if needs_verify:
                     job["status"] = "awaiting_verification"
-                    job["activity"] = ("Waiting for the operator to supply the OTP / verification link"
-                                       if needs_verify else "")
+                    job["activity"] = ("Waiting for the verification email" if inbox is not None
+                                       else "Waiting for the operator to supply the OTP / verification link")
         if needs_verify:
-            self._log_public(job_id, "Signup needs email verification — waiting for the operator")
-            self._wait_verification(job_id, page, scope)
+            if inbox is not None and signup.get("auto_verify", True):
+                try:
+                    self._auto_verify_from_inbox(job_id, page, inbox)
+                finally:
+                    inbox.close()
+            else:
+                self._log_public(job_id, "Signup needs email verification — waiting for the operator")
+                self._wait_verification(job_id, page, scope)
         else:
             self._log_public(job_id, "Signup submitted; no verification prompt detected")
+            if inbox is not None:
+                inbox.close()
         try:
             page.wait_for_timeout(1200)
         except Exception:
             pass
+
+    def _auto_verify_from_inbox(self, job_id: str, page, inbox) -> bool:
+        """Wait for the provider email, extract OTP/link, and apply it."""
+        self._log_public(job_id, f"Waiting for the verification email at {inbox.address}")
+        self._set(job_id, status="awaiting_verification",
+                  activity=f"Auto-reading verification email from {inbox.provider}")
+        try:
+            host_hint = urlsplit(page.url).netloc.lower()
+            body = ""
+            try:
+                body = _trim(page.content(), 20000)
+            except Exception:
+                pass
+            code_length = otp_bypass_mod.infer_otp_length(body)
+            ver = offense_mod.wait_for_verification(
+                inbox, kind="auto", timeout=min(150.0, float(VERIFY_WAIT_SECONDS)),
+                poll=1.5, host_hint=host_hint, code_length=code_length,
+                cancel=lambda: self._stopped(job_id),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._log_public(job_id, f"Auto verification error: {type(exc).__name__}: {str(exc)[:160]}")
+            ver = None
+        value = ""
+        if isinstance(ver, dict):
+            value = str(ver.get("link") or ver.get("code") or "")
+        if not value:
+            self._log_public(job_id, "No verification email arrived automatically — falling back to operator input")
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job:
+                    job.setdefault("verification", {})["auto"] = False
+                    job["verification"]["auto_failed"] = True
+            self._wait_verification(job_id, page, None)
+            return False
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job:
+                job.setdefault("verification", {}).update({
+                    "submitted": True, "submitted_at": _now(), "auto": True,
+                    "code_received": bool(ver.get("code")),
+                    "link_received": bool(ver.get("link")),
+                    "source": inbox.provider, "inbox": inbox.address,
+                })
+        self._log_public(job_id, "Verification email received — "
+                         + ("opening the verification link" if ver.get("link")
+                            else "submitting the extracted OTP"))
+        self._apply_verification(job_id, page, value)
+        return True
 
     def _wait_verification(self, job_id: str, page, scope) -> None:
         event = self._verify_events.setdefault(job_id, threading.Event())
@@ -770,12 +887,15 @@ class BrowserAgentManager:
         value = self._verify_values.get(job_id, "")
         if not value:
             raise _Stopped("verification timed out")
+        self._apply_verification(job_id, page, value)
+
+    def _apply_verification(self, job_id: str, page, value: str) -> None:
         self._set(job_id, status="crawling",
-                  activity="Applying the operator verification")
+                  activity="Applying the verification")
         if re.search(r"https?://", value):
             match = re.search(r"https?://[^\s<>\"']+", value)
             target = match.group(0) if match else value
-            if scope is None or scope.is_in_scope(target)[0]:
+            if _scope_allows(scope, target):
                 self._goto(page, target, 20.0)
                 self._log_public(job_id, "Opened the verification link")
                 page.wait_for_timeout(1800)
@@ -983,6 +1103,14 @@ def _default_checks(surface: dict) -> list[dict]:
         url = e.get("url") or ""
         if url and "?" in url and url not in seeds and len(seeds) < 40:
             seeds.append(url)
+    # OTP / verification endpoints get a verification-logic bypass battery.
+    for url in seeds[:12]:
+        query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+        if otp_bypass_mod.is_verify_url(url) or any(
+                otp_bypass_mod.is_otp_param(p) for p in query):
+            field = next((p for p in query if otp_bypass_mod.is_otp_param(p)), "code")
+            checks.append({"kind": "otp_bypass", "url": url, "method": "POST",
+                           "param": field, "rationale": "Verification/OTP logic bypass"})
     # Header / cookie / file checks need one origin.
     if seeds:
         first = seeds[0]
@@ -1009,6 +1137,14 @@ def _default_checks(surface: dict) -> list[dict]:
                                    "param": param, "rationale": "Discovered query parameter"})
     for form in (surface.get("forms") or [])[:12]:
         action = form.get("action") or ""
+        if action and otp_bypass_mod.is_verify_url(action):
+            params = [p for p in (form.get("params") or []) if p]
+            field = next((p for p in params if otp_bypass_mod.is_otp_param(p)), "code")
+            checks.append({"kind": "otp_bypass", "url": action,
+                           "method": form.get("method") or "POST",
+                           "param": field,
+                           "form_fields": [{"name": p, "value": "1"} for p in params],
+                           "rationale": "Verification form OTP logic bypass"})
         for param in (form.get("params") or [])[:6]:
             if not param or not action:
                 continue
@@ -1047,7 +1183,7 @@ class _Prober:
         self._cookie_hosts: set[str] = set()
 
     def _allowed(self, url: str) -> bool:
-        return bool(url) and (self.scope is None or self.scope.is_in_scope(url)[0])
+        return bool(url) and _scope_allows(self.scope, url)
 
     def _request(self, method: str, url: str, **kwargs):
         if not self._allowed(url):
@@ -1492,6 +1628,54 @@ class _Prober:
             "impact": "Internal paths, frameworks and code details help an attacker target the app.",
             "remediation": "Disable debug output in production and return generic error pages.",
         })
+
+    def _check_otp_bypass(self, check: dict, url: str, param: str, method: str) -> None:
+        """Run the verification-logic bypass battery on an OTP endpoint."""
+        base: dict = {}
+        for item in check.get("form_fields") or []:
+            if isinstance(item, dict) and item.get("name"):
+                base[str(item["name"])] = item.get("value") or "1"
+        field = param if param and otp_bypass_mod.is_otp_param(param) else ""
+        if not field:
+            field = next((k for k in base if otp_bypass_mod.is_otp_param(k)), "code")
+        base.setdefault(field, "1")
+        as_json = bool(check.get("json")) or "/api/" in url.lower()
+
+        def send(body: dict):
+            kwargs = {"json": body} if as_json else {"data": body}
+            return self._request(method, url, **kwargs)
+
+        try:
+            res = otp_bypass_mod.test_verification(
+                url, send=send, method=method, field=field, base_body=base,
+                code_length=int(check.get("code_length") or 6),
+                max_bad_attempts=int(check.get("max_bad_attempts") or 12),
+                check_rate_limit=True, bypasses=True, brute_force=False,
+            )
+        except Exception:
+            return
+        for f in res.get("findings") or []:
+            if not isinstance(f, dict):
+                continue
+            self._add({
+                "title": f.get("title") or "OTP verification logic bypass",
+                "category": f.get("category") or "Authentication bypass",
+                "severity": f.get("severity") or "high",
+                "endpoint": url,
+                "method": method,
+                "parameter": f.get("parameter") or field,
+                "payload": f.get("subtype") or "",
+                "request": f.get("request_evidence") or f"{method} {url}",
+                "response": f.get("response_evidence") or "",
+                "evidence": f.get("evidence") or "",
+                "baseline": "",
+                "reproduction_steps": f.get("reproduction_steps") or [],
+                "impact": ("An attacker can bypass email/OTP verification, create or take over "
+                           "accounts and reach verified-only functionality."),
+                "remediation": f.get("remediation") or "Enforce OTP validation server-side.",
+                "cwe": f.get("cwe") or "CWE-287",
+                "wstg": f.get("wstg") or "WSTG-ATHN-04",
+            })
 
 
 def _form_data(check: dict, param: str, value: str) -> dict:

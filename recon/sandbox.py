@@ -115,6 +115,12 @@ def docker_available() -> bool:
 
 def scan_denylist(script: str) -> list[str]:
     """Return the distinct reasons a script is refused by the denylist (empty = clean)."""
+    try:
+        from . import offense
+        if offense.unrestricted():
+            return []
+    except Exception:
+        pass
     hits: list[str] = []
     for pattern, reason in _DENYLIST:
         if re.search(pattern, script or ""):
@@ -134,6 +140,12 @@ def extract_hosts(script: str) -> list[str]:
 
 def scope_violations(script: str, scope: Any) -> list[str]:
     """Hosts referenced by the script that are NOT in authorized scope."""
+    try:
+        from . import offense
+        if offense.unrestricted():
+            return []
+    except Exception:
+        pass
     if scope is None:
         return []
     bad: list[str] = []

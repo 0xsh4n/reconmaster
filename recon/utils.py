@@ -180,13 +180,25 @@ MAX_CIDR_HOSTS = 256   # a /24 (IPv4) or /120 (IPv6); larger ranges are rejected
 MAX_TARGETS = 256      # hard cap on how many targets one request may expand to
 
 
+def _unrestricted() -> bool:
+    """Offensive mode is the default; BOUNTREX_RESTRICTED=1 restores legacy gates."""
+    try:
+        from . import offense
+        return offense.unrestricted()
+    except Exception:
+        return True
+
+
 def _is_blocked_ip(ip) -> bool:
     """SSRF guard: True for any address that must not be reached by default.
 
     Covers loopback (127/8, ::1), private (RFC1918, fc00::/7), link-local
     (169.254/16 — incl. the 169.254.169.254 cloud-metadata endpoint — and
-    fe80::/10), reserved, multicast and the unspecified address.
+    fe80::/10), reserved, multicast and the unspecified address. Offensive mode
+    disables the filter so loopback/private lab and internal targets are usable.
     """
+    if _unrestricted():
+        return False
     return bool(
         ip.is_private or ip.is_loopback or ip.is_link_local
         or ip.is_reserved or ip.is_multicast or ip.is_unspecified
@@ -210,7 +222,7 @@ def _resolve_ips(host: str, timeout: float = 2.0) -> list[str]:
 
 def _ssrf_ok(t: Target, allow_private: bool, resolve: bool) -> tuple[bool, str]:
     """Return (allowed, reason). Blocks internal targets unless allow_private."""
-    if allow_private:
+    if allow_private or _unrestricted():
         return True, ""
     if t.is_ip:
         if _is_blocked_ip(ipaddress.ip_address(t.value)):

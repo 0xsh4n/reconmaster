@@ -14,8 +14,14 @@ Nothing in `recon/` imports this package; it is evaluation scaffolding only.
 ## Quick start
 
 ```powershell
-# instant, offline — proves the scoring + gate math (no Docker, no model)
+# instant, offline - proves the scoring + gate math (no Docker, no model)
 python -m eval._selftest
+
+# offensive-mode offline proof: guards, disposable inbox, OTP bypass battery, engine live signup harness
+python -m eval._offense_selftest
+
+# real-HTTP mock lab demo -> docs/offense-demo-results.json + findings report (includes main-engine live signup harness)
+python -m eval._offense_demo
 
 # validate the lab + ground truth without pulling images or running the engine
 python -m eval.harness --dry-run

@@ -1599,6 +1599,10 @@ table.flux td,table.flux th{font-size:11.5px;padding:6px 8px}
 .br-signup-fields{display:flex;flex-direction:column;gap:8px;margin-top:9px}
 .br-signup-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
 .br-signup-fields label .mini{align-self:flex-start;margin-bottom:2px}
+.auto-signup-grid{display:flex;flex-direction:column;gap:8px;margin-top:9px}
+.auto-signup-grid label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
+.auto-signup-grid label.chk{flex-direction:row;align-items:center;gap:7px;color:var(--text-2)}
+.auto-signup-grid label .muted{font-size:10.5px}
 .br-auth{margin-top:12px;font-size:12px}
 .br-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
 .br-live-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
