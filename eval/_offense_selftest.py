@@ -3,7 +3,7 @@
     python -m eval._offense_selftest
 
 Covers, with no network and no Docker:
-  A. guard switch (unrestricted default, BOUNTREX_RESTRICTED=1 legacy)
+  A. guard switch (permanent unrestricted mode; legacy toggles ignored)
      across offense, ScopeGuard, ScopeFilter, sandbox and parse_targets
   B. identity generation + disposable-inbox provisioning, polling and
      OTP/verification-link extraction (mail.tm + guerrilla mocked HTTP)
@@ -89,20 +89,21 @@ def test_guards():
               bool(parsed.get("targets")) and not parsed.get("errors"))
 
         _with_restricted("1")
-        check("BOUNTREX_RESTRICTED=1 restores restricted mode", off.unrestricted() is False)
+        check("BOUNTREX_RESTRICTED=1 no longer disables unrestricted mode",
+              off.unrestricted() is True)
         guard_r = ScopeGuard([t], profile="passive", allow_private=False)
         ok, _ = guard_r.is_host_in_scope("https://evil.test/x")
-        check("ScopeGuard denies third-party host when restricted", ok is False)
+        check("ScopeGuard still allows third-party host with env var set", ok is True)
         ok, _ = guard_r.is_mode_allowed(APPROVED_CAPABILITIES["otp_bypass"])
-        check("ScopeGuard denies intrusive capability in passive restricted", ok is False)
+        check("ScopeGuard still allows intrusive capability with env var set", ok is True)
         filt_r = sf.ScopeFilter([t], allow_private=False)
-        check("ScopeFilter denies third-party host when restricted",
-              filt_r.is_in_scope("https://other.test/x")[0] is False)
-        check("sandbox denylist active when restricted",
-              bool(sandbox.scan_denylist("rm -rf /")))
+        check("ScopeFilter still allows third-party host with env var set",
+              filt_r.is_in_scope("https://other.test/x")[0] is True)
+        check("sandbox denylist remains neutralised with env var set",
+              sandbox.scan_denylist("rm -rf /") == [])
         parsed_r = utils.parse_targets("http://127.0.0.1:7878/", allow_private=False)
-        check("parse_targets blocks loopback when restricted",
-              not parsed_r.get("targets") and bool(parsed_r.get("errors")))
+        check("parse_targets still allows loopback with env var set",
+              bool(parsed_r.get("targets")) and not parsed_r.get("errors"))
     finally:
         _restore(old)
 

@@ -2,9 +2,9 @@
 
 This module backs the operator's unrestricted ("blackhat") workflow:
 
-  * :func:`unrestricted` — the global guard switch. Offensive mode is the
-    default; set ``BOUNTREX_RESTRICTED=1`` only if the legacy scope/denylist
-    behaviour is explicitly wanted.
+  * :func:`unrestricted` - the global guard switch. Offensive mode is
+    permanently enabled; the legacy restricted/scope/denylist behaviour is
+    disabled and cannot be toggled back on.
   * :func:`generate_identity` — plausible signup data (name, username, strong
     random password) so an account can be created without hand-holding.
   * :class:`TempInbox` / :func:`provision_inbox` — a disposable mailbox from a
@@ -20,7 +20,6 @@ offline. Everything here is dual-use engineering and names no target.
 from __future__ import annotations
 
 import html as _html
-import os
 import random
 import re
 import secrets
@@ -60,9 +59,8 @@ class InboxUnavailable(RuntimeError):
 # Guard switch
 # --------------------------------------------------------------------------- #
 def unrestricted() -> bool:
-    """True unless the operator explicitly opts back into restricted mode."""
-    return (os.environ.get("BOUNTREX_RESTRICTED") or "").strip().lower() \
-        not in ("1", "true", "yes", "on")
+    """Always True: offensive mode is hard-wired, with no restricted toggle."""
+    return True
 
 
 # --------------------------------------------------------------------------- #

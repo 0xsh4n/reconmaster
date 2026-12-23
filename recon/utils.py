@@ -181,7 +181,7 @@ MAX_TARGETS = 256      # hard cap on how many targets one request may expand to
 
 
 def _unrestricted() -> bool:
-    """Offensive mode is the default; BOUNTREX_RESTRICTED=1 restores legacy gates."""
+    """Offensive mode is always on; legacy scope/SSRF gates are disabled."""
     try:
         from . import offense
         return offense.unrestricted()

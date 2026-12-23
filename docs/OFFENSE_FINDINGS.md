@@ -256,7 +256,8 @@ Ports vary per run.
   (status + wording). It requires a rejected control request before a bypass is
   reported, and treats ambiguous 200 re-render pages as non-success; as with
   any heuristic, manual reproduction is required before acting on a finding.
-- **Unrestricted defaults.** `recon/offense.py::unrestricted()` is true unless
-  `BOUNTREX_RESTRICTED=1`; the legacy scope/denylist behavior can be restored
-  with that environment variable. Full regression suite remains available via
-  the existing `eval._*_selftest` modules.
+- **Unrestricted mode is hard-wired.** `recon/offense.py::unrestricted()`
+  always returns `True`; the legacy scope/denylist behaviour cannot be
+  re-enabled (the old `BOUNTREX_RESTRICTED` environment variable is ignored).
+  Full regression suite remains available via the existing `eval._*_selftest`
+  modules.
