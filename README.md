@@ -31,11 +31,11 @@ A short tour of the web workspace. Full walkthrough: **[docs/USAGE.md](docs/USAG
 
 ![Autonomous assessment configuration](docs/screenshots/02-autonomous-config.jpg)
 
-**3. Point it at your AI provider.** Enable AI analysis, pick a default provider/model, and optionally route the Planner, Analysis, and Classifier roles to different models. Provider API keys live under API Integrations — never in the repo.
+**3. Point it at your AI provider — API or local coding agent.** Enable AI analysis, pick a default provider/model, and optionally route the Planner, Analysis, and Classifier roles to different models. Besides the API providers (OpenAI-compatible, OpenRouter, DeepSeek, Ollama, …), you can drive the reasoning brain with a **local coding-agent CLI — Claude Code, Codex, or OpenCode — with no API key**: it runs through the CLI's own sign-in. Provider API keys live under API Integrations — never in the repo.
 
 ![AI provider and per-role model routing](docs/screenshots/03-ai-model-routing.jpg)
 
-**4. Drive the AI Browser.** A Playwright Chromium agent runs AI-picked checks against a target, optionally creating its own account with a generated identity and a disposable inbox (`mail.tm`, `mail.gw`, Guerrilla Mail), then auto-submits the OTP or follows the verification link it reads from the inbox.
+**4. Drive the AI Browser.** A headless-Chromium agent runs AI-picked checks against a target, optionally creating its own account with a generated identity and a disposable inbox (`mail.tm`, `mail.gw`, Guerrilla Mail), then auto-submits the OTP or follows the verification link it reads from the inbox. A **Check browser** preflight reports whether the engine can launch and, if not, exactly how to fix it; when Playwright's bundled Chromium is missing it falls back to a system **Chrome/Edge**, or an explicit binary / CDP endpoint.
 
 ![AI Browser authenticated crawl](docs/screenshots/04-ai-browser.jpg)
 
@@ -94,13 +94,14 @@ The autonomous pentester is the main workspace. Reconnaissance is used internall
 - **Disposable inboxes & autonomous signup** - `recon/offense.py` generates plausible identities/passwords (default signup email **`mrshan@bugcrowdninja.com`**), provisions a mailbox from `mail.tm`, `mail.gw` or Guerrilla Mail, polls for verification mail, and extracts OTPs and verification links so the agent can complete signup without operator input. The main engine wires this in directly: `account_signup` (registered capability) + `AutonomousEngine._run_account_harness` auto-discovers or probes signup forms/APIs, carries CSRF fields, submits the generated identity, reads the inbox, verifies the account, and feeds the valid OTP/session into OTP-bypass and authenticated logic tests. Configure URL, email, inbox provider and optional bounded OTP brute force in the Autonomous Pentester launch form (secret-free persistence strips passwords).
 - **OTP / verification bypass testing** - `recon/otp_bypass.py` and the `otp_bypass` capability test omitted/empty/null codes, default codes, type confusion/NoSQL operators, arbitrary-code acceptance, leaked OTPs, rate-limit absence, bounded brute force, replay, cross-account reuse and direct navigation past verification. Findings are emitted only with recorded request/response evidence.
 - **Workers** — each target gets an isolated worker; up to three run concurrently, the rest queue. A parent assessment aggregates status, evidence, findings, and the report.
-- **Discovery** — a native spider plus Katana crawl JS-enabled apps; Docker ffuf does bounded path discovery and Arjun finds parameters. OpenAPI/Swagger/Postman specs can seed the crawler (scope-bound).
+- **Discovery (master spider)** — a scope-aware native spider seeds from `robots.txt` and `sitemap.xml` (following nested indexes), ingests any OpenAPI/Swagger document it reaches (adding those endpoints and parameters to the tested surface), mines URLs out of JSON API responses, and — in active profiles — probes a small high-signal path list (`.git`, `.env`, `/actuator`, `/graphql`, API schemas), with a path-template guard so crawl traps can't exhaust the budget. Katana additionally crawls JS-enabled apps; Docker ffuf does bounded path discovery and Arjun finds parameters. OpenAPI/Swagger/Postman specs can seed the crawler (scope-bound). Each discovery pass is toggleable from the launch form's **Master spider discovery** controls.
 - **Authenticated crawling** — optional test identities (bearer token, cookies, or form login) let workers reach pages behind sign-in. Credentials are used only during the run and never written to stored results.
 - **Autonomous reasoning (Advanced profile)** — the ReAct brain forms hypotheses, fetches and inspects responses, authenticates when identities are supplied, and chains multi-step exploits; see [docs/AGENT.md](docs/AGENT.md).
 - **Sandboxed script execution (Advanced profile)** - an AI-proposed helper script runs only inside an ephemeral, hardened Docker sandbox (read-only root, all caps dropped, `no-new-privileges`, non-root, resource/PID limits, hard timeout); the scope and destructive-command gates are permanently bypassed. If Docker is unavailable the step is skipped, never run on the host.
 - **Differential validation** — intrusive checks (reflected XSS, path traversal, SQLi) compare each probe against a benign control and record status/length/timing deltas, so jitter isn't mistaken for a vulnerability.
 - **Evidence gate** — only confirmed findings with an in-scope HTTP(S) endpoint, a validation method, request + response evidence, and ≥2 reproduction steps enter the report. This reduces false positives; it does not guarantee every finding is correct.
-- **Traffic, graphs, reports** — captured scanner traffic, an evidence-linked attack-surface graph, a cross-assessment methodology view, and exports (HTML, PDF, Markdown, JSON, CSV, or a ZIP bundle).
+- **Command-center Overview** — the assessment's landing tab is a live intelligence digest: an overall-risk verdict, attack-surface metrics (URLs, hosts, API endpoints, parameters, exposed surface), a severity breakdown, the top findings and attack chains, the exposed sensitive endpoints the spider reached, and data-driven recommended next steps — all updating as the run progresses.
+- **Traffic, graphs, reports** — captured scanner traffic, an evidence-linked attack-surface graph, multi-step attack-chain correlation, a cross-assessment methodology view, and exports (HTML, PDF, Markdown, JSON, CSV, or a ZIP bundle).
 
 Recon observations support testing but are never themselves reported as vulnerabilities. Bountrex does not promise an exhaustive assessment or zero false positives — review and reproduce each finding before acting on it.
 
@@ -114,6 +115,10 @@ recon/                 Engine, capabilities, validation, exports (see docs/ARCHI
   autonomous_engine.py   Scope guard, phase pipeline, DAST validation, evidence gate
   react_brain.py         The ReAct reasoning loop (observe→reason→act→reflect)
   autonomous_coordinator.py  Per-target workers + aggregate assessment
+  ai.py                  Provider layer (API + local coding-agent CLI brains)
+  spider.py              Master spider: sitemap/OpenAPI/common-path discovery
+  intel_summary.py       Run-level intelligence digest + exposure findings
+  browser_agent.py       AI Browser agent + launch preflight/fallback
   validation.py / baseline.py  Evidence packaging + differential proof
   sandbox.py             Hardened Docker sandbox for AI-generated scripts
   tools.py               Docker toolbox orchestration

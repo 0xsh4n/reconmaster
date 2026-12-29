@@ -1,46 +1,52 @@
-# ─────────────────────────────────────────────────────────────────────────
-#  Bountrex / ReconMaster — .gitignore
-#  This is a PUBLIC repo. Secrets, keys, certificates and local databases
-#  must never be committed. Source under recon/, eval/, scripts/, static/,
+# =============================================================================
+#  Bountrex / ReconMaster - .gitignore
+#  This is a PUBLIC repo. Secrets, keys, certificates and local databases must
+#  never be committed. Source under recon/, eval/, scripts/, static/,
 #  templates/ and docs/ is tracked; everything generated or local is ignored.
-# ─────────────────────────────────────────────────────────────────────────
+# =============================================================================
 
-# ── Secrets, keys, credentials (NEVER commit) ───────────────────────────────
+# -- Secrets, keys, credentials (NEVER commit) --------------------------------
 .env
 .env.*
 !.env.example
 docker/.env
-# holds the generated encryption key (secret.key) and other local state
+# instance/ holds the generated Flask secret (secret.key) and local runtime state
 instance/
 *.key
 secret.key
+*.token
+credentials.json
 
-# ── TLS / CA certificates dropped in for intercepted builds ──────────────────
-# (corporate proxy / antivirus re-signing). Keep only the folder scaffold.
+# -- TLS / CA certificates dropped in for intercepted builds ------------------
+# (corporate proxy / antivirus re-signing, e.g. a stray kaspersky.crt.cer).
 *.crt
 *.cer
 *.pem
+*.pfx
+*.p12
 docker/certs/*
 !docker/certs/.gitkeep
 !docker/certs/README.md
 
-# ── Local databases & runtime state ─────────────────────────────────────────
+# -- Local databases & runtime state ------------------------------------------
 reconmaster.db
 reconmaster.db-wal
 reconmaster.db-shm
 *.sqlite
 *.sqlite3
+*.db
+*.db-journal
 # generated cross-assessment history
 methodology.json
 output/
 *.log
 
-# ── Eval lab: isolated DB and generated scorecards (keep the source) ─────────
+# -- Eval lab: isolated DB and generated scorecards (keep the source) ---------
 eval/.state/
 eval/scorecards/*.json
 !eval/scorecards/.gitkeep
 
-# ── Python ───────────────────────────────────────────────────────────────────
+# -- Python -------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 *$py.class
@@ -50,14 +56,20 @@ build/
 dist/
 .mypy_cache/
 .ruff_cache/
+.pytype/
 
-# ── Virtual environments ─────────────────────────────────────────────────────
+# -- Virtual environments -----------------------------------------------------
 .venv/
 venv/
 env/
 ENV/
 
-# ── Tests & coverage (local only — not part of the shipped product) ──────────
+# -- Node (front-end tooling, if any) -----------------------------------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# -- Tests & coverage (local only - not part of the shipped product) ----------
 test/
 tests/
 __tests__/
@@ -75,14 +87,19 @@ test-results/
 playwright-report/
 .playwright/
 
-# ── Editor / OS / assistant ──────────────────────────────────────────────────
+# -- Editor / OS / temp -------------------------------------------------------
 .vscode/
 .idea/
 *.swp
+*.swo
 *~
+*.bak
+*.tmp
+*.orig
 .DS_Store
 Thumbs.db
-# AI coding-assistant scaffolding & local state (never part of the product)
+
+# -- AI coding-assistant scaffolding & local state (never part of product) ----
 .claude/
 .opencode/
 .unslop-anything/

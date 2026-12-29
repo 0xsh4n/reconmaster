@@ -112,14 +112,22 @@ function secAppearance() {
 // --------------------------------------------------------------------- AI
 function secAI() {
   const s = SETT.settings, provs = (CFG && CFG.providers) || {};
-  const provOpts = (val, allowInherit) =>
-    (allowInherit ? `<option value="" ${!val ? "selected" : ""}>Inherit default provider</option>` : "") +
-    Object.entries(provs).map(([k, p]) =>
-      `<option value="${k}" ${k === val ? "selected" : ""}>${esc(p.label || k)}</option>`).join("");
+  const opt = (val) => ([k, p]) =>
+    `<option value="${k}" ${k === val ? "selected" : ""}>${esc(p.label || k)}</option>`;
+  const provOpts = (val, allowInherit) => {
+    const entries = Object.entries(provs);
+    const cli = entries.filter(([, p]) => p.transport === "cli");
+    const api = entries.filter(([, p]) => p.transport !== "cli");
+    let out = allowInherit ? `<option value="" ${!val ? "selected" : ""}>Inherit default provider</option>` : "";
+    if (api.length) out += `<optgroup label="API providers (key required)">${api.map(opt(val)).join("")}</optgroup>`;
+    if (cli.length) out += `<optgroup label="Coding-agent CLIs · no API key">${cli.map(opt(val)).join("")}</optgroup>`;
+    return out;
+  };
   pane(`<h2>AI Configuration</h2>
     <label class="chk"><input type="checkbox" id="set-ai-enabled" ${s.ai_enabled ? "checked" : ""}> Enable AI analysis</label>
     <label style="margin-top:12px">Default provider</label>
     <select id="set-ai-provider">${provOpts(s.default_provider, false)}</select>
+    <p class="muted small" style="margin-top:6px">Coding-agent CLIs (Claude Code, Codex, OpenCode) run as the reasoning brain through the local CLI's own sign-in — no API key needed. For Claude Code set the model to <code>sonnet</code>, <code>opus</code> or <code>haiku</code>.</p>
     <label style="margin-top:12px">Default model <span class="muted small">? blank uses the provider default</span></label>
     <input id="set-ai-model" value="${esc(s.default_model || "")}" placeholder="provider default">
     <h3 style="margin-top:18px">Autonomous Agent Model Roles</h3>

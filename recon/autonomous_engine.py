@@ -58,6 +58,7 @@ from . import source_sink as source_sink_mod
 from . import bizlogic as bizlogic_mod
 from . import injection as injection_mod
 from . import chain_planner as chain_planner_mod
+from . import intel_summary as intel_mod
 from . import surface_mining as surface_mining_mod
 from . import waf as waf_mod
 from . import react_brain as react_mod
@@ -741,10 +742,12 @@ class AutonomousExecutor:
         cancel_fn: Callable[[], bool] = lambda: False,
         transport_send: Callable | None = None,
         controls: "OperatorControls | None" = None,
+        spider_options: dict | None = None,
     ):
         self.scope = scope
         self.recorder = recorder
         self.toolrec = toolrec
+        self.spider_options = dict(spider_options or {})
         self.rate_limit = max(1, min(20, int(rate_limit)))
         self.timeout = float(timeout)
         self.verify_ssl = bool(verify_ssl)
@@ -1252,11 +1255,21 @@ class AutonomousExecutor:
         return tools_mod.curl_request(args["url"], timeout=int(self.timeout), through_proxy=True)
 
     def _cap_spider(self, args: dict) -> dict:
-        # In active profiles the master spider also probes a small high-signal
-        # path list (config/API/VCS surface) — opt-out via probe_common=False.
+        # Master-spider discovery options. Precedence: explicit ToolAction args >
+        # operator toggles (self.spider_options, from the launch form) > default
+        # (probe_common is profile-driven; sitemap + API-doc parsing on).
         profile = str(getattr(self.scope, "profile", "active_controlled"))
-        probe_common = bool(args.get("probe_common",
-                                     profile in ("active_controlled", "advanced_authorized")))
+        opts = self.spider_options or {}
+
+        def _flag(key, default):
+            if key in args and args[key] is not None:
+                return bool(args[key])
+            if opts.get(key) is not None:
+                return bool(opts[key])
+            return default
+
+        probe_common = _flag("probe_common", profile in ("active_controlled", "advanced_authorized"))
+        max_per_template = int(args.get("max_per_template") or opts.get("max_per_template") or 3)
         report = spider_mod.run(
             args["seeds"], scope=self.scope, session=self.session,
             max_pages=int(args.get("max_pages") or 80),
@@ -1266,10 +1279,10 @@ class AutonomousExecutor:
             respect_robots=bool(args.get("respect_robots", True)),
             skip_stateful=bool(args.get("skip_stateful", True)),
             cancel=self.cancel_fn,
-            discover_sitemap=bool(args.get("discover_sitemap", True)),
+            discover_sitemap=_flag("discover_sitemap", True),
             probe_common=probe_common,
-            parse_api_docs=bool(args.get("parse_api_docs", True)),
-            max_per_template=int(args.get("max_per_template") or 3),
+            parse_api_docs=_flag("parse_api_docs", True),
+            max_per_template=max(1, max_per_template),
             extra_paths=args.get("extra_paths") or None,
         )
         self._augment_with_auth_crawl(report, args)
@@ -3200,7 +3213,11 @@ class AutonomousEngine:
         inbox_provider: str = "auto",
         inbox_base_url: str = "",
         otp_bruteforce: bool = False,
+        spider_options: dict[str, Any] | None = None,
     ):
+        # Operator master-spider discovery toggles (sitemap / common-path probe /
+        # API-doc parsing / per-template cap); empty = engine/profile defaults.
+        self.spider_options: dict[str, Any] = dict(spider_options or {})
         # Greybox source-to-sink: an authorized local code path to analyse (SAST).
         self.source_path = str(source_path).strip() if source_path else None
         self.signup_config: dict[str, Any] = dict(signup or {})
@@ -3343,6 +3360,7 @@ class AutonomousEngine:
             rate_limit=self.rate_limit, timeout=self.timeout,
             verify_ssl=self.verify_ssl, cancel_fn=self._is_cancelled,
             transport_send=transport_send, controls=self.controls,
+            spider_options=self.spider_options,
         )
         self.analyst = AutonomousAnalyst(self.analysis_cfg, verify_tls=ai_verify_tls)
         # Phase 1 — the ReAct reasoning brain drives targeted testing when a model
@@ -3603,6 +3621,12 @@ class AutonomousEngine:
             res["subagents"] = self._subagent_rows()
             live_usage = self._ai_usage_live()
             res["ai_usage"] = live_usage
+            # Live run-level intelligence digest (cheap, pure) so the Overview
+            # command-center panel updates every poll, not only at finalize.
+            try:
+                res["intel_summary"] = intel_mod.build_summary(res)
+            except Exception:  # never let the summary break a status poll
+                res["intel_summary"] = res.get("intel_summary") or {}
             return {
                 "scan_id": self.scan_id,
                 "assessment_id": self.assessment_id,
@@ -4672,6 +4696,18 @@ class AutonomousEngine:
                            f"{len(sp['data'].get('urls') or [])} URL(s), "
                            f"{len(sp['data'].get('js_files') or [])} JS file(s).",
                            evidence_ref="spider")
+                # Fold the spider's "interesting" surface (exposed .git/.env/
+                # actuator/Swagger/GraphQL …) into reported candidates so real
+                # exposure is scored and reported, not just logged.
+                exposures = intel_mod.exposure_findings(self.results)
+                for hit in exposures:
+                    self._upsert_surface_candidate(hit, default_cat="Information disclosure")
+                if exposures:
+                    reachable = sum(1 for h in exposures if h.get("confidence") == "confirmed")
+                    self._emit("OBSERVATION", p,
+                               f"Spider surfaced {len(exposures)} exposed/sensitive endpoint(s); "
+                               f"{reachable} directly reachable.",
+                               evidence_ref="spider")
             if tools_mod.container_running():
                 kat = self._run_once(f"katana:{base_u}",
                                      ToolAction("katana", {"url": base_u},
@@ -5392,6 +5428,14 @@ class AutonomousEngine:
             self.results["params"] = self.results.get("params") or params_mod.inventory(self.results)
             self.results["inventory"] = inventory_mod.summary(self.results)
             self.results["checklist"] = checklist_mod.coverage(self.results)
+            self.results["intel_summary"] = intel_mod.build_summary(self.results)
+            isum = self.results["intel_summary"]
+            self._emit("ANALYSIS", p,
+                       f"Intelligence summary: overall risk {isum['overall_risk']}; "
+                       f"{isum['surface']['urls']} URL(s), {isum['surface']['api_endpoints']} API endpoint(s), "
+                       f"{isum['surface']['interesting']} exposed surface hit(s); "
+                       f"{isum['findings_total']} finding(s), {isum['attack_chains_total']} attack chain(s). "
+                       f"Next: {('; '.join(isum['next_steps'][:2])) or 'no further automated steps queued'}.")
             self._emit("RESULT", p, "Assessment deliverables prepared (HTML, PDF, JSON, CSV, Markdown).")
             return
 

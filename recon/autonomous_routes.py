@@ -463,6 +463,20 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
             require_approval = bool(appsettings.get_setting("autonomous_approval_required", True))
         rate_limit = max(1, min(20, int(data.get("rate_limit") or appsettings.get_setting("default_rate") or 2)))
         timeout = max(2.0, min(60.0, float(data.get("timeout") or appsettings.get_setting("default_timeout") or 8.0)))
+        # Operator master-spider discovery toggles (optional). Only keys the
+        # operator actually set are forwarded; absent keys keep the engine
+        # default (profile-driven for probe_common).
+        spider_opts: dict[str, Any] = {}
+        _so = data.get("spider_options")
+        if isinstance(_so, dict):
+            for _k in ("discover_sitemap", "probe_common", "parse_api_docs"):
+                if _so.get(_k) is not None:
+                    spider_opts[_k] = bool(_so.get(_k))
+            if _so.get("max_per_template") is not None:
+                try:
+                    spider_opts["max_per_template"] = max(1, min(20, int(_so.get("max_per_template"))))
+                except (TypeError, ValueError):
+                    pass
 
         with lock:
             cur_eng = state.get("engine")
@@ -513,6 +527,7 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "inbox_provider": inbox_provider,
                     "inbox_base_url": inbox_base_url,
                     "otp_bruteforce": otp_bruteforce,
+                    "spider_options": spider_opts,
                     **ai_cfg,
                 },
             )
@@ -539,6 +554,7 @@ def register_autonomous_routes(app, lock: threading.RLock, state: dict[str, Any]
                     "inbox_provider": inbox_provider,
                     "inbox_base_url": inbox_base_url,
                     "otp_bruteforce": otp_bruteforce,
+                    "spider_options": spider_opts,
                 },
                 ai_request=_ai_request_subset(data),
                 control_seeds={"disabled_caps": disabled_caps, "skip_phases": skip_phases},

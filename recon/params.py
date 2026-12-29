@@ -57,6 +57,23 @@ def inventory(results: dict) -> dict:
         if "?" in ep:
             add(ep, "GET", _query_params(ep), "js")
 
+    # 4. Master-spider discoveries: forms it found, OpenAPI/Swagger endpoints
+    #    (methods + declared params), and any crawled URL carrying a query.
+    sp = results.get("spider", {}) or {}
+    for f in sp.get("forms", []) or []:
+        add(f.get("action", ""), f.get("method", "GET"), f.get("params", []), "spider-form")
+    for ep in sp.get("api_endpoints", []) or []:
+        url = ep.get("url", "") if isinstance(ep, dict) else ""
+        if not url:
+            continue
+        methods = ep.get("methods") or ["GET"]
+        params = list(ep.get("params") or []) + _query_params(url)
+        for m in methods:
+            add(url, str(m).upper(), params, "openapi")
+    for u in sp.get("urls", []) or []:
+        if isinstance(u, str) and "?" in u:
+            add(u, "GET", _query_params(u), "spider-url")
+
     endpoints.sort(key=lambda e: (-len(e["params"]), e["url"]))
     return {
         "endpoints": endpoints,

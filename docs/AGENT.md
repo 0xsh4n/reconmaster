@@ -45,3 +45,5 @@ Whatever the brain produces still passes the engine's report gate (`_is_reportab
 ## Model routing
 
 DeepSeek (`deepseek-chat`) is the default brain — reliable strict-JSON. OpenRouter exposes 300+ models (including free `:free` variants) for cheaper mechanical steps or stronger planning. The provider/model/key are resolved from engine options or the app's stored settings; for eval runs they come via `RECON_EVAL_AI_PROVIDER` / `_MODEL` / `_KEY` or the app settings (see [EVAL.md](EVAL.md)).
+
+**Local coding-agent brains (no API key).** Besides the HTTP API providers, the brain can be a local coding-agent CLI — **Claude Code** (`claude_code`, models `sonnet`/`opus`/`haiku`), **Codex** (`codex`), or **OpenCode** (`opencode`). These use a `transport: "cli"` provider that shells out to the installed CLI and reasons through its own sign-in, so no API key is configured. The CLI is invoked as a pure reasoning engine (a guard prefix tells it to take no actions of its own); the model string is passed through, and the command can be overridden with `RECONMASTER_<PROVIDER>_CMD`. Routing, the evidence gate and everything downstream are identical to the API path.

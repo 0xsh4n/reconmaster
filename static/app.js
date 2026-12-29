@@ -266,7 +266,11 @@ function renderSidebarSubagents(items, counts) {
       if (typeof selectAutoSubtab === "function") {
         if (location.hash !== "#new" && !location.hash.startsWith("#scan")) go("#new");
         showTab("autonomous");
-        setTimeout(() => selectAutoSubtab("subagents"), 30);
+        setTimeout(() => {
+          selectAutoSubtab("overview");
+          const sub = document.querySelector("#auto-subagents");
+          if (sub) sub.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 30);
       }
     };
     li.addEventListener("click", open);
@@ -827,14 +831,13 @@ let METHODOLOGY_CACHE = null;
 function stopAutoPoll() { if (AUTO_POLL) { clearInterval(AUTO_POLL); AUTO_POLL = null; } }
 
 const AUTO_SUBTABS = [
-  ["run", "Run"], ["control", "Control"], ["findings", "Findings"], ["subagents", "Subagents"],
-  ["traffic", "Traffic"], ["intel", "Intel"], ["logs", "Logs"], ["reports", "Reports"],
+  ["overview", "Overview"], ["run", "Run"], ["findings", "Findings"],
+  ["traffic", "Traffic"], ["intel", "Intel"], ["control", "Control"], ["logs", "Logs"],
 ];
-let AUTO_SUBTAB = "run";
+let AUTO_SUBTAB = "overview";
 function autoSubtabsMarkup() {
   return `<nav class="auto-subtabs" id="auto-subtabs" role="tablist" aria-label="Assessment sections">${AUTO_SUBTABS.map(([key, label]) => {
     const badge = key === "findings" ? `<span class="badge" id="autotab-findings"></span>`
-      : key === "subagents" ? `<span class="badge" id="autotab-subagents"></span>`
       : key === "logs" ? `<span class="badge" id="autotab-logs"></span>` : "";
     return `<button type="button" role="tab" data-subtab="${key}" aria-selected="${key === AUTO_SUBTAB ? "true" : "false"}">${label}${badge}</button>`;
   }).join("")}</nav>`;
@@ -964,6 +967,14 @@ function scopeFormMarkup() {
           <div class="auto-import-actions"><button class="btn ghost small" id="auto-spec-parse" type="button">Parse spec</button><button class="btn ghost small hidden" id="auto-spec-clear" type="button">Clear</button></div>
           <div id="auto-spec-result" class="auto-spec-result muted small"></div>
         </details>
+        <details class="auto-ident auto-discovery-opts" open>
+          <summary class="auto-ident-summary">Master spider discovery <span class="muted">(optional)</span></summary>
+          <p class="auto-ident-help">The crawler runs an aggressive, scope-aware discovery pass on every in-scope web target and feeds everything it finds to the vulnerability engines (results show live on the <b>Overview</b> tab). Tune what it does:</p>
+          <label class="chk"><input id="auto-spider-sitemap" type="checkbox" checked> Seed from <code>robots.txt</code> and <code>sitemap.xml</code> (follow nested indexes)</label>
+          <label class="chk"><input id="auto-spider-probe" type="checkbox" checked> Probe high-signal paths (<code>.git</code>, <code>.env</code>, <code>/actuator</code>, <code>/graphql</code>, API schemas)</label>
+          <label class="chk"><input id="auto-spider-apidocs" type="checkbox" checked> Ingest discovered OpenAPI/Swagger docs into the tested surface</label>
+          <label class="auto-spider-cap-row">Representative URLs per crawl-trap template <input id="auto-spider-cap" type="number" min="1" max="20" value="3"></label>
+        </details>
         <details class="auto-ident auto-prerun">
           <summary class="auto-ident-summary">Skip tools or phases <span class="muted">(optional, before launch)</span></summary>
           <p class="auto-ident-help">Turn off anything you don't want this run to do &mdash; e.g. subdomain enumeration. You can also skip tools and phases live from the Control tab once it is running.</p>
@@ -977,13 +988,34 @@ function scopeFormMarkup() {
         <div id="auto-scope-rules" class="auto-scope-rules hidden"></div>
       </section>`;
 }
+function overviewMarkup() {
+  return `<section class="card ov-hero">
+      <div class="ov-risk risk-unknown" id="ov-risk">
+        <span class="ov-risk-dot" aria-hidden="true"></span>
+        <div class="ov-risk-main"><div class="ov-risk-label">Overall risk</div><div class="ov-risk-val" id="ov-risk-val">—</div></div>
+        <div class="ov-risk-sub muted small" id="ov-risk-sub">The command-center digest builds as the assessment discovers surface and confirms findings.</div>
+      </div>
+      <div class="ov-tiles" id="ov-tiles"><div class="muted small">Attack-surface metrics appear once the crawl starts.</div></div>
+    </section>
+    <div class="auto-grid ov-grid">
+      <section class="card"><div class="auto-traffic-head"><h3>Top findings <span class="muted small" id="ov-find-meta"></span></h3></div><div id="ov-findings"><div class="muted small">No confirmed findings yet.</div></div></section>
+      <section class="card"><div class="auto-traffic-head"><h3>Attack chains <span class="muted small" id="ov-chain-meta"></span></h3></div><div id="ov-chains"><div class="muted small">Multi-step kill chains appear as findings correlate.</div></div></section>
+    </div>
+    <section class="card ov-exp-card"><div class="auto-traffic-head"><div><h3>Exposed surface</h3><div class="muted small">Sensitive endpoints the spider reached — <code>.git</code>, <code>.env</code>, actuator, API schemas, GraphQL.</div></div><span class="muted small" id="ov-exp-count"></span></div>
+      <div id="ov-exposures"><div class="muted small">No exposed or sensitive endpoints found yet.</div></div></section>
+    <section class="card ov-next-card"><div class="auto-traffic-head"><div><h3>Recommended next steps</h3><div class="muted small">Data-driven suggestions for the highest-value follow-up on this target.</div></div></div>
+      <div id="ov-next"><div class="muted small">Recommendations appear as the run discovers surface and findings.</div></div></section>
+    ${subagentsPanelMarkup()}
+    ${reportsMarkup()}`;
+}
 function autoShellMarkup(stored) {
   return `<div class="auto-shell" id="auto-shell">
       <header class="auto-min-head"><div><h2>${stored ? `Assessment #${esc(CUR.scan_id)}` : "Autonomous assessment"}</h2><div class="muted small">${stored ? esc((CUR.results || {}).target || "") + " · stored result" : esc(projName(PROJECT))}</div></div>
         <div style="display:flex;gap:8px;align-items:center"><span id="auto-state-pill" class="auto-state">${stored ? esc((CUR.status || "done").toUpperCase()) : "IDLE"}</span>${stored ? '<button class="btn ghost small" id="auto-new" type="button">New assessment</button>' : ""}</div></header>
       ${autoSubtabsMarkup()}
       <div class="auto-subpanels">
-        <section class="auto-subpanel" data-auto-panel="run">
+        <section class="auto-subpanel" data-auto-panel="overview">${overviewMarkup()}</section>
+        <section class="auto-subpanel hidden" data-auto-panel="run">
           ${stored ? "" : scopeFormMarkup()}
           <section class="card auto-target-card"><h3>Target workers</h3><div id="auto-target-status" class="muted small">Review targets to see the work queue.</div></section>
           <div class="auto-grid auto-run-grid">
@@ -995,14 +1027,12 @@ function autoShellMarkup(stored) {
         </section>
         <section class="auto-subpanel hidden" data-auto-panel="control">${controlMarkup()}</section>
         <section class="auto-subpanel hidden" data-auto-panel="findings"><section class="card auto-findings-card"><h3>Findings <span class="muted small" id="auto-f-count"></span></h3><div id="auto-findings"><div class="muted small">No findings yet.</div></div></section></section>
-        <section class="auto-subpanel hidden" data-auto-panel="subagents">${subagentsPanelMarkup()}</section>
         <section class="auto-subpanel hidden" data-auto-panel="traffic">
           <section class="card auto-traffic-card"><div class="auto-traffic-head"><h3>HTTP traffic</h3><span id="auto-proxy-status" class="muted small">Proxy starts with the assessment.</span></div><div id="auto-traffic" class="auto-traffic muted small">No captured requests yet.</div></section>
           <section class="card auto-authcrawl-card"><div class="auto-traffic-head"><div><h3>Authenticated crawl</h3><div id="auto-ac-meta" class="muted small">Pages and URLs reached behind login.</div></div></div><div id="auto-authcrawl" class="auto-authcrawl"><div class="muted small">Add testing identities in the scope form to crawl behind login.</div></div></section>
         </section>
         <section class="auto-subpanel hidden" data-auto-panel="intel">${intelMarkup()}</section>
         <section class="auto-subpanel hidden" data-auto-panel="logs">${logsMarkup()}</section>
-        <section class="auto-subpanel hidden" data-auto-panel="reports">${reportsMarkup()}</section>
       </div>
     </div>`;
 }
@@ -1492,6 +1522,14 @@ async function startAutonomous() {
   const preSkip = $$('#auto-prerun-ctl input[data-phase]:checked').map((c) => c.dataset.phase);
   if (preDisabled.length) body.disabled_capabilities = preDisabled;
   if (preSkip.length) body.skip_phases = preSkip;
+  if ($("#auto-spider-sitemap")) {
+    body.spider_options = {
+      discover_sitemap: $("#auto-spider-sitemap").checked,
+      probe_common: $("#auto-spider-probe").checked,
+      parse_api_docs: $("#auto-spider-apidocs").checked,
+      max_per_template: parseInt($("#auto-spider-cap").value, 10) || 3,
+    };
+  }
   const r = await fetch("/api/autonomous/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) { $("#auto-msg").textContent = j.error || "Could not start assessment."; return; }
@@ -1869,7 +1907,6 @@ function renderAutonomous(st) {
     el.hidden = !value;
   };
   setBadge("#autotab-findings", cands.length);
-  setBadge("#autotab-subagents", subagents.length ? `${subActive}/${subagents.length}` : "");
   setBadge("#autotab-logs", logs.length);
   if (Array.isArray(st.subagents)) {
     const counts = { queued: 0, running: 0, done: 0, error: 0 };
@@ -1897,6 +1934,70 @@ function renderAutonomous(st) {
       if (canExport) location.href = `/api/scans/${st.scan_id}/${button.dataset.export}`;
     };
   });
+
+  renderOverview(st);
+}
+
+// Command-center Overview: the live run-level intelligence digest.
+const OV_SEVS = ["critical", "high", "medium", "low", "info"];
+function renderOverview(st) {
+  if (!$("#ov-risk")) return;
+  const r = (st.results || {}).intel_summary || {};
+  const risk = String(r.overall_risk || "unknown");
+  const box = $("#ov-risk");
+  box.className = "ov-risk risk-" + risk;
+  if ($("#ov-risk-val")) $("#ov-risk-val").textContent = risk === "unknown" ? "—" : risk.toUpperCase();
+  if ($("#ov-risk-sub")) {
+    $("#ov-risk-sub").textContent = (r.findings_total || r.attack_chains_total)
+      ? `${r.findings_total || 0} finding(s) · ${r.attack_chains_total || 0} attack chain(s)`
+      : "The digest builds as the assessment discovers surface and confirms findings.";
+  }
+  const surf = r.surface || {};
+  const sc = r.severity_counts || {};
+  const tiles = [
+    ["URLs", surf.urls], ["Hosts", surf.hosts], ["API endpoints", surf.api_endpoints],
+    ["Parameters", surf.params], ["Forms", surf.forms], ["JS files", surf.js_files],
+  ];
+  const te = $("#ov-tiles");
+  if (te) {
+    const hasAny = tiles.some(([, v]) => v) || (r.surface && Object.keys(r.surface).length);
+    te.innerHTML = hasAny
+      ? tiles.map(([l, v]) => `<div class="ov-tile"><div class="ov-tile-v">${Number(v || 0).toLocaleString()}</div><div class="ov-tile-l">${l}</div></div>`).join("")
+        + `<div class="ov-tile ov-tile-exp"><div class="ov-tile-v">${Number(surf.interesting || 0).toLocaleString()}</div><div class="ov-tile-l">Exposed</div></div>`
+        + `<div class="ov-tile ov-sev-tile"><div class="ov-sev-row">${OV_SEVS.map((s) => `<span class="ov-sev s-${s}" title="${s}">${sc[s] || 0}</span>`).join("")}</div><div class="ov-tile-l">Findings by severity</div></div>`
+      : '<div class="muted small">Attack-surface metrics appear once the crawl starts.</div>';
+  }
+  const tf = $("#ov-findings");
+  if (tf) {
+    const items = r.top_findings || [];
+    tf.innerHTML = items.length
+      ? items.map((f) => `<div class="ov-row">${sevChip(f.severity || "info")}<b>${esc(f.title || "")}</b><span class="muted small ov-ep">${esc(f.endpoint || "")}</span></div>`).join("")
+      : '<div class="muted small">No confirmed findings yet.</div>';
+  }
+  if ($("#ov-find-meta")) $("#ov-find-meta").textContent = r.findings_total ? `(${r.findings_total})` : "";
+  const tc = $("#ov-chains");
+  if (tc) {
+    const items = r.top_chains || [];
+    tc.innerHTML = items.length
+      ? items.map((c) => `<div class="ov-row">${sevChip(c.severity || "info")}<b>${esc(c.name || "")}</b><span class="tag">${esc(c.confidence || "")}</span>${c.length ? `<span class="muted small">${c.length} steps</span>` : ""}</div>`).join("")
+      : '<div class="muted small">Multi-step kill chains appear as findings correlate.</div>';
+  }
+  if ($("#ov-chain-meta")) $("#ov-chain-meta").textContent = r.attack_chains_total ? `(${r.attack_chains_total})` : "";
+  const ex = $("#ov-exposures");
+  const exs = r.exposures || [];
+  if (ex) {
+    ex.innerHTML = exs.length
+      ? exs.map((e) => `<div class="ov-row ov-exp"><span class="ov-exp-status">${esc(String(e.status || "—"))}</span><code>${esc(e.url || "")}</code><span class="muted small">${esc(e.why || "")}</span></div>`).join("")
+      : '<div class="muted small">No exposed or sensitive endpoints found yet.</div>';
+  }
+  if ($("#ov-exp-count")) $("#ov-exp-count").textContent = exs.length ? `${exs.length} hit(s)` : "";
+  const nx = $("#ov-next");
+  const ns = r.next_steps || [];
+  if (nx) {
+    nx.innerHTML = ns.length
+      ? `<ol class="ov-next-list">${ns.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`
+      : '<div class="muted small">Recommendations appear as the run discovers surface and findings.</div>';
+  }
 }
 
 function renderAttackGraph(graph) {
@@ -1986,8 +2087,9 @@ function browserShellMarkup() {
             <label>Cookie header<input id="br-cookie" type="text" placeholder="SESSION=abc; csrftoken=…" autocomplete="off"></label>
           </div>
         </details>
-        <div class="br-actions"><button class="btn primary" id="br-start" type="button">Start AI browser assessment</button><button class="btn stop small" id="br-stop" type="button" disabled>Stop</button><button class="btn ghost small" id="br-settings" type="button">AI settings</button></div>
-        <div id="br-msg" class="muted small" role="status">Playwright Chromium is installed. Unrestricted offensive mode: signup, OTP/verification, logic/replay/IDOR and injection probes run automatically. Findings are only reported after a differential probe confirms them.</div>
+        <div class="br-actions"><button class="btn primary" id="br-start" type="button">Start AI browser assessment</button><button class="btn stop small" id="br-stop" type="button" disabled>Stop</button><button class="btn ghost small" id="br-preflight" type="button">Check browser</button><button class="btn ghost small" id="br-settings" type="button">AI settings</button></div>
+        <div id="br-preflight-status" class="br-preflight" role="status"><span class="br-pf-dot" aria-hidden="true"></span><span id="br-preflight-text">Checking the browser engine…</span></div>
+        <div id="br-msg" class="muted small" role="status">Unrestricted offensive mode: signup, OTP/verification, logic/replay/IDOR and injection probes run automatically. Findings are only reported after a differential probe confirms them.</div>
       </section>
 
       <section class="card br-live-card">
@@ -2019,6 +2121,7 @@ async function loadBrowserTab() {
     $("#br-verify-send").onclick = submitBrowserVerification;
     $("#br-verify-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitBrowserVerification(); });
     $("#br-settings").onclick = () => { if (typeof openSettings === "function") openSettings("ai"); };
+    $("#br-preflight").onclick = () => preflightBrowser(true);
     $("#br-genpass").onclick = () => { $("#br-password").value = randomBrowserPassword(); };
     $("#br-signup").onchange = () => {
       document.querySelectorAll(".br-signup-fields").forEach((f) => f.classList.toggle("muted", !$("#br-signup").checked));
@@ -2037,10 +2140,35 @@ async function loadBrowserTab() {
       copyText(JSON.stringify(job.findings || [], null, 2), "Findings JSON copied.");
     };
     if (!$("#br-password").value) $("#br-password").value = randomBrowserPassword();
+    preflightBrowser(false);
   }
   await pollBrowserOnce();
   stopBrowserPoll();
   BROWSER_POLL = setInterval(pollBrowserOnce, 1600);
+}
+// Browser engine preflight — tells the operator the truth about whether a
+// browser can launch, and exactly how to fix it if not (fixes the old
+// hardcoded "Chromium is installed" lie).
+async function preflightBrowser(manual) {
+  const box = $("#br-preflight-status"), txt = $("#br-preflight-text");
+  if (!box || !txt) return;
+  box.className = "br-preflight is-checking";
+  txt.textContent = "Checking the browser engine…";
+  try {
+    const r = await fetch("/api/browser/preflight");
+    const j = await r.json();
+    if (j.ok) {
+      box.className = "br-preflight is-ok";
+      txt.textContent = `Browser ready — ${j.how || "launched"}.`;
+    } else {
+      box.className = "br-preflight is-bad";
+      txt.textContent = j.hint || "No browser could be launched.";
+    }
+  } catch {
+    box.className = "br-preflight is-bad";
+    txt.textContent = "Could not reach the preflight endpoint.";
+  }
+  if (manual) toast($("#br-preflight-status").classList.contains("is-ok") ? "Browser engine is ready." : "Browser engine needs attention.");
 }
 async function pollBrowserOnce() {
   let st;
