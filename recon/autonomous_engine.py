@@ -1594,6 +1594,7 @@ class AutonomousExecutor:
                     ufield = str(ident.get("username_field")
                                  or ("email" if ident.get("email") else "username"))
                     pfield = str(ident.get("password_field") or "password")
+                    self._json_register_if_opted(jsess, ident, ufield, pfield)
                     lr = jsess.post(
                         login_url,
                         json={ufield: str(username), pfield: str(password)},
@@ -1697,6 +1698,35 @@ class AutonomousExecutor:
                 "identities": [str(i.get("name") or i.get("role") or "identity")
                                for i, _ in auth_pairs]}
 
+    def _json_register_if_opted(self, jsess, ident: dict, ufield: str, pfield: str) -> None:
+        """Best-effort JSON self-registration before a JSON login, when the
+        identity opts in via ``register`` / ``register_url``. Creates the account
+        so the following JSON login succeeds on a target with no seeded user.
+        Posts to ``register_url`` (else ``login_url``). Never raises."""
+        reg_url = str(ident.get("register_url") or "")
+        login_url = str(ident.get("login_url") or "")
+        if not (ident.get("register") or reg_url):
+            return
+        target = reg_url or login_url
+        username = ident.get("username") or ident.get("email")
+        password = ident.get("password")
+        if not (target and username and password is not None
+                and self.scope.is_host_in_scope(target)[0]):
+            return
+        body = {ufield: str(username), pfield: str(password)}
+        if ident.get("email"):
+            body[str(ident.get("email_field") or "email")] = str(ident["email"])
+        if ident.get("confirm_password_field"):
+            body[str(ident["confirm_password_field"])] = str(password)
+        if isinstance(ident.get("extra_register_fields"), dict):
+            body.update({str(k): str(v) for k, v in ident["extra_register_fields"].items()})
+        try:
+            jsess.post(target, json=body, timeout=self.timeout, verify=self.verify_ssl,
+                       allow_redirects=False,
+                       headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"})
+        except Exception:  # noqa: BLE001 — the login step verifies the result
+            pass
+
     def _establish_identities(self, identities: list | None, *, limit: int = 3) -> list:
         """Return [(identity, authenticated_session), ...] for up to ``limit``
         authorized test identities, reusing authcrawl with a JSON-login fallback."""
@@ -1726,6 +1756,7 @@ class AutonomousExecutor:
                     ufield = str(ident.get("username_field")
                                  or ("email" if ident.get("email") else "username"))
                     pfield = str(ident.get("password_field") or "password")
+                    self._json_register_if_opted(jsess, ident, ufield, pfield)
                     lr = jsess.post(login_url, json={ufield: str(username), pfield: str(password)},
                                     timeout=self.timeout, verify=self.verify_ssl,
                                     headers={"User-Agent": DEFAULT_UA, "Accept": "application/json"},

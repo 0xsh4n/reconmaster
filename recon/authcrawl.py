@@ -44,14 +44,20 @@ except Exception:  # pragma: no cover
 from . import spider as spider_mod
 from . import validation as validation_mod
 
-__all__ = ["run", "apply_identity", "form_login", "verify_authenticated", "establish"]
+__all__ = ["run", "apply_identity", "form_login", "register",
+           "verify_authenticated", "establish"]
 
 MAX_IDENTITIES = 3
 DEFAULT_MAX_PAGES = 60
 DEFAULT_MAX_DEPTH = 3
 
 _HIDDEN_RX = re.compile(r"<input\b[^>]*\btype\s*=\s*[\"']?hidden[\"']?[^>]*>", re.I)
+_INPUT_RX = re.compile(r"<input\b[^>]*>", re.I)
 _FORM_ACTION_RX = re.compile(r"<form\b[^>]*\baction\s*=\s*[\"']?([^\"'\s>]+)", re.I)
+# Common self-service signup paths, tried (in scope) when only a login_url is known.
+_REGISTER_PATHS = ("/register", "/signup", "/sign-up", "/users/new",
+                   "/account/register", "/auth/register", "/api/register",
+                   "/api/signup", "/api/auth/register")
 
 
 def _attr(tag: str, name: str) -> str:
@@ -187,6 +193,140 @@ def form_login(session: Any, identity: dict, *, scope: Any = None,
     }
 
 
+def _form_inputs(html: str) -> list[dict[str, str]]:
+    """Return ``[{name, type}]`` for every named ``<input>`` in ``html``."""
+    out: list[dict[str, str]] = []
+    for tag in _INPUT_RX.findall(html or ""):
+        name = _attr(tag, "name")
+        if name:
+            out.append({"name": name, "type": (_attr(tag, "type") or "text").lower()})
+    return out
+
+
+def _pick_input(inputs: list[dict[str, str]], keywords: tuple[str, ...]) -> str:
+    """First input whose name contains any keyword (case-insensitive)."""
+    for inp in inputs:
+        name = inp.get("name", "")
+        low = name.lower()
+        if any(k in low for k in keywords):
+            return name
+    return ""
+
+
+def _register_candidates(login_url: str) -> list[str]:
+    """Derive likely signup URLs from a login_url's origin."""
+    if not login_url:
+        return []
+    try:
+        s = urlsplit(login_url)
+        if not (s.scheme and s.netloc):
+            return []
+        origin = f"{s.scheme}://{s.netloc}"
+    except Exception:
+        return []
+    return [origin + p for p in _REGISTER_PATHS]
+
+
+def register(session: Any, identity: dict, *, scope: Any = None,
+             timeout: float = 8.0, verify: bool = False) -> dict:
+    """Best-effort CSRF-aware self-registration (account signup) for one identity.
+
+    Runs only when the identity opts in with ``register: true`` or a
+    ``register_url`` — creating a local account on the in-scope target so
+    authenticated testing can proceed without pre-provisioned credentials.
+    Needs a ``username`` (or ``email``) plus a ``password``. Optional overrides:
+    ``register_url``, ``register_action``, ``username_field``, ``email_field``,
+    ``password_field``, ``confirm_password_field``, ``extra_register_fields``.
+    Confirm-password and hidden CSRF fields are filled from the signup page when
+    present. The password is never echoed in the returned evidence. Mutates only
+    the given session (a successful signup that auto-logs-in leaves its cookie).
+    """
+    if not (identity.get("register") or identity.get("register_url")):
+        return {"attempted": False}
+    username = identity.get("username") or identity.get("email")
+    email = identity.get("email")
+    password = identity.get("password")
+    if not (username and password is not None):
+        return {"attempted": True, "ok": False, "method": "register",
+                "note": "register needs a username/email and password"}
+
+    reg_url = identity.get("register_url")
+    candidates = [reg_url] if reg_url else _register_candidates(identity.get("login_url") or "")
+    candidates = [u for u in candidates if u and _scope_ok(scope, u)]
+    if not candidates:
+        return {"attempted": True, "ok": False, "method": "register",
+                "note": "no in-scope register_url (set register_url or an in-scope login_url)"}
+
+    last: dict[str, Any] = {"attempted": True, "ok": False, "method": "register",
+                            "note": "no signup form reached"}
+    for url in candidates:
+        hidden: dict[str, str] = {}
+        inputs: list[dict[str, str]] = []
+        action = identity.get("register_action") or url
+        try:
+            r = session.get(url, timeout=timeout, verify=verify)
+        except Exception as exc:
+            last = {"attempted": True, "ok": False, "method": "register",
+                    "note": f"signup page fetch failed: {type(exc).__name__}"}
+            continue
+        html = r.text or ""
+        if r.status_code >= 400:
+            last = {"attempted": True, "ok": False, "method": "register",
+                    "status": r.status_code, "note": f"signup page HTTP {r.status_code}"}
+            continue
+        hidden = _hidden_fields(html)
+        inputs = _form_inputs(html)
+        if not identity.get("register_action"):
+            m = _FORM_ACTION_RX.search(html)
+            if m:
+                action = urljoin(r.url, m.group(1))
+        if not _scope_ok(scope, action):
+            action = url
+
+        data: dict[str, str] = dict(hidden)
+        ufield = (identity.get("username_field")
+                  or _pick_input(inputs, ("username", "user", "login")) or "username")
+        data[str(ufield)] = str(username)
+        if email:
+            efield = identity.get("email_field") or _pick_input(inputs, ("email", "mail"))
+            if efield:
+                data[str(efield)] = str(email)
+        # Fill the password field plus any confirm-password field on the form.
+        pw_targets: list[str] = []
+        if identity.get("password_field"):
+            pw_targets.append(str(identity["password_field"]))
+            if identity.get("confirm_password_field"):
+                pw_targets.append(str(identity["confirm_password_field"]))
+        else:
+            pw_inputs = [i["name"] for i in inputs if i["type"] == "password"]
+            pw_targets = pw_inputs or ["password"]
+        for name in pw_targets:
+            data[str(name)] = str(password)
+        extra = identity.get("extra_register_fields") or identity.get("register_fields")
+        if isinstance(extra, dict):
+            data.update({str(k): str(v) for k, v in extra.items()})
+
+        try:
+            resp = session.post(action, data=data, timeout=timeout, verify=verify,
+                                allow_redirects=True)
+        except Exception as exc:
+            last = {"attempted": True, "ok": False, "method": "register",
+                    "note": f"signup POST failed: {type(exc).__name__}"}
+            continue
+        body = (resp.text or "")[:4000]
+        failure = identity.get("register_failure")
+        ok = resp.status_code < 400 and not (failure and failure in body)
+        result = {
+            "attempted": True, "ok": bool(ok), "method": "register",
+            "status": resp.status_code, "url": action, "created": bool(ok),
+            "evidence": validation_mod.redact(f"POST {action} -> HTTP {resp.status_code}"),
+        }
+        if ok:
+            return result
+        last = result
+    return last
+
+
 def verify_authenticated(session: Any, identity: dict, *, scope: Any = None,
                          timeout: float = 8.0, verify: bool = False) -> tuple[bool, str]:
     """Confirm the session is authenticated by fetching ``verify_url``.
@@ -221,11 +361,16 @@ def establish(make_session: Callable[[], Any], identity: dict, *, scope: Any = N
     """Build an authenticated session for one identity and describe the result."""
     session = make_session()
     methods = apply_identity(session, identity)
+    # Self-registration first (opt-in): create the account so the login below —
+    # or an auto-login signup that sets its own cookie — can authenticate it.
+    reg = register(session, identity, scope=scope, timeout=timeout, verify=verify)
+    if reg.get("attempted") and reg.get("ok"):
+        methods.append("register")
     login = form_login(session, identity, scope=scope, timeout=timeout, verify=verify)
     if login.get("attempted") and login.get("ok"):
         methods.append("form-login")
 
-    has_material = bool(methods) or bool(login.get("ok"))
+    has_material = bool(methods) or bool(login.get("ok")) or bool(reg.get("ok"))
     if has_material:
         authed, note = verify_authenticated(session, identity, scope=scope, timeout=timeout, verify=verify)
     else:
@@ -240,6 +385,8 @@ def establish(make_session: Callable[[], Any], identity: dict, *, scope: Any = N
     }
     if login.get("attempted"):
         record["login"] = {k: login[k] for k in ("ok", "status", "note", "evidence") if k in login}
+    if reg.get("attempted"):
+        record["register"] = {k: reg[k] for k in ("ok", "status", "note", "evidence", "created") if k in reg}
     return session, record
 
 

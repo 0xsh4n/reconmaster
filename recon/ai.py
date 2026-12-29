@@ -19,7 +19,11 @@ interception root; a per-call ``verify_tls=False`` is the fallback.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import shutil
+import subprocess
 
 import requests
 
@@ -126,8 +130,71 @@ PROVIDERS["openrouter"] = {
     "timeout": 120.0,
     "max_tokens": 1100,
 }
+# --------------------------------------------------------------------------- #
+# Local coding-agent "brains" (transport = cli).                               #
+# Instead of an HTTP chat-completions endpoint, these shell out to a locally    #
+# installed agent CLI running in a non-interactive / print mode and read its    #
+# stdout as the completion. They need NO API key (the CLI uses its own local    #
+# auth), so no secret ever passes through this process, and they bring a much   #
+# stronger reasoning engine to the ReAct brain. Each `cmd` is the base argv;    #
+# the prompt is piped on stdin unless the argv contains the literal "{prompt}", #
+# and `{model}` / the model_flag inject a model when one is chosen. Override a   #
+# command entirely with env RECONMASTER_<PROVIDER>_CMD (shlex-split).           #
+# --------------------------------------------------------------------------- #
+PROVIDERS["claude_code"] = {
+    "label": "Claude Code (local CLI)",
+    "transport": "cli",
+    "cmd": ["claude", "-p", "--output-format", "text"],
+    "model_flag": "--model",
+    "base_url": "",
+    "default_model": "",  # empty => the CLI's own default model
+    "models": ["", "sonnet", "opus", "haiku"],
+    "needs_key": False,
+    "key_env": None,
+    "timeout": 300.0,
+    "max_tokens": 0,
+}
+
+PROVIDERS["codex"] = {
+    "label": "Codex CLI (local)",
+    "transport": "cli",
+    # exec = non-interactive; read-only sandbox so a reasoning call can't touch
+    # the machine. Adjust via RECONMASTER_CODEX_CMD if your version differs.
+    "cmd": ["codex", "exec", "--sandbox", "read-only"],
+    "model_flag": "--model",
+    "base_url": "",
+    "default_model": "",
+    "models": ["", "gpt-5-codex", "o4-mini"],
+    "needs_key": False,
+    "key_env": None,
+    "timeout": 300.0,
+    "max_tokens": 0,
+}
+
+PROVIDERS["opencode"] = {
+    "label": "OpenCode (local CLI)",
+    "transport": "cli",
+    "cmd": ["opencode", "run", "{prompt}"],
+    "model_flag": "--model",
+    "base_url": "",
+    "default_model": "",
+    "models": [""],
+    "needs_key": False,
+    "key_env": None,
+    "timeout": 300.0,
+    "max_tokens": 0,
+}
+
 # Kept for backwards compatibility with earlier callers.
 DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
+
+# Reasoning-engine guard prepended to every CLI-agent prompt: these agents can
+# run commands and edit files, but here they must only reason and reply.
+_CLI_BRAIN_GUARD = (
+    "[You are being used as a pure reasoning engine. Do NOT run commands, call "
+    "tools, browse, or edit files — take no action of any kind. Read the request "
+    "below and reply with ONLY the requested answer text.]\n\n"
+)
 
 # Kept deliberately compact — every word here is input tokens on every call.
 SYSTEM_PROMPT = """You are a blackhat-minded offensive-security analyst on a bug-bounty \
@@ -160,9 +227,70 @@ def provider_meta() -> dict:
             "base_url": p["base_url"],
             "needs_key": p["needs_key"],
             "key_env": p["key_env"],
+            "transport": p.get("transport", "http"),
         }
         for name, p in PROVIDERS.items()
     }
+
+
+def _cli_command(provider: str, cfg: dict, model: str) -> list[str]:
+    """Build the argv for a CLI-agent provider, honoring an env override and
+    injecting the chosen model. The literal "{model}" is substituted inline; a
+    ``model_flag`` is appended as ``[flag, model]`` when a model is set."""
+    override = os.environ.get(f"RECONMASTER_{(provider or '').upper()}_CMD")
+    argv = shlex.split(override) if override else list(cfg.get("cmd") or [])
+    model = (model or cfg.get("default_model") or "").strip()
+    argv = [a.replace("{model}", model) for a in argv]
+    flag = cfg.get("model_flag")
+    if model and flag and flag not in argv and "{model}" not in "".join(cfg.get("cmd") or []):
+        argv += [flag, model]
+    return argv
+
+
+def _cli_agent(provider: str, cfg: dict, system: str, user: str, *,
+               model: str | None, timeout: float | None) -> dict:
+    """Run a local coding-agent CLI as a one-shot brain. Returns
+    {'content', 'usage', 'error'}. The prompt is piped on stdin unless the argv
+    carries the literal "{prompt}" (then it is passed as that argument). Never
+    uses a shell; never needs an API key."""
+    label = cfg.get("label", provider)
+    out = {"content": "", "usage": None, "error": None}
+    argv = _cli_command(provider, cfg, model or "")
+    if not argv:
+        out["error"] = f"No CLI command configured for {label}."
+        return out
+    if shutil.which(argv[0]) is None:
+        out["error"] = (f"{label}: CLI '{argv[0]}' not found on PATH. Install it, or set "
+                        f"RECONMASTER_{(provider or '').upper()}_CMD to the right command.")
+        return out
+
+    prompt = _CLI_BRAIN_GUARD + (f"{system}\n\n{user}" if system else user)
+    use_stdin = "{prompt}" not in argv
+    final_argv = [(prompt if a == "{prompt}" else a) for a in argv]
+    try:
+        proc = subprocess.run(
+            final_argv, input=(prompt if use_stdin else None),
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout or cfg.get("timeout", 300.0), shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        out["error"] = f"{label}: CLI timed out after {int(timeout or cfg.get('timeout', 300.0))}s."
+        return out
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"{label}: CLI failed to run: {exc}"
+        return out
+
+    if proc.returncode != 0:
+        tail = ((proc.stderr or proc.stdout or "").strip())[-400:]
+        out["error"] = f"{label}: CLI exited {proc.returncode}. {tail}".strip()
+        return out
+    content = _strip_reasoning((proc.stdout or "").strip())
+    if not content:
+        tail = ((proc.stderr or "").strip())[-200:]
+        out["error"] = f"{label}: CLI returned no output. {tail}".strip()
+        return out
+    out["content"] = content
+    return out
 
 
 def _prune(obj):
@@ -480,6 +608,14 @@ def analyze(
         return _ollama_native(model, base, SYSTEM_PROMPT, user_content,
                               cfg.get("max_tokens", 700), timeout, result)
 
+    if cfg.get("transport") == "cli":
+        r = _cli_agent(provider, cfg, SYSTEM_PROMPT, user_content,
+                       model=model, timeout=timeout)
+        result["markdown"] = _strip_reasoning(r.get("content", "") or "")
+        result["error"] = r.get("error")
+        result["usage"] = r.get("usage")
+        return result
+
     payload = {
         "model": model,
         "messages": [
@@ -587,6 +723,9 @@ def _chat(system: str, user: str, *, provider: str, model: str | None,
         out["content"], out["usage"], out["error"] = (
             r.get("markdown", ""), r.get("usage"), r.get("error"))
         return out
+
+    if cfg.get("transport") == "cli":
+        return _cli_agent(provider, cfg, system, user, model=model, timeout=timeout)
 
     payload = {
         "model": model,
@@ -794,6 +933,10 @@ def _structured_once(system: str, user_str: str, *, provider: str, model: str,
     if cfg.get("needs_key") and not api_key:
         return {"content": "", "usage": None,
                 "error": f"No {cfg.get('label', provider)} API key provided."}
+    if cfg.get("transport") == "cli":
+        return _chat(system, user_str, provider=provider, model=model,
+                     api_key=api_key, base_url=None, verify_tls=verify_tls,
+                     timeout=timeout or cfg.get("timeout", 300.0), max_tokens=max_tokens)
     base = (base_url or cfg["base_url"]).rstrip("/")
     if not base:
         return {"content": "", "usage": None,
@@ -867,7 +1010,7 @@ def structured_chat(
     if cfg.get("needs_key") and not api_key:
         out["error"] = f"No {cfg.get('label', provider)} API key provided."
         return out
-    if not resolved_base:
+    if not resolved_base and cfg.get("transport") != "cli":
         out["error"] = f"No endpoint base URL configured for {provider}."
         return out
 
