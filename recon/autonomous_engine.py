@@ -1252,6 +1252,11 @@ class AutonomousExecutor:
         return tools_mod.curl_request(args["url"], timeout=int(self.timeout), through_proxy=True)
 
     def _cap_spider(self, args: dict) -> dict:
+        # In active profiles the master spider also probes a small high-signal
+        # path list (config/API/VCS surface) — opt-out via probe_common=False.
+        profile = str(getattr(self.scope, "profile", "active_controlled"))
+        probe_common = bool(args.get("probe_common",
+                                     profile in ("active_controlled", "advanced_authorized")))
         report = spider_mod.run(
             args["seeds"], scope=self.scope, session=self.session,
             max_pages=int(args.get("max_pages") or 80),
@@ -1261,6 +1266,11 @@ class AutonomousExecutor:
             respect_robots=bool(args.get("respect_robots", True)),
             skip_stateful=bool(args.get("skip_stateful", True)),
             cancel=self.cancel_fn,
+            discover_sitemap=bool(args.get("discover_sitemap", True)),
+            probe_common=probe_common,
+            parse_api_docs=bool(args.get("parse_api_docs", True)),
+            max_per_template=int(args.get("max_per_template") or 3),
+            extra_paths=args.get("extra_paths") or None,
         )
         self._augment_with_auth_crawl(report, args)
         return report

@@ -15,6 +15,7 @@ from flask import jsonify, request
 
 from .autonomous_routes import _resolve_ai_bundle
 from .browser_agent import MANAGER as BROWSER_MANAGER
+from .browser_agent import preflight as browser_preflight
 from . import offense as offense_mod
 from .scope_filter import ScopeFilter
 from .utils import parse_targets
@@ -97,6 +98,11 @@ def register_browser_routes(app, lock: threading.RLock, state: dict[str, Any]) -
         if not result.get("ok"):
             return jsonify(error=result.get("error") or "Could not start the browser agent."), 409
         return jsonify(ok=True, job=result["job"])
+
+    @app.get("/api/browser/preflight")
+    def browser_preflight_route():
+        """Check whether a browser can launch, and how to fix it if not."""
+        return jsonify(browser_preflight())
 
     @app.get("/api/browser/status")
     def browser_status():

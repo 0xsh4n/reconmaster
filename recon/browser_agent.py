@@ -26,7 +26,10 @@ Design constraints
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -45,7 +48,111 @@ try:  # Playwright is optional at import time; the job reports an honest error.
 except Exception:  # pragma: no cover - exercised only when Playwright is absent
     sync_playwright = None  # type: ignore
 
-__all__ = ["MANAGER", "BrowserAgentManager"]
+__all__ = ["MANAGER", "BrowserAgentManager", "preflight", "BrowserLaunchError"]
+
+
+class BrowserLaunchError(RuntimeError):
+    """Raised when no browser could be launched or connected — message is the fix."""
+
+
+# Headless-launch args that fix the most common failures (containers, no /dev/shm,
+# GPU-less CI). Harmless on a normal desktop.
+_LAUNCH_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+
+
+def _install_playwright_chromium(timeout: float = 600.0) -> bool:
+    """One-shot `python -m playwright install chromium` (opt-in). True on success."""
+    try:
+        proc = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
+                              capture_output=True, text=True, timeout=timeout)
+        return proc.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _launch_chromium(pw, config: dict | None = None):
+    """Launch or connect a Chromium browser, trying several strategies so a
+    missing bundled binary falls back to the operator's system Chrome/Edge.
+
+    Order: explicit CDP endpoint → explicit executable path → explicit channel,
+    else bundled Chromium → system Chrome → system Edge → system chromium, then
+    an optional one-time auto-install. Returns ``(browser, how)``; raises
+    :class:`BrowserLaunchError` with an actionable message when all fail.
+    """
+    cfg = config or {}
+    args = list(_LAUNCH_ARGS)
+    errors: list[str] = []
+
+    cdp = (cfg.get("cdp_url") or os.environ.get("RECONMASTER_BROWSER_CDP") or "").strip()
+    if cdp:
+        try:
+            return pw.chromium.connect_over_cdp(cdp), f"CDP {cdp}"
+        except Exception as e:  # noqa: BLE001
+            raise BrowserLaunchError(f"Could not connect to the browser CDP endpoint {cdp}: {e}")
+
+    exe = (cfg.get("executable_path") or os.environ.get("RECONMASTER_BROWSER_PATH") or "").strip()
+    if exe:
+        try:
+            return pw.chromium.launch(headless=True, args=args, executable_path=exe), f"executable {exe}"
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"executable_path: {_trim(str(e), 150)}")
+
+    chan = (cfg.get("channel") or os.environ.get("RECONMASTER_BROWSER_CHANNEL") or "").strip()
+    chain: list = [chan] if chan else [None, "chrome", "msedge", "chromium"]
+    for channel in chain:
+        try:
+            if channel:
+                return pw.chromium.launch(headless=True, args=args, channel=channel), f"channel {channel}"
+            return pw.chromium.launch(headless=True, args=args), "bundled chromium"
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{channel or 'bundled'}: {_trim(str(e), 150)}")
+
+    if cfg.get("auto_install") or os.environ.get("RECONMASTER_BROWSER_AUTOINSTALL") == "1":
+        if _install_playwright_chromium():
+            try:
+                return pw.chromium.launch(headless=True, args=args), "bundled chromium (after install)"
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"post-install: {_trim(str(e), 150)}")
+
+    raise BrowserLaunchError(
+        "Could not launch a browser. Fix any one of: run "
+        "`python -m playwright install chromium`; install Google Chrome or "
+        "Microsoft Edge; set RECONMASTER_BROWSER_PATH to a Chromium/Chrome binary; "
+        "or set RECONMASTER_BROWSER_CDP to a running browser's CDP URL "
+        "(or enable auto-install with RECONMASTER_BROWSER_AUTOINSTALL=1). "
+        "Tried — " + "; ".join(errors[-5:]))
+
+
+def preflight(config: dict | None = None) -> dict:
+    """Check whether a browser can actually launch, and how to fix it if not.
+
+    Returns {'ok', 'how', 'playwright', 'hint'}. Safe to call from the UI before
+    starting an assessment so the operator sees a clear status, not a dead run.
+    """
+    if sync_playwright is None:
+        return {"ok": False, "how": "", "playwright": False,
+                "hint": "Playwright is not installed. Run: pip install playwright "
+                        "&& python -m playwright install chromium"}
+    pw = browser = None
+    try:
+        pw = sync_playwright().start()
+        browser, how = _launch_chromium(pw, config)
+        return {"ok": True, "how": how, "playwright": True, "hint": ""}
+    except BrowserLaunchError as e:
+        return {"ok": False, "how": "", "playwright": True, "hint": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "how": "", "playwright": True, "hint": f"{type(e).__name__}: {e}"}
+    finally:
+        try:
+            if browser is not None:
+                browser.close()
+        except Exception:
+            pass
+        try:
+            if pw is not None:
+                pw.stop()
+        except Exception:
+            pass
 
 MAX_PAGES = 60
 MAX_DEPTH = 3
@@ -376,9 +483,10 @@ class BrowserAgentManager:
         browser = None
         pw = None
         try:
-            self._act(job_id, "Launching headless Chromium", 4)
+            self._act(job_id, "Launching the browser", 4)
             pw = sync_playwright().start()
-            browser = pw.chromium.launch(headless=True)
+            browser, _how = _launch_chromium(pw, config)
+            self._act(job_id, f"Browser ready ({_how})", 4)
             context = browser.new_context(
                 ignore_https_errors=True,
                 user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -515,6 +623,10 @@ class BrowserAgentManager:
                 activity = "Stopped by operator"
             self._set(job_id, status="stopped", finished=_now(), activity=activity,
                       progress=100)
+        except BrowserLaunchError as exc:  # clear, actionable fix-it message
+            self._set(job_id, status="error", finished=_now(), progress=100,
+                      activity="Browser could not launch",
+                      error=str(exc)[:600])
         except Exception as exc:  # noqa: BLE001 - report, never crash the app
             self._set(job_id, status="error", finished=_now(), progress=100,
                       activity=f"Failed: {type(exc).__name__}",
